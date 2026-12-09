@@ -1714,6 +1714,906 @@
         "reason": "ERROR",
         "error_code": "MALFORMED_FLAG"
       }
+    },
+    {
+      "name": "a Python named group (?P<name>...) is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "(?P<tier>pro)"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a JavaScript named group (?<name>...) is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "(?<tier>pro)"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "an inline flag is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "(?i)PRO"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a lookbehind is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "(?<=p)ro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a negative lookbehind is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "(?<!x)pro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a backreference is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "(p)r\\1"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "prp"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "an identity escape outside a character class is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "pro\\-plan"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro-plan"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "an escaped letter with no portable meaning is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "\\Apro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "\\s is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "pro\\splan"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro plan"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a Unicode property escape is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "\\p{L}"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a braced Unicode escape is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "\\u{70}ro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a lone opening brace is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "pro{"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro{"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a lone closing bracket is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "pro]"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro]"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a quantifier with no lower bound is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "pro{,2}"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a quantifier above 1000 is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "pro{1001}"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a quantified lookahead is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "(?=p)*pro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a possessive quantifier is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "pro*+"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "an empty character class is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "[]pro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "an unescaped bracket inside a character class is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "[[p]ro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a doubled set operator inside a character class is malformed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "[p&&q]ro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
     }
   ]
 }

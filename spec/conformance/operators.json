@@ -3125,6 +3125,543 @@
         "reason": "TARGETING_MATCH",
         "rule_id": "second"
       }
+    },
+    {
+      "name": "matches: $ is the end of the string, not before a trailing newline",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^user-[0-9]+$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "user-42\n"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "matches: $ matches at the end of the string",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^user-[0-9]+$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "user-42"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "matches: \\d does not match a non-ASCII digit",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^\\d+$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "\u0663"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "matches: \\d matches ASCII digits",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^\\d+$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "042"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "matches: \\w does not match a Unicode letter",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^\\w+$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "\u00e9"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "matches: \\b is an ASCII word boundary",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "caf\\b"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "caf\u00e9"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "matches: . matches a newline",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^a.b$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "a\nb"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "matches: . matches one astral code point",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^.$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "\ud83d\ude00"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "matches: a literal non-ASCII character matches itself",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^caf\u00e9$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "caf\u00e9"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "matches: an escaped dash inside a character class is a literal dash",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^[a\\-z]+$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "a-z"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "matches: a lookahead is portable",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^pro(?=-)"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "pro-plan"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "matches: a bounded quantifier is portable",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^a{2,3}$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "aaa"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
     }
   ]
 }
