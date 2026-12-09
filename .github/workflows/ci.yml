@@ -91,15 +91,13 @@ jobs:
     with:
       node-version: "22"
       working-directory: frontend
-      package-manager: npm
-      cache-dependency-path: frontend/pnpm-lock.yaml
-      install-command: corepack enable && pnpm install --frozen-lockfile
-      lint-command: pnpm audit --audit-level moderate && pnpm run lint
+      package-manager: pnpm
+      lint-command: pnpm run lint
       format-check-command: pnpm run format:check
       typecheck-command: pnpm run type-check
       test-command: pnpm run test
       build-command: pnpm run build
-      audit-level: ""
+      audit-level: moderate
 
   sdk-python:
     name: Python SDK
@@ -129,15 +127,13 @@ jobs:
     with:
       node-version: "22"
       working-directory: sdks/typescript
-      package-manager: npm
-      cache-dependency-path: sdks/typescript/pnpm-lock.yaml
-      install-command: corepack enable && pnpm install --frozen-lockfile
-      lint-command: pnpm audit --audit-level moderate && pnpm run lint
+      package-manager: pnpm
+      lint-command: pnpm run lint
       format-check-command: pnpm run format:check
       typecheck-command: pnpm run type-check
       test-command: pnpm run test
       build-command: pnpm run build
-      audit-level: ""
+      audit-level: moderate
 
   terraform:
     name: Terraform format and lint
