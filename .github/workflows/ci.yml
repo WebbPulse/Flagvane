@@ -45,6 +45,7 @@ jobs:
               - '.github/workflows/ci.yml'
             sdk-typescript:
               - 'sdks/typescript/**'
+              - 'spec/**'
               - '.github/workflows/ci.yml'
             terraform:
               - 'terraform/**'
