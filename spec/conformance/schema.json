@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Flagvane evaluation conformance fixtures",
+  "description": "A fixture file holds either evaluation cases or bucketing golden values. Every Flagvane evaluation engine must pass every file in this directory. The flag, context and segments inside a case are deliberately untyped: malformed input is part of the contract.",
+  "oneOf": [
+    { "$ref": "#/$defs/caseFile" },
+    { "$ref": "#/$defs/bucketingFile" }
+  ],
+  "$defs": {
+    "caseFile": {
+      "type": "object",
+      "required": ["description", "cases"],
+      "additionalProperties": false,
+      "properties": {
+        "$schema": { "type": "string" },
+        "description": { "type": "string" },
+        "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } }
+      }
+    },
+    "case": {
+      "type": "object",
+      "required": ["name", "flag", "context", "expected"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "description": "Unique within its file." },
+        "flag": { "description": "The flag config under evaluation, possibly malformed." },
+        "context": { "description": "The evaluation context, possibly invalid." },
+        "segments": { "description": "Segment configs keyed by segment key. Defaults to {}." },
+        "flags": { "description": "Flag configs keyed by flag key, for prerequisites. Defaults to {}." },
+        "expected": { "$ref": "#/$defs/expected" }
+      }
+    },
+    "expected": {
+      "type": "object",
+      "required": ["value", "variation_index", "reason"],
+      "additionalProperties": false,
+      "description": "The full result. rule_id, error_code and prerequisite_key default to null when absent.",
+      "properties": {
+        "value": { "description": "The served variation's value; null when nothing is served." },
+        "variation_index": { "type": ["integer", "null"], "minimum": 0 },
+        "reason": { "enum": ["STATIC", "TARGETING_MATCH", "SPLIT", "DISABLED", "DEFAULT", "ERROR"] },
+        "rule_id": { "type": ["string", "null"] },
+        "error_code": {
+          "enum": [
+            "MALFORMED_FLAG",
+            "MALFORMED_SEGMENT",
+            "INVALID_CONTEXT",
+            "BUCKET_BY_MISSING",
+            "PREREQUISITE_CYCLE",
+            "SEGMENT_CYCLE",
+            "GENERAL",
+            null
+          ]
+        },
+        "prerequisite_key": { "type": ["string", "null"] }
+      }
+    },
+    "bucketingFile": {
+      "type": "object",
+      "required": ["description", "buckets"],
+      "additionalProperties": false,
+      "properties": {
+        "$schema": { "type": "string" },
+        "description": { "type": "string" },
+        "buckets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["flag_key", "salt", "bucket_by_value", "bucket"],
+            "additionalProperties": false,
+            "properties": {
+              "flag_key": { "type": "string" },
+              "salt": { "type": "string" },
+              "bucket_by_value": { "type": "string" },
+              "bucket": { "type": "integer", "minimum": 0, "maximum": 99999 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

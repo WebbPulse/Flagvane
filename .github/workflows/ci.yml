@@ -41,6 +41,7 @@ jobs:
               - '.github/workflows/ci.yml'
             sdk-python:
               - 'sdks/python/**'
+              - 'spec/**'
               - '.github/workflows/ci.yml'
             sdk-typescript:
               - 'sdks/typescript/**'

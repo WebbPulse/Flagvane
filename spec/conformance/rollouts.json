@@ -1,0 +1,746 @@
+{
+  "$schema": "./schema.json",
+  "description": "Percentage splits; expected variations come from the independent hashlib bucketing.",
+  "cases": [
+    {
+      "name": "a 50/50 fallthrough split puts user-1 (bucket 11551) in variation 0",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ]
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "a 50/50 fallthrough split puts user-2 (bucket 95576) in variation 1",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ]
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-2"
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "a 50/50 fallthrough split puts user-3 (bucket 98566) in variation 1",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ]
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-3"
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "a 50/50 fallthrough split puts user-4 (bucket 43908) in variation 0",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ]
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-4"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "a 50/50 fallthrough split puts user-5 (bucket 50230) in variation 1",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ]
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-5"
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "a 50/50 fallthrough split puts user-6 (bucket 51740) in variation 1",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ]
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-6"
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "a bucket equal to the first range's end falls in the next range (bucket 11551)",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 11551
+              },
+              {
+                "variation": 1,
+                "weight": 88449
+              }
+            ]
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "a bucket one below the first range's end falls in the first range (bucket 11551)",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 11552
+              },
+              {
+                "variation": 1,
+                "weight": 88448
+              }
+            ]
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "a zero weight variation is never served",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 0
+              },
+              {
+                "variation": 1,
+                "weight": 100000
+              }
+            ]
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "a rule rollout reports SPLIT with the rule id",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "beta-split",
+            "clauses": [],
+            "rollout": {
+              "variations": [
+                {
+                  "variation": 2,
+                  "weight": 100000
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 2,
+        "reason": "SPLIT",
+        "rule_id": "beta-split"
+      }
+    },
+    {
+      "name": "bucket_by reads a custom attribute (bucket 98791)",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ],
+            "bucket_by": "email"
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "email": "ann@example.com"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "an integer bucket_by value is bucketed as its decimal string (bucket 7881)",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ],
+            "bucket_by": "account"
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "account": 12345
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "a rollout buckets by the org kind's targeting key (bucket 42667)",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ],
+            "context_kind": "org"
+          }
+        }
+      },
+      "context": {
+        "kind": "multi",
+        "contexts": {
+          "user": {
+            "targetingKey": "user-1"
+          },
+          "org": {
+            "targetingKey": "org-42"
+          }
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "an empty salt is allowed (bucket 36477)",
+      "flag": {
+        "key": "other-flag",
+        "on": true,
+        "salt": "",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ]
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "SPLIT"
+      }
+    },
+    {
+      "name": "a missing targeting key cannot be bucketed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ]
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "attributes": {
+          "plan": "pro"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "BUCKET_BY_MISSING"
+      }
+    },
+    {
+      "name": "a missing bucket_by attribute cannot be bucketed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ],
+            "bucket_by": "email"
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "BUCKET_BY_MISSING"
+      }
+    },
+    {
+      "name": "a missing bucket_by context kind cannot be bucketed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ],
+            "context_kind": "org"
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "BUCKET_BY_MISSING"
+      }
+    },
+    {
+      "name": "a non-integer number cannot be bucketed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ],
+            "bucket_by": "score"
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "score": 1.5
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "INVALID_CONTEXT"
+      }
+    },
+    {
+      "name": "a boolean cannot be bucketed",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "rollout": {
+            "variations": [
+              {
+                "variation": 0,
+                "weight": 50000
+              },
+              {
+                "variation": 1,
+                "weight": 50000
+              }
+            ],
+            "bucket_by": "beta"
+          }
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "beta": true
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "INVALID_CONTEXT"
+      }
+    }
+  ]
+}

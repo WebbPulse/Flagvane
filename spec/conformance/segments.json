@@ -1,0 +1,2155 @@
+{
+  "$schema": "./schema.json",
+  "description": "Segment inclusion, exclusion, rules, nesting and cycles.",
+  "cases": [
+    {
+      "name": "an included key is in the segment",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "beta"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-in"
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "an excluded key is not in the segment even when a rule matches",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "beta"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-out",
+        "attributes": {
+          "plan": "pro"
+        }
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a segment rule puts a context in the segment",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "beta"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "plan": "pro"
+        }
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "a context matching nothing is not in the segment",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "beta"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "plan": "free"
+        }
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "segment_match matches any listed segment",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "big-orgs",
+                  "beta"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-in"
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "a negated segment_match matches a context outside the segment",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "beta"
+                ],
+                "negate": true
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "a missing segment contains no one",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "ghost"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-in"
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a negated match on a missing segment matches",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "ghost"
+                ],
+                "negate": true
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "an org segment matches the org part of a multi-kind context",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "big-orgs"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "multi",
+        "contexts": {
+          "user": {
+            "targetingKey": "user-1"
+          },
+          "org": {
+            "targetingKey": "org-1",
+            "attributes": {
+              "seats": 250
+            }
+          }
+        }
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "an org segment does not match a user-only context",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "big-orgs"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "seats": 250
+        }
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a segment rule may reference another segment",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "nested"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-in"
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "segments that reference each other in a loop are an error",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "loop-a"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "SEGMENT_CYCLE"
+      }
+    },
+    {
+      "name": "a malformed referenced segment is an error",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "broken"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_SEGMENT"
+      }
+    },
+    {
+      "name": "a malformed segment that is never reached is ignored",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "beta"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-in"
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "a segment referenced by several rules is evaluated consistently",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "in-beta",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "beta"
+                ]
+              }
+            ],
+            "variation": 1
+          },
+          {
+            "id": "not-in-beta",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "beta"
+                ],
+                "negate": true
+              }
+            ],
+            "variation": 2
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "plan": "free"
+        }
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "included": [
+            "user-in"
+          ],
+          "excluded": [
+            "user-out",
+            "user-in"
+          ],
+          "rules": [
+            {
+              "id": "beta-rule",
+              "clauses": [
+                {
+                  "attribute": "plan",
+                  "op": "eq",
+                  "values": [
+                    "pro"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "big-orgs": {
+          "key": "big-orgs",
+          "context_kind": "org",
+          "rules": [
+            {
+              "id": "big",
+              "clauses": [
+                {
+                  "context_kind": "org",
+                  "attribute": "seats",
+                  "op": "gte",
+                  "values": [
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "nested": {
+          "key": "nested",
+          "rules": [
+            {
+              "id": "via-beta",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "beta"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-a": {
+          "key": "loop-a",
+          "rules": [
+            {
+              "id": "a",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-b"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "loop-b": {
+          "key": "loop-b",
+          "rules": [
+            {
+              "id": "b",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "loop-a"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "broken": {
+          "key": "broken",
+          "included": "user-1"
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 2,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "not-in-beta"
+      }
+    },
+    {
+      "name": "segments must be keyed by segment key",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "beta"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "segments": [],
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_SEGMENT"
+      }
+    }
+  ]
+}
