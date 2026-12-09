@@ -113,10 +113,44 @@ jobs:
       python-version: "3.13"
       working-directory: sdks/python
       install-command: uv lock --check && uv sync --frozen
-      ruff-target: "src tests"
+      ruff-target: "src tests scripts"
       typecheck-command: pyright
       pytest-workers: ""
       coverage-source: flagvane
+
+  sdk-python-runtime-deps:
+    name: Python SDK has no runtime dependencies
+    needs: changes
+    if: needs.changes.outputs.sdk-python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: sdks/python
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.10"
+          enable-cache: false
+
+      - name: Build the wheel
+        run: uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+
+      - name: Fail when the wheel declares a dependency outside an extra
+        run: uv run --no-project --python 3.13 python scripts/check_wheel_requires.py "$RUNNER_TEMP"/dist/*.whl
+
+      - name: Install the wheel into a clean venv with no package index
+        run: |
+          set -euo pipefail
+          uv venv --python 3.10 "$RUNNER_TEMP/clean"
+          uv pip install --python "$RUNNER_TEMP/clean/bin/python" --no-index "$RUNNER_TEMP"/dist/*.whl
+          "$RUNNER_TEMP/clean/bin/python" -c 'import flagvane; print("flagvane", flagvane.__version__)'
 
   sdk-typescript:
     name: TypeScript SDK
@@ -229,6 +263,7 @@ jobs:
       - backend
       - frontend
       - sdk-python
+      - sdk-python-runtime-deps
       - sdk-typescript
       - terraform
       - dependency-pins-local

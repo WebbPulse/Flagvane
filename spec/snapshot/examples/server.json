@@ -1,0 +1,210 @@
+{
+  "$schema": "../schema.json",
+  "schema_version": 1,
+  "version": 42,
+  "project": "web",
+  "environment": "production",
+  "flags": {
+    "new-checkout": {
+      "key": "new-checkout",
+      "on": true,
+      "salt": "c1d9a0",
+      "version": 7,
+      "variations": [
+        false,
+        true
+      ],
+      "off_variation": 0,
+      "fallthrough": {
+        "rollout": {
+          "variations": [
+            {
+              "variation": 0,
+              "weight": 75000
+            },
+            {
+              "variation": 1,
+              "weight": 25000
+            }
+          ]
+        }
+      },
+      "rules": [
+        {
+          "id": "beta-users",
+          "clauses": [
+            {
+              "op": "segment_match",
+              "values": [
+                "beta"
+              ]
+            }
+          ],
+          "variation": 1
+        }
+      ]
+    },
+    "banner-text": {
+      "key": "banner-text",
+      "on": true,
+      "salt": "77ab01",
+      "version": 3,
+      "variations": [
+        "Welcome",
+        "Welcome back, VIP"
+      ],
+      "off_variation": 0,
+      "targets": [
+        {
+          "values": [
+            "user-vip"
+          ],
+          "variation": 1
+        }
+      ],
+      "fallthrough": {
+        "variation": 0
+      }
+    },
+    "max-items": {
+      "key": "max-items",
+      "on": true,
+      "salt": "5e5e5e",
+      "version": 1,
+      "variations": [
+        10,
+        25.5
+      ],
+      "off_variation": 0,
+      "rules": [
+        {
+          "id": "big-orgs",
+          "clauses": [
+            {
+              "op": "segment_match",
+              "values": [
+                "big-orgs"
+              ]
+            }
+          ],
+          "variation": 1
+        }
+      ],
+      "fallthrough": {
+        "variation": 0
+      }
+    },
+    "checkout-layout": {
+      "key": "checkout-layout",
+      "on": true,
+      "salt": "9f0c2b",
+      "version": 2,
+      "variations": [
+        {
+          "columns": 1
+        },
+        {
+          "columns": 2,
+          "theme": "dark"
+        }
+      ],
+      "off_variation": 0,
+      "prerequisites": [
+        {
+          "key": "new-checkout",
+          "variation": 1
+        }
+      ],
+      "fallthrough": {
+        "variation": 1
+      }
+    },
+    "maintenance-mode": {
+      "key": "maintenance-mode",
+      "on": false,
+      "salt": "0d0d0d",
+      "version": 4,
+      "variations": [
+        false,
+        true
+      ],
+      "off_variation": null,
+      "fallthrough": {
+        "variation": 1
+      }
+    },
+    "internal-tools": {
+      "key": "internal-tools",
+      "on": true,
+      "salt": "aa11bb",
+      "version": 1,
+      "variations": [
+        false,
+        true
+      ],
+      "off_variation": 0,
+      "rules": [
+        {
+          "id": "staff",
+          "clauses": [
+            {
+              "attribute": "email",
+              "op": "ends_with",
+              "values": [
+                "@example.com"
+              ]
+            }
+          ],
+          "variation": 1
+        }
+      ],
+      "fallthrough": {
+        "variation": 0
+      }
+    }
+  },
+  "segments": {
+    "beta": {
+      "key": "beta",
+      "included": [
+        "user-in"
+      ],
+      "excluded": [
+        "user-out"
+      ],
+      "rules": [
+        {
+          "id": "pro-plan",
+          "clauses": [
+            {
+              "attribute": "plan",
+              "op": "eq",
+              "values": [
+                "pro"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "big-orgs": {
+      "key": "big-orgs",
+      "context_kind": "org",
+      "rules": [
+        {
+          "id": "seats",
+          "clauses": [
+            {
+              "attribute": "seats",
+              "op": "gte",
+              "values": [
+                100
+              ],
+              "context_kind": "org"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
