@@ -1,0 +1,39 @@
+output "flags_table_name" {
+  description = "Name of the DynamoDB single table holding every tenant's flags."
+  value       = module.dynamodb.table_names["flags"]
+}
+
+output "flags_table_arn" {
+  description = "ARN of the DynamoDB single table holding every tenant's flags."
+  value       = module.dynamodb.table_arns["flags"]
+}
+
+output "api_function_name" {
+  description = "Name of the API Lambda function, null until lambda_api_bootstrap_artifact is set."
+  value       = one(module.lambda_api[*].function_name)
+}
+
+output "api_url" {
+  description = "Function URL of the API's live alias, the base URL the e2e suite and the deploy smoke call. Null until lambda_api_bootstrap_artifact is set."
+  value       = one(aws_lambda_function_url.api[*].function_url)
+}
+
+output "github_actions_role_arn" {
+  description = "IAM role ARN the deploy workflows assume through GitHub OIDC. Set it as the AWS_DEPLOY_ROLE_ARN variable of this workspace's GitHub Environment."
+  value       = module.github_actions_role.role_arn
+}
+
+output "github_actions_ci_role_arn" {
+  description = "IAM role ARN for pull request CI: read only CodeArtifact access, no deploy permissions. Set it as the CI_AWS_ROLE_ARN repository variable, taking the staging workspace's value."
+  value       = module.github_actions_ci_role.role_arn
+}
+
+output "lambda_deploy_targets" {
+  description = "Function name to the aliases the deploy job moves, the LAMBDA_DEPLOY_TARGETS Environment variable. Empty until lambda_api_bootstrap_artifact is set."
+  value       = try(module.lambda_api[0].deploy_targets, {})
+}
+
+output "lambda_api_deploy_policy_arn" {
+  description = "ARN of the managed policy the deploy role needs to publish and smoke the API. Null until lambda_api_bootstrap_artifact is set."
+  value       = one(aws_iam_policy.lambda_api_deploy[*].arn)
+}

@@ -1,0 +1,195 @@
+name: Deploy Backend
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, staging]
+    paths:
+      - "backend/**"
+      - "!backend/tests/**"
+      - "!backend/e2e/**"
+      - ".github/workflows/deploy-backend.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-backend-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Check the Environment is configured
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    permissions:
+      contents: read
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - name: Skip the deploy until AWS_DEPLOY_ROLE_ARN is set
+        id: check
+        env:
+          ENVIRONMENT: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$AWS_DEPLOY_ROLE_ARN" ]; then
+            echo "::notice::AWS_DEPLOY_ROLE_ARN is not set on the ${ENVIRONMENT} Environment yet, so nothing is deployed."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  zip:
+    needs: preflight
+    if: needs.preflight.outputs.configured == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      artifact-name: flagvane-api
+      source-paths: |
+        backend/app
+        backend/run.sh
+      handler: run.sh
+      import-target: app.main
+      lockfile: backend/uv.lock
+      seed-bootstrap-key: lambda/flagvane-api/bootstrap.zip
+      aws-region: us-west-2
+
+  lambda-api-gate:
+    name: Resolve the lambda-api deploy
+    needs: preflight
+    if: needs.preflight.outputs.configured == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      environment: ${{ steps.values.outputs.environment }}
+      api-function: ${{ steps.values.outputs.api-function }}
+      deploy-targets: ${{ steps.values.outputs.deploy-targets }}
+      enabled: ${{ steps.probe.outputs.enabled }}
+    steps:
+      - name: Resolve the environment values
+        id: values
+        env:
+          ENVIRONMENT: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+        run: |
+          set -euo pipefail
+          FUNCTION="flagvane-${ENVIRONMENT}-api"
+          DEPLOY_TARGETS=$(jq -cn --arg fn "$FUNCTION" '{($fn): ["live"]}')
+          {
+            echo "environment=${ENVIRONMENT}"
+            echo "api-function=${FUNCTION}"
+            echo "deploy-targets=${DEPLOY_TARGETS}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-west-2
+
+      - name: Check the deploy role can reach the API function
+        id: probe
+        env:
+          FUNCTION_NAME: ${{ steps.values.outputs.api-function }}
+        run: |
+          set -euo pipefail
+          GET_ERR=$(mktemp)
+          if aws lambda get-function --function-name "$FUNCTION_NAME" --query Configuration.FunctionName --output text > /dev/null 2> "$GET_ERR"; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if grep -q "ResourceNotFoundException" "$GET_ERR"; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if grep -q "AccessDeniedException" "$GET_ERR"; then
+            echo "::notice::The deploy role does not carry the lambda-api deploy policy yet, so nothing is published to ${FUNCTION_NAME}. The Terraform apply that creates the function adds the policy, and the next deploy publishes."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cat "$GET_ERR" >&2
+          exit 1
+
+  lambda-api-deploy:
+    needs: [zip, lambda-api-gate]
+    if: needs.lambda-api-gate.outputs.enabled == 'true' && needs.zip.outputs.skipped != 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    with:
+      environment: ${{ needs.lambda-api-gate.outputs.environment }}
+      s3-bucket: ${{ needs.zip.outputs.s3-bucket }}
+      s3-key: ${{ needs.zip.outputs.s3-key }}
+      s3-object-version: ${{ needs.zip.outputs.s3-object-version }}
+      source-code-hash: ${{ needs.zip.outputs.source-code-hash }}
+      deploy-targets: ${{ needs.lambda-api-gate.outputs.deploy-targets }}
+      aws-region: us-west-2
+
+  lambda-api-smoke:
+    name: Smoke the API live alias with GET /health
+    needs: [lambda-api-gate, lambda-api-deploy]
+    if: contains(fromJSON(needs.lambda-api-deploy.outputs.deployed-functions || '[]'), needs.lambda-api-gate.outputs.api-function)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ${{ needs.lambda-api-gate.outputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-west-2
+
+      - name: Invoke the live alias with GET /health
+        env:
+          FUNCTION_NAME: ${{ needs.lambda-api-gate.outputs.api-function }}
+          ALIAS: live
+          SMOKE_USER_AGENT: flagvane-deploy-smoke
+        run: |
+          set -euo pipefail
+          WORK_DIR=$(mktemp -d)
+          jq -n --arg agent "$SMOKE_USER_AGENT" '{
+            version: "2.0", routeKey: "$default", rawPath: "/health", rawQueryString: "",
+            headers: {accept: "application/json", host: "smoke.invoke.local", "user-agent": $agent},
+            requestContext: {
+              accountId: "anonymous", apiId: "smoke", domainName: "smoke.invoke.local",
+              http: {method: "GET", path: "/health", protocol: "HTTP/1.1", sourceIp: "127.0.0.1", userAgent: $agent},
+              requestId: "smoke", routeKey: "$default", stage: "$default",
+              time: "01/Jan/2026:00:00:00 +0000", timeEpoch: 1767225600000
+            },
+            isBase64Encoded: false
+          }' > "$WORK_DIR/event.json"
+          INVOKE_ERR="$WORK_DIR/invoke.err"
+          STATUS=""
+          for ATTEMPT in 1 2 3; do
+            if aws lambda invoke --function-name "$FUNCTION_NAME" --qualifier "$ALIAS" \
+                --cli-binary-format raw-in-base64-out --payload "file://$WORK_DIR/event.json" \
+                --cli-read-timeout 60 "$WORK_DIR/response.json" > /dev/null 2> "$INVOKE_ERR"; then
+              STATUS=$(jq -r '.statusCode // "missing"' "$WORK_DIR/response.json" 2> /dev/null || echo unparseable)
+              if [ "$STATUS" = "200" ]; then
+                echo "${FUNCTION_NAME}:${ALIAS} answered GET /health with 200 on attempt ${ATTEMPT}."
+                exit 0
+              fi
+            else
+              STATUS="invoke failed: $(tail -n 1 "$INVOKE_ERR")"
+            fi
+            echo "${FUNCTION_NAME}:${ALIAS} answered '${STATUS}' on attempt ${ATTEMPT} of 3."
+            if [ "$ATTEMPT" -lt 3 ]; then
+              sleep 5
+            fi
+          done
+          echo "::error::${FUNCTION_NAME}:${ALIAS} did not answer GET /health with 200. The alias has already moved; the lambda-api-deploy job summary has the rollback commands."
+          exit 1

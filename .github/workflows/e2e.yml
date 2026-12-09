@@ -1,0 +1,79 @@
+name: End-to-end
+
+on:
+  workflow_run:
+    workflows: ["Deploy Backend"]
+    types: [completed]
+    branches: [main, staging]
+  push:
+    branches: [staging, main]
+    paths: ["terraform/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.event.workflow_run.head_branch || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Check the Environment is configured
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ${{ (github.event.workflow_run.head_branch || github.ref_name) == 'main' && 'production' || 'staging' }}
+    permissions:
+      contents: read
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - name: Skip the suite until AWS_DEPLOY_ROLE_ARN and E2E_API_BASE_URL are set
+        id: check
+        env:
+          ENVIRONMENT: ${{ (github.event.workflow_run.head_branch || github.ref_name) == 'main' && 'production' || 'staging' }}
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          E2E_API_BASE_URL: ${{ vars.E2E_API_BASE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$AWS_DEPLOY_ROLE_ARN" ] || [ -z "$E2E_API_BASE_URL" ]; then
+            echo "::notice::AWS_DEPLOY_ROLE_ARN or E2E_API_BASE_URL is not set on the ${ENVIRONMENT} Environment yet, so the suite is skipped."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  staging:
+    name: Suite (staging)
+    needs: preflight
+    if: needs.preflight.outputs.configured == 'true' && (github.event.workflow_run.head_branch || github.ref_name) != 'main'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      checks: write
+    uses: WebbPulse/.github/.github/workflows/e2e.yml@v3
+    with:
+      deploy-workflows: "Deploy Backend"
+      working-directory: backend
+      install-command: uv sync --frozen --only-group e2e
+      codeartifact-domain: webbpulse
+      terraform-workspaces: Flagvane-staging
+
+  production:
+    name: Suite (production)
+    needs: preflight
+    if: needs.preflight.outputs.configured == 'true' && (github.event.workflow_run.head_branch || github.ref_name) == 'main'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      checks: write
+    uses: WebbPulse/.github/.github/workflows/e2e.yml@v3
+    with:
+      deploy-workflows: "Deploy Backend"
+      working-directory: backend
+      install-command: uv sync --frozen --only-group e2e
+      codeartifact-domain: webbpulse
+      terraform-workspaces: Flagvane-production
+      terraform-timeout-minutes: 45
