@@ -1,0 +1,263 @@
+{
+  "$schema": "./schema.json",
+  "description": "Individual targets are checked before rules.",
+  "cases": [
+    {
+      "name": "a listed targeting key is served its variation",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "vip-1",
+              "vip-2"
+            ],
+            "variation": 1
+          },
+          {
+            "context_kind": "org",
+            "values": [
+              "org-9"
+            ],
+            "variation": 2
+          }
+        ],
+        "rules": [
+          {
+            "id": "everyone",
+            "clauses": [],
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "vip-2"
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH"
+      }
+    },
+    {
+      "name": "an unlisted key falls through to the rules",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "vip-1",
+              "vip-2"
+            ],
+            "variation": 1
+          },
+          {
+            "context_kind": "org",
+            "values": [
+              "org-9"
+            ],
+            "variation": 2
+          }
+        ],
+        "rules": [
+          {
+            "id": "everyone",
+            "clauses": [],
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "everyone"
+      }
+    },
+    {
+      "name": "targets match on their context kind in a multi-kind context",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "vip-1",
+              "vip-2"
+            ],
+            "variation": 1
+          },
+          {
+            "context_kind": "org",
+            "values": [
+              "org-9"
+            ],
+            "variation": 2
+          }
+        ],
+        "rules": [
+          {
+            "id": "everyone",
+            "clauses": [],
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "multi",
+        "contexts": {
+          "user": {
+            "targetingKey": "user-1"
+          },
+          "org": {
+            "targetingKey": "org-9"
+          }
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 2,
+        "reason": "TARGETING_MATCH"
+      }
+    },
+    {
+      "name": "a user target does not match an org context with the same key",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "vip-1",
+              "vip-2"
+            ],
+            "variation": 1
+          },
+          {
+            "context_kind": "org",
+            "values": [
+              "org-9"
+            ],
+            "variation": 2
+          }
+        ],
+        "rules": [
+          {
+            "id": "everyone",
+            "clauses": [],
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "org",
+        "targetingKey": "vip-1"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "everyone"
+      }
+    },
+    {
+      "name": "a context without a targeting key matches no target",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "vip-1",
+              "vip-2"
+            ],
+            "variation": 1
+          },
+          {
+            "context_kind": "org",
+            "values": [
+              "org-9"
+            ],
+            "variation": 2
+          }
+        ],
+        "rules": [
+          {
+            "id": "everyone",
+            "clauses": [],
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "attributes": {
+          "plan": "pro"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "everyone"
+      }
+    }
+  ]
+}

@@ -1,0 +1,3130 @@
+{
+  "$schema": "./schema.json",
+  "description": "Every clause operator, negation, list attributes and missing or null attributes.",
+  "cases": [
+    {
+      "name": "eq matches an equal string",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "eq",
+                "values": [
+                  "x"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "x"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "eq does not match a different string",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "eq",
+                "values": [
+                  "x"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "y"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "eq matches numbers of equal value",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "eq",
+                "values": [
+                  1.0
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 1
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "eq does not treat true as 1",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "eq",
+                "values": [
+                  1
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": true
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "eq does not treat a numeric string as a number",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "eq",
+                "values": [
+                  1
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "1"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "eq matches booleans",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "eq",
+                "values": [
+                  false
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": false
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "in matches any listed value",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "in",
+                "values": [
+                  "a",
+                  "b"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "b"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "in does not match an unlisted value",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "in",
+                "values": [
+                  "a",
+                  "b"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "c"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "in with no values never matches",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "in",
+                "values": []
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "a"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "negated in with no values always matches a present attribute",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "in",
+                "values": [],
+                "negate": true
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "a"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "a list attribute matches when any element matches",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "in",
+                "values": [
+                  "b"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": [
+            "c",
+            "b"
+          ]
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "a list attribute does not match when no element matches",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "in",
+                "values": [
+                  "z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": [
+            "c",
+            "b"
+          ]
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "contains matches a substring",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "contains",
+                "values": [
+                  "lo w"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "hello world"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "contains does not match an absent substring",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "contains",
+                "values": [
+                  "z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "abc"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "contains ignores non-string attributes",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "contains",
+                "values": [
+                  "2"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 123
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "starts_with matches a prefix",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "starts_with",
+                "values": [
+                  "acme-"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "acme-corp"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "starts_with does not match a suffix",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "starts_with",
+                "values": [
+                  "corp"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "acme-corp"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "ends_with matches a suffix",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "ends_with",
+                "values": [
+                  "@example.com"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "ann@example.com"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "ends_with does not match a prefix",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "ends_with",
+                "values": [
+                  "ann"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "ann@example.com"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "matches finds an anchored pattern",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^user-[0-9]+$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "user-42"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "matches rejects a non-matching string",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^user-[0-9]+$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "admin"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "matches searches unanchored",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "abc"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "xxabcxx"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "matches ignores non-string attributes",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "4"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 42
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "lt matches a smaller number",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "lt",
+                "values": [
+                  10
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 5
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "lt does not match an equal number",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "lt",
+                "values": [
+                  10
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 10
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "lte matches an equal number",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "lte",
+                "values": [
+                  10
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 10
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "lte does not match a larger number",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "lte",
+                "values": [
+                  10
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 10.5
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "gt matches a larger number",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "gt",
+                "values": [
+                  10
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 11
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "gt does not match an equal number",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "gt",
+                "values": [
+                  10
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 10
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "gte matches an equal number",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "gte",
+                "values": [
+                  10
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 10.0
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "gte does not match a smaller number",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "gte",
+                "values": [
+                  10
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 9
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "numeric operators ignore numeric strings",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "lt",
+                "values": [
+                  10
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "5"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "numeric operators ignore booleans",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "lt",
+                "values": [
+                  10
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": true
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "numeric operators match any of several values",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "gt",
+                "values": [
+                  100,
+                  1
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 50
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "semver_eq pads a missing patch",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_eq",
+                "values": [
+                  "1.2"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "1.2.0"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "semver_eq ignores build metadata",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_eq",
+                "values": [
+                  "1.0.0"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "1.0.0+build.7"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "semver_eq does not match a different version",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_eq",
+                "values": [
+                  "1.0.0"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "1.0.1"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "semver_lt orders a pre-release before its release",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_lt",
+                "values": [
+                  "1.2.3"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "1.2.3-beta.1"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "semver_lt orders fewer pre-release fields first",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_lt",
+                "values": [
+                  "1.2.3-alpha.1"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "1.2.3-alpha"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "semver_lt compares numeric identifiers numerically",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_lt",
+                "values": [
+                  "1.2.3-alpha.11"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "1.2.3-alpha.2"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "semver_lt orders numeric identifiers before alphanumeric ones",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_lt",
+                "values": [
+                  "1.2.3-alpha.1"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "1.2.3-alpha.beta"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "semver_lte matches an equal version",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_lte",
+                "values": [
+                  "2.0.0"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "2.0.0"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "semver_gt compares components numerically",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_gt",
+                "values": [
+                  "1.99.99"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "2.0.0"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "semver_gt does not match an older version",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_gt",
+                "values": [
+                  "2.0.0"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "1.10.0"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "semver_gte matches a newer version",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_gte",
+                "values": [
+                  "1.0.0"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "1.0.1"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "semver operators ignore invalid versions",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_gte",
+                "values": [
+                  "1.0.0"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "not-a-version"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "semver operators ignore non-string attributes",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_eq",
+                "values": [
+                  "1.0.0"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 1
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "date operators ignore booleans",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "before",
+                "values": [
+                  "2027-01-01T00:00:00Z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": true
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "date operators ignore impossible dates",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "before",
+                "values": [
+                  "2027-01-01T00:00:00Z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "2026-02-30T00:00:00Z"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "semver operators reject leading zeros",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "semver_eq",
+                "values": [
+                  "1.2.3"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "01.2.3"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "before matches an earlier timestamp",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "before",
+                "values": [
+                  "2026-06-01T00:00:00Z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "2026-01-01T00:00:00Z"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "before does not match an equal timestamp",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "before",
+                "values": [
+                  "2026-01-01T00:00:00Z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "2026-01-01T00:00:00Z"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "after does not match an earlier timestamp",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "after",
+                "values": [
+                  "2026-06-01T00:00:00Z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "2026-01-01T00:00:00Z"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "before applies the timestamp offset",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "before",
+                "values": [
+                  "2026-01-01T00:00:00Z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "2026-01-01T01:00:00+02:00"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "after compares epoch milliseconds with a timestamp",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "after",
+                "values": [
+                  "2025-12-31T23:59:59.999Z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": 1767225600000
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "after honours fractional seconds",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "after",
+                "values": [
+                  "2026-01-01T00:00:00Z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "2026-01-01T00:00:00.500Z"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "before accepts epoch milliseconds as the clause value",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "before",
+                "values": [
+                  1767225600000
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "2025-12-31T23:59:59Z"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "date operators ignore timestamps without an offset",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "before",
+                "values": [
+                  "2027-01-01T00:00:00Z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "2026-01-01T00:00:00"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "date operators ignore non-date strings",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "after",
+                "values": [
+                  "2020-01-01T00:00:00Z"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "yesterday"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "negate inverts a match",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "eq",
+                "values": [
+                  "x"
+                ],
+                "negate": true
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "x"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "negate inverts a non-match",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "eq",
+                "values": [
+                  "x"
+                ],
+                "negate": true
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "y"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "a missing attribute does not match",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "eq",
+                "values": [
+                  "x"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a missing attribute does not match even when negated",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "eq",
+                "values": [
+                  "x"
+                ],
+                "negate": true
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a null attribute counts as missing",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "eq",
+                "values": [
+                  "x"
+                ],
+                "negate": true
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": null
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "the key attribute reads the targeting key",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "key",
+                "op": "in",
+                "values": [
+                  "user-1"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "a clause on a context kind the context lacks does not match even when negated",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "context_kind": "org",
+                "attribute": "plan",
+                "op": "eq",
+                "values": [
+                  "pro"
+                ],
+                "negate": true
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "plan": "free"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "all clauses of a rule must match",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "country",
+                "op": "eq",
+                "values": [
+                  "NZ"
+                ]
+              },
+              {
+                "attribute": "plan",
+                "op": "eq",
+                "values": [
+                  "pro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "country": "NZ",
+          "plan": "free"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a rule with no clauses matches every context",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "the first matching rule wins",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "first",
+            "clauses": [
+              {
+                "attribute": "plan",
+                "op": "eq",
+                "values": [
+                  "pro"
+                ]
+              }
+            ],
+            "variation": 1
+          },
+          {
+            "id": "second",
+            "clauses": [],
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "plan": "pro"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "first"
+      }
+    },
+    {
+      "name": "a later rule matches when earlier rules do not",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "first",
+            "clauses": [
+              {
+                "attribute": "plan",
+                "op": "eq",
+                "values": [
+                  "pro"
+                ]
+              }
+            ],
+            "variation": 1
+          },
+          {
+            "id": "second",
+            "clauses": [],
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "plan": "free"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "second"
+      }
+    }
+  ]
+}

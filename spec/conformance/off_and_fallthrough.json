@@ -1,0 +1,284 @@
+{
+  "$schema": "./schema.json",
+  "description": "The off check, the off variation and the fallthrough.",
+  "cases": [
+    {
+      "name": "an off flag serves its off variation",
+      "flag": {
+        "key": "flag",
+        "on": false,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 2,
+        "reason": "DISABLED"
+      }
+    },
+    {
+      "name": "an off flag without an off variation serves nothing",
+      "flag": {
+        "key": "flag",
+        "on": false,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": null,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "DISABLED"
+      }
+    },
+    {
+      "name": "an off flag with an absent off variation serves nothing",
+      "flag": {
+        "key": "flag",
+        "on": false,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "DISABLED"
+      }
+    },
+    {
+      "name": "an off flag ignores rules that would match",
+      "flag": {
+        "key": "flag",
+        "on": false,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 2,
+        "reason": "DISABLED"
+      }
+    },
+    {
+      "name": "an on flag with nothing but a fixed fallthrough is static",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "STATIC"
+      }
+    },
+    {
+      "name": "an on flag whose rules do not match serves the fallthrough",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "plan",
+                "op": "eq",
+                "values": [
+                  "pro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "an on flag with targets but no match serves the fallthrough",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "someone-else"
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "the fallthrough serves structured JSON values",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          {
+            "limit": 10,
+            "tiers": [
+              "a",
+              "b"
+            ]
+          },
+          null
+        ],
+        "off_variation": 1,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": {
+          "limit": 10,
+          "tiers": [
+            "a",
+            "b"
+          ]
+        },
+        "variation_index": 0,
+        "reason": "STATIC"
+      }
+    },
+    {
+      "name": "unknown fields are ignored",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "description": "forward compatible",
+        "tags": [
+          "x"
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "STATIC"
+      }
+    }
+  ]
+}
