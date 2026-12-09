@@ -4,6 +4,7 @@
  * @packageDocumentation
  */
 
+import { portableSource } from './regex.js';
 import { EvaluationError, type ErrorCode } from './result.js';
 
 /**
@@ -158,16 +159,21 @@ function buildStringTest(op: string, values: readonly unknown[], code: ErrorCode
 }
 
 /**
- * Compiles a regular expression with Unicode code point semantics, as Python's `re` uses.
+ * Compiles a `matches` pattern in the portable dialect, with ASCII shorthands and `.` matching
+ * any character.
  *
  * @param pattern - The pattern.
- * @param code - The error code when it does not compile.
+ * @param code - The error code when it is outside the portable dialect.
  * @returns The compiled pattern.
- * @throws {@link EvaluationError} The pattern does not compile.
+ * @throws {@link EvaluationError} The pattern is outside the portable dialect or does not compile.
  */
 function compile(pattern: string, code: ErrorCode): RegExp {
+  const source = portableSource(pattern);
+  if (source === null) {
+    throw new EvaluationError(code);
+  }
   try {
-    return new RegExp(pattern, 'u');
+    return new RegExp(source, 'su');
   } catch {
     throw new EvaluationError(code);
   }
@@ -180,7 +186,7 @@ function compile(pattern: string, code: ErrorCode): RegExp {
  * @param values - The clause values; each must be a valid pattern.
  * @param code - The error code for malformed values.
  * @returns A predicate true when a string attribute contains a match for any pattern.
- * @throws {@link EvaluationError} A pattern is not a string or does not compile.
+ * @throws {@link EvaluationError} A pattern is not a string or is outside the portable dialect.
  */
 function buildMatches(_op: string, values: readonly unknown[], code: ErrorCode): Predicate {
   const patterns = strings(values, code).map((pattern) => compile(pattern, code));

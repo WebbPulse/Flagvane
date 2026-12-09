@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Final, TypeAlias, TypeGuard
 
+from flagvane.evaluation.regex import portable_source
 from flagvane.evaluation.result import EvaluationError
 
 if TYPE_CHECKING:
@@ -272,20 +273,23 @@ def _build_string_test(op: str, values: Sequence[object], code: ErrorCode) -> Ca
 
 
 def _compile(pattern: str, code: ErrorCode) -> re.Pattern[str]:
-    """Compile a regular expression.
+    """Compile a ``matches`` pattern in the portable dialect.
 
     Args:
         pattern: The pattern.
-        code: The error code when it does not compile.
+        code: The error code when it is outside the portable dialect.
 
     Returns:
-        The compiled pattern.
+        The compiled pattern, with ASCII shorthands and ``.`` matching any character.
 
     Raises:
-        EvaluationError: The pattern does not compile.
+        EvaluationError: The pattern is outside the portable dialect or does not compile.
     """
+    source = portable_source(pattern)
+    if source is None:
+        raise EvaluationError(code)
     try:
-        return re.compile(pattern)
+        return re.compile(source, re.ASCII | re.DOTALL)
     except re.error as error:
         raise EvaluationError(code) from error
 
@@ -302,7 +306,7 @@ def _build_matches(_op: str, values: Sequence[object], code: ErrorCode) -> Calla
         A predicate true when a string attribute contains a match for any pattern.
 
     Raises:
-        EvaluationError: A pattern is not a string or does not compile.
+        EvaluationError: A pattern is not a string or is outside the portable dialect.
     """
     patterns = [_compile(value, code) for value in _strings(values, code)]
     return lambda attribute: (
