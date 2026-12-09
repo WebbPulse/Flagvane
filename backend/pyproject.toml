@@ -1,0 +1,79 @@
+[project]
+name = "flagvane-backend"
+version = "0"
+description = "Flagvane management and evaluation API, served by FastAPI on AWS Lambda."
+requires-python = ">=3.13"
+dependencies = [
+  "webbpulse[fastapi]>=0.121.0,<1",
+  "fastapi>=0.115",
+  "pydantic>=2.9,<3",
+  "pydantic-settings>=2.6,<3",
+]
+
+[dependency-groups]
+dev = [
+  "uvicorn>=0.32",
+  "httpx2>=2",
+  "pytest>=8",
+  "pytest-cov>=6",
+  "ruff>=0.15",
+  "pyright>=1.1.400",
+  "bandit>=1.8",
+  "pip-audit>=2.9",
+]
+e2e = [
+  "httpx>=0.27",
+  "pytest>=8",
+]
+
+[tool.uv]
+package = false
+
+[[tool.uv.index]]
+name = "codeartifact"
+url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/"
+explicit = true
+
+[tool.uv.sources]
+webbpulse = { index = "codeartifact" }
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+  "COM812",
+  "CPY001",
+  "D203",
+  "D213",
+  "ISC001",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+"e2e/**" = ["S101"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.pyright]
+include = ["app", "tests", "e2e"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.13"
+typeCheckingMode = "standard"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["app"]
+
+[tool.bandit]
+exclude_dirs = [".venv", "tests", "e2e"]

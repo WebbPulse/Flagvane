@@ -1,0 +1,245 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main, staging]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      sdk-python: ${{ steps.filter.outputs.sdk-python }}
+      sdk-typescript: ${{ steps.filter.outputs.sdk-typescript }}
+      terraform: ${{ steps.filter.outputs.terraform }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Detect changed paths
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+              - '.github/workflows/ci.yml'
+            frontend:
+              - 'frontend/**'
+              - '.github/workflows/ci.yml'
+            sdk-python:
+              - 'sdks/python/**'
+              - '.github/workflows/ci.yml'
+            sdk-typescript:
+              - 'sdks/typescript/**'
+              - '.github/workflows/ci.yml'
+            terraform:
+              - 'terraform/**'
+              - '.github/workflows/ci.yml'
+
+  backend:
+    name: Backend
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' && vars.CI_AWS_ROLE_ARN != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/.github/.github/workflows/python-ci.yml@v3
+    with:
+      python-version: "3.13"
+      working-directory: backend
+      install-command: >-
+        uv lock --check &&
+        uv sync --frozen &&
+        uv run --no-sync python -c
+        'import importlib.metadata as m; print("webbpulse", m.version("webbpulse"))'
+      ruff-target: "app tests e2e"
+      typecheck-command: pyright
+      security-commands: |
+        bandit -c pyproject.toml -r app -ll
+        uv export --frozen --no-dev --no-emit-project --no-hashes --no-emit-package webbpulse -o /tmp/requirements-audit.txt && pip-audit --no-deps -r /tmp/requirements-audit.txt
+      pytest-workers: ""
+      coverage-source: app
+      test-env-json: '{"ENVIRONMENT": "test"}'
+      codeartifact-domain: webbpulse
+      codeartifact-index: codeartifact
+      aws-region: us-west-2
+    secrets:
+      role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
+      codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
+
+  frontend:
+    name: Frontend
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/.github/.github/workflows/typescript-ci.yml@v3
+    with:
+      node-version: "22"
+      working-directory: frontend
+      package-manager: pnpm
+      lint-command: pnpm run lint
+      format-check-command: pnpm run format:check
+      typecheck-command: pnpm run type-check
+      test-command: pnpm run test
+      build-command: pnpm run build
+      audit-level: moderate
+
+  sdk-python:
+    name: Python SDK
+    needs: changes
+    if: needs.changes.outputs.sdk-python == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/.github/.github/workflows/python-ci.yml@v3
+    with:
+      python-version: "3.13"
+      working-directory: sdks/python
+      install-command: uv lock --check && uv sync --frozen
+      ruff-target: "src tests"
+      typecheck-command: pyright
+      pytest-workers: ""
+      coverage-source: flagvane
+
+  sdk-typescript:
+    name: TypeScript SDK
+    needs: changes
+    if: needs.changes.outputs.sdk-typescript == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/.github/.github/workflows/typescript-ci.yml@v3
+    with:
+      node-version: "22"
+      working-directory: sdks/typescript
+      package-manager: pnpm
+      lint-command: pnpm run lint
+      format-check-command: pnpm run format:check
+      typecheck-command: pnpm run type-check
+      test-command: pnpm run test
+      build-command: pnpm run build
+      audit-level: moderate
+
+  terraform:
+    name: Terraform format and lint
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.16.4"
+          terraform_wrapper: false
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive -diff
+
+      - name: Set up TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: v0.66.0
+
+      - name: Lint
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tflint --init
+          tflint --format compact
+
+  dependency-pins-local:
+    name: dependency-pins-local (PLAT-278)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.10"
+          enable-cache: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Fail when a uv.lock is out of sync with its pyproject.toml
+        run: |
+          set -euo pipefail
+          for project in backend sdks/python; do
+            echo "::group::uv lock --check in ${project}"
+            (cd "$project" && uv lock --check)
+            echo "::endgroup::"
+          done
+
+      - name: Fail when a pnpm-lock.yaml is out of sync with its package.json
+        run: |
+          set -euo pipefail
+          corepack enable
+          for project in frontend sdks/typescript; do
+            echo "::group::pnpm install --frozen-lockfile --lockfile-only in ${project}"
+            (cd "$project" && pnpm install --frozen-lockfile --lockfile-only --ignore-scripts)
+            echo "::endgroup::"
+          done
+
+  workflow-lint:
+    name: Workflow lint
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/workflow-lint.yml@v3
+
+  all-checks-passed:
+    name: all-checks-passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+      - changes
+      - backend
+      - frontend
+      - sdk-python
+      - sdk-typescript
+      - terraform
+      - dependency-pins-local
+      - workflow-lint
+    if: always()
+    steps:
+      - name: Fail unless every upstream job succeeded or was skipped
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -Eq '"result": *"(failure|cancelled)"'; then
+            echo "::error::at least one upstream job failed or was cancelled"
+            exit 1
+          fi
