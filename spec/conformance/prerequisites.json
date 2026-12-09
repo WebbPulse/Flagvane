@@ -1,0 +1,749 @@
+{
+  "$schema": "./schema.json",
+  "description": "Prerequisite flags, chains and cycles.",
+  "cases": [
+    {
+      "name": "a met prerequisite lets evaluation continue",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "parent",
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {
+        "parent": {
+          "key": "parent",
+          "on": true,
+          "salt": "parent",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 1
+          }
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a prerequisite serving another variation turns the flag off",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "parent",
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {
+        "parent": {
+          "key": "parent",
+          "on": true,
+          "salt": "parent",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 1
+          }
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 2,
+        "reason": "DISABLED",
+        "prerequisite_key": "parent"
+      }
+    },
+    {
+      "name": "an off prerequisite is unmet even when its off variation is the required one",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "parent",
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {
+        "parent": {
+          "key": "parent",
+          "on": false,
+          "salt": "parent",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 1
+          }
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 2,
+        "reason": "DISABLED",
+        "prerequisite_key": "parent"
+      }
+    },
+    {
+      "name": "a missing prerequisite is unmet",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "ghost",
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {},
+      "expected": {
+        "value": "off",
+        "variation_index": 2,
+        "reason": "DISABLED",
+        "prerequisite_key": "ghost"
+      }
+    },
+    {
+      "name": "the first unmet prerequisite is reported",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "a",
+            "variation": 1
+          },
+          {
+            "key": "b",
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {
+        "a": {
+          "key": "a",
+          "on": true,
+          "salt": "a",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 1
+          }
+        },
+        "b": {
+          "key": "b",
+          "on": true,
+          "salt": "b",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 1
+          }
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 2,
+        "reason": "DISABLED",
+        "prerequisite_key": "b"
+      }
+    },
+    {
+      "name": "prerequisites are evaluated through a chain",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "a",
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {
+        "a": {
+          "key": "a",
+          "on": true,
+          "salt": "a",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 1
+          },
+          "prerequisites": [
+            {
+              "key": "b",
+              "variation": 1
+            }
+          ]
+        },
+        "b": {
+          "key": "b",
+          "on": true,
+          "salt": "b",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 0
+          }
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 2,
+        "reason": "DISABLED",
+        "prerequisite_key": "a"
+      }
+    },
+    {
+      "name": "a prerequisite's targeting decides its variation",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "a",
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {
+        "a": {
+          "key": "a",
+          "on": true,
+          "salt": "a",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 0
+          },
+          "targets": [
+            {
+              "values": [
+                "user-1"
+              ],
+              "variation": 1
+            }
+          ]
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a prerequisite cycle is an error",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "a",
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {
+        "a": {
+          "key": "a",
+          "on": true,
+          "salt": "a",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 1
+          },
+          "prerequisites": [
+            {
+              "key": "flag",
+              "variation": 0
+            }
+          ]
+        },
+        "flag": {
+          "key": "flag",
+          "on": true,
+          "salt": "salt",
+          "variations": [
+            "fallthrough",
+            "matched",
+            "off"
+          ],
+          "off_variation": 2,
+          "fallthrough": {
+            "variation": 0
+          },
+          "prerequisites": [
+            {
+              "key": "a",
+              "variation": 1
+            }
+          ]
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "PREREQUISITE_CYCLE"
+      }
+    },
+    {
+      "name": "a flag that is its own prerequisite is an error",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "flag",
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {
+        "flag": {
+          "key": "flag",
+          "on": true,
+          "salt": "salt",
+          "variations": [
+            "fallthrough",
+            "matched",
+            "off"
+          ],
+          "off_variation": 2,
+          "fallthrough": {
+            "variation": 0
+          },
+          "prerequisites": [
+            {
+              "key": "flag",
+              "variation": 0
+            }
+          ]
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "PREREQUISITE_CYCLE"
+      }
+    },
+    {
+      "name": "an off flag does not evaluate its prerequisites, even cyclic ones",
+      "flag": {
+        "key": "flag",
+        "on": false,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "flag",
+            "variation": 0
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {},
+      "expected": {
+        "value": "off",
+        "variation_index": 2,
+        "reason": "DISABLED"
+      }
+    },
+    {
+      "name": "a diamond of prerequisites is not a cycle",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "a",
+            "variation": 1
+          },
+          {
+            "key": "b",
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {
+        "a": {
+          "key": "a",
+          "on": true,
+          "salt": "a",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 1
+          },
+          "prerequisites": [
+            {
+              "key": "c",
+              "variation": 1
+            }
+          ]
+        },
+        "b": {
+          "key": "b",
+          "on": true,
+          "salt": "b",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 1
+          },
+          "prerequisites": [
+            {
+              "key": "c",
+              "variation": 1
+            }
+          ]
+        },
+        "c": {
+          "key": "c",
+          "on": true,
+          "salt": "c",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 1
+          }
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a malformed prerequisite flag is an error",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "a",
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": {
+        "a": {
+          "key": "a",
+          "on": "yes"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "prerequisite flags must be keyed by flag key",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "a",
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1"
+      },
+      "flags": [],
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a prerequisite flag's evaluation error is the flag's error",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "prerequisites": [
+          {
+            "key": "a",
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "attributes": {}
+      },
+      "flags": {
+        "a": {
+          "key": "a",
+          "on": true,
+          "salt": "a",
+          "variations": [
+            "v0",
+            "v1"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "rollout": {
+              "variations": [
+                {
+                  "variation": 1,
+                  "weight": 100000
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "BUCKET_BY_MISSING"
+      }
+    }
+  ]
+}

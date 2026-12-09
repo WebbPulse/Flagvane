@@ -1,0 +1,306 @@
+{
+  "$schema": "./schema.json",
+  "description": "Bucketing golden values: bucket = int(sha1(\"{flag_key}.{salt}.{bucket_by_value}\") first 15 hex digits, 16) mod 100000, over UTF-8 bytes. Computed independently of any engine.",
+  "buckets": [
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-0",
+      "bucket": 72352
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-1",
+      "bucket": 49434
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-2",
+      "bucket": 83362
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-3",
+      "bucket": 37625
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-4",
+      "bucket": 30709
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-5",
+      "bucket": 25880
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-6",
+      "bucket": 75644
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-7",
+      "bucket": 35181
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-8",
+      "bucket": 11840
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-9",
+      "bucket": 67013
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-10",
+      "bucket": 75822
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-11",
+      "bucket": 28090
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-12",
+      "bucket": 81523
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-13",
+      "bucket": 84816
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-14",
+      "bucket": 67539
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-15",
+      "bucket": 11435
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-16",
+      "bucket": 7390
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-17",
+      "bucket": 44956
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-18",
+      "bucket": 51966
+    },
+    {
+      "flag_key": "new-checkout",
+      "salt": "a1b2c3",
+      "bucket_by_value": "user-19",
+      "bucket": 16486
+    },
+    {
+      "flag_key": "flag-0",
+      "salt": "salt",
+      "bucket_by_value": "user-1",
+      "bucket": 36203
+    },
+    {
+      "flag_key": "flag-1",
+      "salt": "salt",
+      "bucket_by_value": "user-1",
+      "bucket": 49710
+    },
+    {
+      "flag_key": "flag-2",
+      "salt": "salt",
+      "bucket_by_value": "user-1",
+      "bucket": 20574
+    },
+    {
+      "flag_key": "flag-3",
+      "salt": "salt",
+      "bucket_by_value": "user-1",
+      "bucket": 5156
+    },
+    {
+      "flag_key": "flag-4",
+      "salt": "salt",
+      "bucket_by_value": "user-1",
+      "bucket": 47839
+    },
+    {
+      "flag_key": "flag-5",
+      "salt": "salt",
+      "bucket_by_value": "user-1",
+      "bucket": 48273
+    },
+    {
+      "flag_key": "flag-6",
+      "salt": "salt",
+      "bucket_by_value": "user-1",
+      "bucket": 71331
+    },
+    {
+      "flag_key": "flag-7",
+      "salt": "salt",
+      "bucket_by_value": "user-1",
+      "bucket": 55962
+    },
+    {
+      "flag_key": "flag-8",
+      "salt": "salt",
+      "bucket_by_value": "user-1",
+      "bucket": 32506
+    },
+    {
+      "flag_key": "flag-9",
+      "salt": "salt",
+      "bucket_by_value": "user-1",
+      "bucket": 33285
+    },
+    {
+      "flag_key": "pricing.v2",
+      "salt": "",
+      "bucket_by_value": "org-42",
+      "bucket": 86337
+    },
+    {
+      "flag_key": "pricing.v2",
+      "salt": "s",
+      "bucket_by_value": "org-42",
+      "bucket": 40881
+    },
+    {
+      "flag_key": "pricing.v2",
+      "salt": "0",
+      "bucket_by_value": "org-42",
+      "bucket": 54166
+    },
+    {
+      "flag_key": "pricing.v2",
+      "salt": "salt with spaces",
+      "bucket_by_value": "org-42",
+      "bucket": 78252
+    },
+    {
+      "flag_key": "pricing.v2",
+      "salt": "ünïcödé",
+      "bucket_by_value": "org-42",
+      "bucket": 97492
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "",
+      "bucket": 20887
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "0",
+      "bucket": 93573
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "12345",
+      "bucket": 16820
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "-1",
+      "bucket": 38673
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "ann@example.com",
+      "bucket": 21667
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "user.with.dots",
+      "bucket": 11292
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "日本語",
+      "bucket": 80213
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "emoji-🚀",
+      "bucket": 95737
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bucket": 41811
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": " spaced ",
+      "bucket": 23903
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "UPPER",
+      "bucket": 35425
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "upper",
+      "bucket": 7020
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "01HZY0000000000000000000",
+      "bucket": 11841
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "00000000-0000-0000-0000-000000000000",
+      "bucket": 45144
+    },
+    {
+      "flag_key": "rollout",
+      "salt": "pepper",
+      "bucket_by_value": "null",
+      "bucket": 3127
+    }
+  ]
+}

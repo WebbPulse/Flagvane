@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Flagvane config snapshot, schema version 1",
+  "description": "Every flag and segment of one project environment, served to SDKs for local evaluation (FLAG-6) and consumed by the Python and TypeScript SDKs. The service answers GET {base_url}/v1/config with this document, authorised by 'Authorization: Bearer <sdk key>', with a strong content-addressed ETag, and with 304 Not Modified to a matching If-None-Match. Flags and segments are keyed by their key and use exactly the shape the evaluation engine consumes (spec/conformance), so an SDK passes 'flags' and 'segments' to the engine unchanged. Members not listed here are reserved: producers must not add them under schema_version 1, and consumers ignore unknown members inside flags and segments. A client-key snapshot omits server-only flags and the included and excluded lists of segments.",
+  "type": "object",
+  "required": ["schema_version", "version", "project", "environment", "flags", "segments"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "description": "Allowed in example files only; the service never sends it." },
+    "schema_version": {
+      "const": 1,
+      "description": "The wire format's major version. A breaking change to this document increments it; SDKs reject versions they do not know and keep serving their last good snapshot."
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The environment's config version. The publisher increments it on every flag or segment change, so a larger version is always newer."
+    },
+    "project": { "$ref": "#/$defs/key", "description": "The project key." },
+    "environment": { "$ref": "#/$defs/key", "description": "The environment key." },
+    "flags": {
+      "type": "object",
+      "description": "Flag configs keyed by flag key. Each member's 'key' equals its member name.",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": { "$ref": "#/$defs/flag" }
+    },
+    "segments": {
+      "type": "object",
+      "description": "Segment configs keyed by segment key. Each member's 'key' equals its member name.",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": { "$ref": "#/$defs/segment" }
+    }
+  },
+  "$defs": {
+    "key": { "type": "string", "minLength": 1 },
+    "index": { "type": "integer", "minimum": 0 },
+    "weightedVariation": {
+      "type": "object",
+      "required": ["variation", "weight"],
+      "additionalProperties": false,
+      "properties": {
+        "variation": { "$ref": "#/$defs/index" },
+        "weight": { "type": "integer", "minimum": 0, "maximum": 100000, "description": "Thousandths of a percent." }
+      }
+    },
+    "rollout": {
+      "type": "object",
+      "required": ["variations"],
+      "additionalProperties": false,
+      "description": "A percentage split whose weights sum to 100000.",
+      "properties": {
+        "variations": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/weightedVariation" } },
+        "bucket_by": { "type": "string", "minLength": 1, "description": "The attribute hashed for bucketing; defaults to key." },
+        "context_kind": { "$ref": "#/$defs/key", "description": "The context kind bucketed on; defaults to user." }
+      }
+    },
+    "serve": {
+      "type": "object",
+      "description": "Exactly one of a fixed variation index or a rollout.",
+      "oneOf": [
+        { "required": ["variation"], "not": { "required": ["rollout"] } },
+        { "required": ["rollout"], "not": { "required": ["variation"] } }
+      ],
+      "properties": {
+        "variation": { "$ref": "#/$defs/index" },
+        "rollout": { "$ref": "#/$defs/rollout" }
+      }
+    },
+    "clause": {
+      "type": "object",
+      "required": ["op", "values"],
+      "additionalProperties": false,
+      "properties": {
+        "attribute": { "type": "string", "minLength": 1, "description": "Defaults to key, the targeting key. Not used by segment_match." },
+        "context_kind": { "$ref": "#/$defs/key", "description": "Defaults to user." },
+        "op": {
+          "enum": [
+            "eq", "in", "contains", "starts_with", "ends_with", "matches",
+            "lt", "lte", "gt", "gte",
+            "semver_eq", "semver_lt", "semver_lte", "semver_gt", "semver_gte",
+            "before", "after", "segment_match"
+          ]
+        },
+        "values": { "type": "array" },
+        "negate": { "type": "boolean" }
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": ["values", "variation"],
+      "additionalProperties": false,
+      "properties": {
+        "values": { "type": "array", "items": { "type": "string" }, "description": "Targeting keys." },
+        "variation": { "$ref": "#/$defs/index" },
+        "context_kind": { "$ref": "#/$defs/key" }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "required": ["id", "clauses"],
+      "allOf": [{ "$ref": "#/$defs/serve" }],
+      "unevaluatedProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/key", "description": "Unique within the flag." },
+        "clauses": { "type": "array", "items": { "$ref": "#/$defs/clause" } }
+      }
+    },
+    "prerequisite": {
+      "type": "object",
+      "required": ["key", "variation"],
+      "additionalProperties": false,
+      "properties": {
+        "key": { "$ref": "#/$defs/key" },
+        "variation": { "$ref": "#/$defs/index" }
+      }
+    },
+    "flag": {
+      "type": "object",
+      "required": ["key", "on", "salt", "variations", "fallthrough"],
+      "additionalProperties": false,
+      "properties": {
+        "key": { "$ref": "#/$defs/key" },
+        "on": { "type": "boolean" },
+        "salt": { "type": "string", "minLength": 1 },
+        "variations": { "type": "array", "minItems": 1, "description": "The variation values; any JSON." },
+        "off_variation": { "oneOf": [{ "$ref": "#/$defs/index" }, { "type": "null" }] },
+        "fallthrough": { "$ref": "#/$defs/serve" },
+        "targets": { "type": "array", "items": { "$ref": "#/$defs/target" } },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+        "prerequisites": { "type": "array", "items": { "$ref": "#/$defs/prerequisite" } },
+        "version": { "type": "integer", "minimum": 0, "description": "The flag config's own version." }
+      }
+    },
+    "segmentRule": {
+      "type": "object",
+      "required": ["id", "clauses"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/key", "description": "Unique within the segment." },
+        "clauses": { "type": "array", "items": { "$ref": "#/$defs/clause" } }
+      }
+    },
+    "segment": {
+      "type": "object",
+      "required": ["key"],
+      "additionalProperties": false,
+      "properties": {
+        "key": { "$ref": "#/$defs/key" },
+        "context_kind": { "$ref": "#/$defs/key" },
+        "included": { "type": "array", "items": { "type": "string" } },
+        "excluded": { "type": "array", "items": { "type": "string" } },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/segmentRule" } }
+      }
+    }
+  }
+}

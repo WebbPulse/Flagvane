@@ -1,0 +1,463 @@
+{
+  "$schema": "./schema.json",
+  "description": "Context shapes: default kind, other kinds, multi-kind and invalid contexts.",
+  "cases": [
+    {
+      "name": "a context without a kind is a user context",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "plan",
+                "op": "eq",
+                "values": [
+                  "pro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "targetingKey": "user-1",
+        "attributes": {
+          "plan": "pro"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "a single org context matches org clauses",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "context_kind": "org",
+                "attribute": "plan",
+                "op": "eq",
+                "values": [
+                  "pro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "org",
+        "targetingKey": "org-1",
+        "attributes": {
+          "plan": "pro"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "a single org context does not match user clauses",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "plan",
+                "op": "eq",
+                "values": [
+                  "pro"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "org",
+        "targetingKey": "org-1",
+        "attributes": {
+          "plan": "pro"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a multi-kind context matches clauses on each kind",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "context_kind": "device",
+                "attribute": "os",
+                "op": "eq",
+                "values": [
+                  "ios"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "multi",
+        "contexts": {
+          "user": {
+            "targetingKey": "u"
+          },
+          "device": {
+            "targetingKey": "d",
+            "attributes": {
+              "os": "ios"
+            }
+          }
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "attributes cannot shadow the targeting key",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "key",
+                "op": "eq",
+                "values": [
+                  "spoofed"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "targetingKey": "user-1",
+        "attributes": {
+          "key": "spoofed"
+        }
+      },
+      "expected": {
+        "value": "fallthrough",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a context that is not an object is invalid",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": "user-1",
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "INVALID_CONTEXT"
+      }
+    },
+    {
+      "name": "a null context is invalid",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": null,
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "INVALID_CONTEXT"
+      }
+    },
+    {
+      "name": "a non-string targeting key is invalid",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": {
+        "targetingKey": 7
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "INVALID_CONTEXT"
+      }
+    },
+    {
+      "name": "attributes that are not an object are invalid",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": {
+        "targetingKey": "u",
+        "attributes": [
+          "a"
+        ]
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "INVALID_CONTEXT"
+      }
+    },
+    {
+      "name": "an empty kind is invalid",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": {
+        "kind": "",
+        "targetingKey": "u"
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "INVALID_CONTEXT"
+      }
+    },
+    {
+      "name": "a multi-kind context without parts is invalid",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": {
+        "kind": "multi",
+        "contexts": {}
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "INVALID_CONTEXT"
+      }
+    },
+    {
+      "name": "a multi-kind context without contexts is invalid",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": {
+        "kind": "multi"
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "INVALID_CONTEXT"
+      }
+    },
+    {
+      "name": "a multi-kind context cannot nest another multi-kind context",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        }
+      },
+      "context": {
+        "kind": "multi",
+        "contexts": {
+          "multi": {
+            "targetingKey": "u"
+          }
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "INVALID_CONTEXT"
+      }
+    },
+    {
+      "name": "a malformed flag is reported before an invalid context",
+      "flag": {
+        "key": "flag"
+      },
+      "context": null,
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    }
+  ]
+}
