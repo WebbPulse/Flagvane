@@ -84,7 +84,6 @@ updates:
       day: "monday"
     cooldown:
       default-days: 5
-      semver-major-days: 14
     open-pull-requests-limit: 5
     groups:
       minor-patch:
@@ -100,7 +99,6 @@ updates:
       day: "monday"
     cooldown:
       default-days: 5
-      semver-major-days: 14
     open-pull-requests-limit: 5
     groups:
       minor-patch:
