@@ -254,6 +254,7 @@ export class FlagvaneClient {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inFlight: AbortController | null = null;
   private running: Promise<void>;
+  private readonly listeners = new Set<() => void>();
 
   /**
    * Creates the client and starts polling.
@@ -330,6 +331,25 @@ export class FlagvaneClient {
     }
     this.inFlight?.abort();
     await this.running;
+  }
+
+  /**
+   * Registers a callback for each newly loaded snapshot.
+   *
+   * The callback runs after the client has started serving the new snapshot, so evaluations made
+   * inside it already see the new config. It does not run for unchanged (`304`) or failed polls.
+   * A callback that throws is reported to the logger and does not affect polling or other
+   * callbacks. Registering the same function twice registers it twice.
+   *
+   * @param listener - Called with no arguments whenever a new snapshot loads.
+   * @returns A function that removes this registration; calling it again does nothing.
+   */
+  subscribe(listener: () => void): () => void {
+    const registration = (): void => listener();
+    this.listeners.add(registration);
+    return () => {
+      this.listeners.delete(registration);
+    };
   }
 
   /**
@@ -590,6 +610,20 @@ export class FlagvaneClient {
     this.snapshot = snapshot;
     this.etag = etag;
     this.recovered();
+    this.notify();
+  }
+
+  /**
+   * Runs every registered listener, reporting any that throws.
+   */
+  private notify(): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        this.logger.warn(`a Flagvane snapshot listener failed: ${describe(error)}`);
+      }
+    }
   }
 
   /**
