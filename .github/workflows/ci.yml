@@ -139,8 +139,11 @@ jobs:
           version: "0.12.10"
           enable-cache: false
 
-      - name: Build the wheel
-        run: uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+      - name: Install only the locked build backend
+        run: uv sync --frozen --only-group build --python 3.13
+
+      - name: Build the wheel with the locked backend
+        run: uv build --wheel --no-build-isolation --no-sources --python .venv/bin/python --out-dir "$RUNNER_TEMP/dist"
 
       - name: Fail when the wheel declares a dependency outside an extra
         run: uv run --no-project --python 3.13 python scripts/check_wheel_requires.py "$RUNNER_TEMP"/dist/*.whl
