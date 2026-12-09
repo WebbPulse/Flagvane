@@ -1,3 +1,7 @@
+Scope: this license covers everything in this repository except the sdks/
+directory. The software in sdks/ is licensed under the Apache License,
+Version 2.0; see sdks/LICENSE.
+
 Required Notice: Copyright (c) 2026 WebbPulse
 
 # PolyForm Strict License 1.0.0
