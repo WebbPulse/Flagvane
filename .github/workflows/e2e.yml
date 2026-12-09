@@ -18,9 +18,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    name: Check the Environment is configured
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ${{ (github.event.workflow_run.head_branch || github.ref_name) == 'main' && 'production' || 'staging' }}
+    permissions:
+      contents: read
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - name: Skip the suite until AWS_DEPLOY_ROLE_ARN and E2E_API_BASE_URL are set
+        id: check
+        env:
+          ENVIRONMENT: ${{ (github.event.workflow_run.head_branch || github.ref_name) == 'main' && 'production' || 'staging' }}
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          E2E_API_BASE_URL: ${{ vars.E2E_API_BASE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$AWS_DEPLOY_ROLE_ARN" ] || [ -z "$E2E_API_BASE_URL" ]; then
+            echo "::notice::AWS_DEPLOY_ROLE_ARN or E2E_API_BASE_URL is not set on the ${ENVIRONMENT} Environment yet, so the suite is skipped."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
   staging:
     name: Suite (staging)
-    if: (github.event.workflow_run.head_branch || github.ref_name) != 'main'
+    needs: preflight
+    if: needs.preflight.outputs.configured == 'true' && (github.event.workflow_run.head_branch || github.ref_name) != 'main'
     permissions:
       contents: read
       actions: read
@@ -36,7 +62,8 @@ jobs:
 
   production:
     name: Suite (production)
-    if: (github.event.workflow_run.head_branch || github.ref_name) == 'main'
+    needs: preflight
+    if: needs.preflight.outputs.configured == 'true' && (github.event.workflow_run.head_branch || github.ref_name) == 'main'
     permissions:
       contents: read
       actions: read

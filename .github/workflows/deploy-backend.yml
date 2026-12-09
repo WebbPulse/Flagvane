@@ -18,7 +18,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    name: Check the Environment is configured
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    permissions:
+      contents: read
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - name: Skip the deploy until AWS_DEPLOY_ROLE_ARN is set
+        id: check
+        env:
+          ENVIRONMENT: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$AWS_DEPLOY_ROLE_ARN" ]; then
+            echo "::notice::AWS_DEPLOY_ROLE_ARN is not set on the ${ENVIRONMENT} Environment yet, so nothing is deployed."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
   zip:
+    needs: preflight
+    if: needs.preflight.outputs.configured == 'true'
     permissions:
       contents: read
       id-token: write
@@ -37,6 +63,8 @@ jobs:
 
   lambda-api-gate:
     name: Resolve the lambda-api deploy
+    needs: preflight
+    if: needs.preflight.outputs.configured == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
