@@ -9,7 +9,13 @@ import { describe, expect, it } from 'vitest';
 
 const ROOT = new URL('../', import.meta.url);
 const SOURCES = new URL('./', import.meta.url);
-const OPENFEATURE_PEERS = ['@openfeature/core', '@openfeature/server-sdk', '@openfeature/web-sdk'];
+const OPTIONAL_PEERS = [
+  '@openfeature/core',
+  '@openfeature/server-sdk',
+  '@openfeature/web-sdk',
+  'react',
+];
+const SEPARATE_ENTRY_POINTS: ReadonlySet<string> = new Set(['openfeature.ts', 'react.ts']);
 
 /**
  * Reads the package manifest.
@@ -51,7 +57,7 @@ function shippedSources(directory: URL): URL[] {
     const isShipped =
       entry.name.endsWith('.ts') &&
       !entry.name.endsWith('.test.ts') &&
-      entry.name !== 'openfeature.ts';
+      !SEPARATE_ENTRY_POINTS.has(entry.name);
     return isShipped ? [new URL(entry.name, directory)] : [];
   });
 }
@@ -63,21 +69,22 @@ describe('package.json', () => {
     expect(manifest()['bundledDependencies'] ?? []).toEqual([]);
   });
 
-  it('declares the OpenFeature packages only as optional peers', () => {
+  it('declares the OpenFeature packages and React only as optional peers', () => {
     const peers = manifest()['peerDependencies'];
     const meta = manifest()['peerDependenciesMeta'];
     expect(Object.keys(typeof peers === 'object' && peers !== null ? peers : {}).sort()).toEqual(
-      OPENFEATURE_PEERS,
+      OPTIONAL_PEERS,
     );
     expect(meta).toEqual(
-      Object.fromEntries(OPENFEATURE_PEERS.map((name) => [name, { optional: true }])),
+      Object.fromEntries(OPTIONAL_PEERS.map((name) => [name, { optional: true }])),
     );
   });
 
-  it('exposes the OpenFeature providers through their own entry point', () => {
+  it('exposes the OpenFeature providers and React bindings through their own entry points', () => {
     expect(manifest()['exports']).toEqual({
       '.': { types: './dist/index.d.ts', import: './dist/index.js' },
       './openfeature': { types: './dist/openfeature.d.ts', import: './dist/openfeature.js' },
+      './react': { types: './dist/react.d.ts', import: './dist/react.js' },
     });
   });
 });

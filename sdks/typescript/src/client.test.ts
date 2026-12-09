@@ -338,6 +338,50 @@ describe('FlagvaneClient over HTTP', () => {
     expect(service.received[2]?.headers['if-none-match']).toBe('"v43"');
   });
 
+  it('notifies subscribers of each new snapshot, but not of 304s or failures', async () => {
+    const newer = SERVER_SNAPSHOT.replace('"version": 42', '"version": 43');
+    service.reply(
+      { status: 200, body: SERVER_SNAPSHOT, etag: '"v42"' },
+      { status: 304 },
+      { status: 500 },
+      { status: 200, body: newer, etag: '"v43"' },
+      { status: 304 },
+    );
+    const seen: (number | null)[] = [];
+    const flagvane = client({ pollIntervalMs: 10 });
+    flagvane.subscribe(() => seen.push(flagvane.configVersion));
+    await until(() => service.received.length >= 6);
+    expect(seen).toEqual([42, 43]);
+  });
+
+  it('stops notifying after unsubscribe and isolates a throwing subscriber', async () => {
+    const newer = SERVER_SNAPSHOT.replace('"version": 42', '"version": 43');
+    service.reply(
+      { status: 200, body: SERVER_SNAPSHOT, etag: '"v42"' },
+      { status: 200, body: newer, etag: '"v43"' },
+      { status: 304 },
+    );
+    const kept: number[] = [];
+    const dropped: number[] = [];
+    const flagvane = client({ pollIntervalMs: 10 });
+    flagvane.subscribe(() => {
+      throw new Error('listener broke');
+    });
+    flagvane.subscribe(() => kept.push(1));
+    const unsubscribe = flagvane.subscribe(() => {
+      dropped.push(1);
+      unsubscribe();
+      unsubscribe();
+    });
+    await until(() => flagvane.configVersion === 43);
+    expect(kept).toEqual([1, 1]);
+    expect(dropped).toEqual([1]);
+    expect(logger.at('warn')).toEqual([
+      'a Flagvane snapshot listener failed: listener broke',
+      'a Flagvane snapshot listener failed: listener broke',
+    ]);
+  });
+
   it('accepts a gzip-encoded snapshot', async () => {
     service.reply({ status: 200, body: SERVER_SNAPSHOT, gzip: true });
     const flagvane = client();
