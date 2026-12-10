@@ -1,13 +1,25 @@
 {
   "name": "flagvane",
   "version": "0.0.0",
-  "private": true,
   "description": "TypeScript SDK for Flagvane feature flags and experiments.",
   "license": "Apache-2.0",
+  "homepage": "https://github.com/WebbPulse/Flagvane/tree/main/sdks/typescript#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WebbPulse/Flagvane.git",
+    "directory": "sdks/typescript"
+  },
+  "bugs": {
+    "url": "https://github.com/WebbPulse/Flagvane/issues"
+  },
   "type": "module",
   "packageManager": "pnpm@12.28.0+sha512.1dbe73bc3b975a92803cb58b5e65e761ac22e60990e6bc5b5d89b73df616eec74aaee5f83290ddd628fec2988fe869fbfb88117f68a2c86c5d125bdab7321369",
   "engines": {
     "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "files": [
     "dist",
@@ -74,7 +86,7 @@
     "prettier": "^3.10.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "rolldown": "1.3.4",
+    "rolldown": "1.4.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.75.0",
     "vitest": "^5.1.2"

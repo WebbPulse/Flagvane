@@ -2,7 +2,6 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, staging]
 
 permissions:
   contents: read
@@ -54,7 +53,7 @@ jobs:
   backend:
     name: Backend
     needs: changes
-    if: needs.changes.outputs.backend == 'true' && vars.CI_AWS_ROLE_ARN != ''
+    if: needs.changes.outputs.backend == 'true'
     permissions:
       contents: read
       id-token: write
@@ -64,7 +63,7 @@ jobs:
       working-directory: backend
       install-command: >-
         uv lock --check &&
-        uv sync --frozen &&
+        uv sync --frozen --all-groups &&
         uv run --no-sync python -c
         'import importlib.metadata as m; print("webbpulse", m.version("webbpulse"))'
       ruff-target: "app tests e2e"
@@ -79,7 +78,7 @@ jobs:
       codeartifact-index: codeartifact
       aws-region: us-west-2
     secrets:
-      role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
+      role-to-assume: ${{ vars.CI_AWS_ROLE_ARN || vars.CODEARTIFACT_READ_ROLE_ARN }}
       codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
 
   frontend:
@@ -139,8 +138,11 @@ jobs:
           version: "0.12.10"
           enable-cache: false
 
-      - name: Build the wheel
-        run: uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+      - name: Install only the locked build backend
+        run: uv sync --frozen --only-group build --python 3.13
+
+      - name: Build the wheel with the locked backend
+        run: uv build --wheel --no-build-isolation --no-sources --python .venv/bin/python --out-dir "$RUNNER_TEMP/dist"
 
       - name: Fail when the wheel declares a dependency outside an extra
         run: uv run --no-project --python 3.13 python scripts/check_wheel_requires.py "$RUNNER_TEMP"/dist/*.whl
@@ -208,45 +210,11 @@ jobs:
           tflint --init
           tflint --format compact
 
-  dependency-pins-local:
-    name: dependency-pins-local (PLAT-278)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.12.10"
-          enable-cache: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-
-      - name: Fail when a uv.lock is out of sync with its pyproject.toml
-        run: |
-          set -euo pipefail
-          for project in backend sdks/python; do
-            echo "::group::uv lock --check in ${project}"
-            (cd "$project" && uv lock --check)
-            echo "::endgroup::"
-          done
-
-      - name: Fail when a pnpm-lock.yaml is out of sync with its package.json
-        run: |
-          set -euo pipefail
-          corepack enable
-          for project in frontend sdks/typescript; do
-            echo "::group::pnpm install --frozen-lockfile --lockfile-only in ${project}"
-            (cd "$project" && pnpm install --frozen-lockfile --lockfile-only --ignore-scripts)
-            echo "::endgroup::"
-          done
+  dependency-pins:
+    name: Dependency pins
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/dependency-pins.yml@v3
 
   workflow-lint:
     name: Workflow lint
@@ -266,11 +234,11 @@ jobs:
       - sdk-python-runtime-deps
       - sdk-typescript
       - terraform
-      - dependency-pins-local
+      - dependency-pins
       - workflow-lint
     if: always()
     steps:
-      - name: Fail unless every upstream job succeeded or was skipped
+      - name: Fail unless every upstream job succeeded, and every job whose paths changed ran
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
@@ -278,5 +246,26 @@ jobs:
           echo "$RESULTS"
           if echo "$RESULTS" | grep -Eq '"result": *"(failure|cancelled)"'; then
             echo "::error::at least one upstream job failed or was cancelled"
+            exit 1
+          fi
+          missing="$(echo "$RESULTS" | jq -r '
+            {
+              "changes": null,
+              "dependency-pins": null,
+              "workflow-lint": null,
+              "backend": "backend",
+              "frontend": "frontend",
+              "sdk-python": "sdk-python",
+              "sdk-python-runtime-deps": "sdk-python",
+              "sdk-typescript": "sdk-typescript",
+              "terraform": "terraform"
+            }
+            | to_entries[]
+            | select(.value == null or $needs.changes.outputs[.value] == "true")
+            | select($needs[.key].result != "success")
+            | "\(.key) (\($needs[.key].result))"
+          ' --argjson needs "$RESULTS" -n)"
+          if [ -n "$missing" ]; then
+            echo "::error::jobs that must run for this change did not succeed: $(echo "$missing" | paste -sd, -)"
             exit 1
           fi
