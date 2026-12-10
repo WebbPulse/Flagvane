@@ -114,12 +114,11 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version: "24.24.0"
 
-      - name: Install the pinned npm CLI that supports Trusted Publishing
+      - name: Fail unless the bundled npm CLI is the pinned version that supports Trusted Publishing
         run: |
           set -euo pipefail
-          npm install --global "npm@${NPM_VERSION}"
           INSTALLED="$(npm --version)"
           echo "Node $(node --version), npm ${INSTALLED}"
           if [ "$INSTALLED" != "$NPM_VERSION" ]; then

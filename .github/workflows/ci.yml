@@ -211,45 +211,11 @@ jobs:
           tflint --init
           tflint --format compact
 
-  dependency-pins-local:
-    name: dependency-pins-local (PLAT-278)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.12.10"
-          enable-cache: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-
-      - name: Fail when a uv.lock is out of sync with its pyproject.toml
-        run: |
-          set -euo pipefail
-          for project in backend sdks/python; do
-            echo "::group::uv lock --check in ${project}"
-            (cd "$project" && uv lock --check)
-            echo "::endgroup::"
-          done
-
-      - name: Fail when a pnpm-lock.yaml is out of sync with its package.json
-        run: |
-          set -euo pipefail
-          corepack enable
-          for project in frontend sdks/typescript; do
-            echo "::group::pnpm install --frozen-lockfile --lockfile-only in ${project}"
-            (cd "$project" && pnpm install --frozen-lockfile --lockfile-only --ignore-scripts)
-            echo "::endgroup::"
-          done
+  dependency-pins:
+    name: Dependency pins
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/dependency-pins.yml@v3
 
   workflow-lint:
     name: Workflow lint
@@ -269,7 +235,7 @@ jobs:
       - sdk-python-runtime-deps
       - sdk-typescript
       - terraform
-      - dependency-pins-local
+      - dependency-pins
       - workflow-lint
     if: always()
     steps:
