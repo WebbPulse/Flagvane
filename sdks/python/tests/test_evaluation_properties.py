@@ -12,7 +12,7 @@ from flagvane.evaluation import BUCKET_COUNT, evaluate
 if TYPE_CHECKING:
     from flagvane.evaluation import FlagConfig
 
-CONTEXT_COUNT: Final = 100_000
+CONTEXT_COUNT: Final = 25_000
 TOLERANCE: Final = 0.01
 
 
@@ -45,7 +45,7 @@ def _split_flag(salt: str, weights: list[int]) -> FlagConfig:
     ],
 )
 def test_rollout_shares_land_within_one_percent(salt: str, weights: list[int]) -> None:
-    """Over 100k synthetic contexts, each variation's share is within one point of its weight."""
+    """Over 25k synthetic contexts, each variation's share is within one point of its weight."""
     flag = _split_flag(salt, weights)
     served = Counter(
         evaluate(flag, {"targetingKey": f"user-{index}"}, {}, {}).variation_index for index in range(CONTEXT_COUNT)

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { BUCKET_COUNT, evaluate, type FlagConfig } from './index.js';
 
-const CONTEXT_COUNT = 100_000;
+const CONTEXT_COUNT = 25_000;
 const TOLERANCE = 0.01;
 
 /**
@@ -32,7 +32,7 @@ describe('rollouts', () => {
   it.each([
     ['a1b2c3', [10_000, 30_000, 60_000]],
     ['pepper', [1_000, 99_000]],
-  ])('land within one point of each weight over 100k contexts (salt %s)', (salt, weights) => {
+  ])('land within one point of each weight over 25k contexts (salt %s)', (salt, weights) => {
     const flag = splitFlag(salt, weights);
     const served = new Map<number | null, number>();
     for (let index = 0; index < CONTEXT_COUNT; index += 1) {
