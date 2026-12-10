@@ -1,3 +1,3 @@
 environment = "staging"
 
-stripe_billing_enabled = true
+stripe_billing_enabled = false
