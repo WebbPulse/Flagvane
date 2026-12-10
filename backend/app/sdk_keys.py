@@ -50,6 +50,11 @@ class SdkPrincipal:
     environment_key: str
     kind: SdkKeyKind
 
+    @property
+    def subject(self) -> str:
+        """The subject the key acts as: its environment, never the person who minted it."""
+        return _subject(self.project_key, self.environment_key)
+
     def can_read(self, flag: Flag) -> bool:
         """Whether this key may read a flag.
 

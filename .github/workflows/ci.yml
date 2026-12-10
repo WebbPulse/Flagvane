@@ -99,6 +99,13 @@ jobs:
       test-command: pnpm run test
       build-command: pnpm run build
       audit-level: moderate
+      codeartifact-domain: webbpulse
+      codeartifact-repository: npm
+      codeartifact-namespace: "@webbpulse"
+      aws-region: us-west-2
+    secrets:
+      role-to-assume: ${{ vars.CI_AWS_ROLE_ARN || vars.CODEARTIFACT_READ_ROLE_ARN }}
+      codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
 
   sdk-python:
     name: Python SDK
@@ -172,6 +179,13 @@ jobs:
       test-command: pnpm run test
       build-command: pnpm run build
       audit-level: moderate
+      codeartifact-domain: webbpulse
+      codeartifact-repository: npm
+      codeartifact-namespace: "@webbpulse"
+      aws-region: us-west-2
+    secrets:
+      role-to-assume: ${{ vars.CI_AWS_ROLE_ARN || vars.CODEARTIFACT_READ_ROLE_ARN }}
+      codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
 
   terraform:
     name: Terraform format and lint
@@ -222,6 +236,14 @@ jobs:
       contents: read
     uses: WebbPulse/.github/.github/workflows/workflow-lint.yml@v3
 
+  standards:
+    name: Standards
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/standards.yml@f1abd15f83d8ebc0137a58f0c103283cd3ceb67c # v3.51.0
+    with:
+      tooling-ref: f1abd15f83d8ebc0137a58f0c103283cd3ceb67c
+
   all-checks-passed:
     name: all-checks-passed
     runs-on: ubuntu-latest
@@ -236,6 +258,7 @@ jobs:
       - terraform
       - dependency-pins
       - workflow-lint
+      - standards
     if: always()
     steps:
       - name: Fail unless every upstream job succeeded, and every job whose paths changed ran
@@ -253,6 +276,7 @@ jobs:
               "changes": null,
               "dependency-pins": null,
               "workflow-lint": null,
+              "standards": null,
               "backend": "backend",
               "frontend": "frontend",
               "sdk-python": "sdk-python",

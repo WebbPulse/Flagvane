@@ -1,4 +1,4 @@
-"""The Flagvane FastAPI application: the health route and the management API."""
+"""The Flagvane FastAPI application: the health route, the management API and the SDK routes."""
 
 from typing import Literal
 
@@ -12,8 +12,10 @@ from webbpulse.tenancy.fastapi import org_context_dependency
 from webbpulse.tenancy.store import DynamoOrgDirectory, OrgDirectory
 
 from app.config import get_settings
+from app.evaluation import FlagEvaluator
 from app.routes import SDK_KEYS_STATE, STORE_STATE, caller_claims, router
 from app.sdk_keys import SdkKeyService
+from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
 from app.store import AlreadyExistsError, ArchivedError, FlagStore, FlagTable, NotFoundError, VersionConflictError
 
 API_VERSION = "1.0.0"
@@ -79,6 +81,8 @@ def create_app(
     setattr(application.state, STORE_STATE, resolved_store)
     resolved_keys = sdk_keys or DynamoApiKeyStore(Repository(settings.sdk_keys_table))
     setattr(application.state, SDK_KEYS_STATE, SdkKeyService(resolved_keys, resolved_store))
+    setattr(application.state, DIRECTORY_STATE, resolved_directory)
+    setattr(application.state, EVALUATOR_STATE, FlagEvaluator(resolved_store))
 
     @application.get("/health", tags=["health"])
     def health() -> Health:
@@ -93,6 +97,7 @@ def create_app(
         router,
         dependencies=[Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))],
     )
+    application.include_router(sdk_router)
     return application
 
 

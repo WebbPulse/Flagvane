@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      id-token: write
     defaults:
       run:
         working-directory: sdks/typescript
@@ -57,6 +58,20 @@ jobs:
             echo "::error::tag ${TAG} does not match version ${PACKAGE_VERSION} in sdks/typescript/package.json"
             exit 1
           fi
+
+      - name: Configure AWS credentials via OIDC for CodeArtifact
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.CI_AWS_ROLE_ARN || vars.CODEARTIFACT_READ_ROLE_ARN }}
+          aws-region: us-west-2
+
+      - name: Log in to the @webbpulse scope on CodeArtifact
+        env:
+          DOMAIN_OWNER: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
+        run: |
+          set -euo pipefail
+          aws codeartifact login --tool npm --domain webbpulse \
+            --domain-owner "$DOMAIN_OWNER" --repository npm --namespace @webbpulse
 
       - name: Install the locked dependencies
         run: pnpm install --frozen-lockfile

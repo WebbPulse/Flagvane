@@ -729,12 +729,31 @@ class FlagStore:
         Returns:
             The stored configuration, or the flag's defaults when it was never saved.
         """
-        flag = await self._get(ctx, _FLAGS, flag_key, project_key)
-        await self._get(ctx, _ENVIRONMENTS, environment_key, project_key)
-        item = await self.table.get(ctx, FLAG_CONFIG, flag_key, project_key, environment_key)
+        _, configuration = await self.get_flag_in_environment(ctx, project_key, flag_key, environment_key)
+        return configuration
+
+    async def get_flag_in_environment(
+        self, ctx: OrgContext, project_key: str, flag_key: str, environment_key: str
+    ) -> tuple[Flag, FlagEnvironment]:
+        """Read a flag and its configuration in one environment, with the three reads in parallel.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            flag_key: The flag.
+            environment_key: The environment.
+
+        Returns:
+            The flag, and its stored configuration or its defaults when it was never saved.
+        """
+        flag, _, item = await asyncio.gather(
+            self._get(ctx, _FLAGS, flag_key, project_key),
+            self._get(ctx, _ENVIRONMENTS, environment_key, project_key),
+            self.table.get(ctx, FLAG_CONFIG, flag_key, project_key, environment_key),
+        )
         if item is None:
-            return self._default_configuration(flag, environment_key)
-        return _StoredConfiguration.model_validate_json(str(item[DOC])).with_targeting(
+            return flag, self._default_configuration(flag, environment_key)
+        return flag, _StoredConfiguration.model_validate_json(str(item[DOC])).with_targeting(
             Targeting.model_validate_json(str(item[TARGETING]))
         )
 
