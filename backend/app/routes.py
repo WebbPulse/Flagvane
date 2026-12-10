@@ -1,4 +1,4 @@
-"""The management API routes: projects, environments, flags and per-environment flag configuration.
+"""The management API routes: projects, environments, flags, per-environment flag configuration and SDK keys.
 
 Every route lives under ``/v1/orgs/{org_id}``. The router's org context dependency answers 404
 for an org the caller is not a member of, and each route declares the org permission it needs.
@@ -17,6 +17,7 @@ from webbpulse.tenancy.fastapi import require_org_permission
 
 from app.models import (
     KEY_PATTERN,
+    SDK_KEY_ID_PATTERN,
     Environment,
     EnvironmentCreate,
     EnvironmentPage,
@@ -27,12 +28,17 @@ from app.models import (
     FlagEnvironmentUpdate,
     FlagPage,
     FlagUpdate,
+    MintedSdkKey,
     Project,
     ProjectCreate,
     ProjectPage,
     ProjectUpdate,
+    SdkKey,
+    SdkKeyCreate,
+    SdkKeyList,
     VersionedChange,
 )
+from app.sdk_keys import SdkKeyService
 from app.store import FlagStore, InvalidChangeError
 
 PREFIX: Final = "/v1/orgs/{org_id}"
@@ -41,14 +47,22 @@ PREFIX: Final = "/v1/orgs/{org_id}"
 STORE_STATE: Final = "flag_store"
 """The `app.state` attribute holding the `FlagStore`."""
 
+SDK_KEYS_STATE: Final = "sdk_key_service"
+"""The `app.state` attribute holding the `SdkKeyService`."""
+
 caller_claims: Callable[[Request], Awaitable[AuthorizerClaims]] = claims_or_api_key()
-"""The caller's verified claims, from the authorizer or an API key; tests override it."""
+"""The caller's verified claims, from the authorizer only; tests override it.
+
+No key store is passed, so an SDK key presented here is refused with a 401: SDK keys read
+config and never reach the management API.
+"""
 
 Reader = Annotated[OrgContext, Depends(require_org_permission("data:read"))]
 Writer = Annotated[OrgContext, Depends(require_org_permission("data:write"))]
 ProjectKey = Annotated[str, Path(pattern=KEY_PATTERN)]
 EnvironmentKey = Annotated[str, Path(pattern=KEY_PATTERN)]
 FlagKey = Annotated[str, Path(pattern=KEY_PATTERN)]
+SdkKeyId = Annotated[str, Path(pattern=SDK_KEY_ID_PATTERN)]
 
 
 class Paging(BaseModel):
@@ -84,6 +98,22 @@ def flag_store(request: Request) -> FlagStore:
 
 
 Store = Annotated[FlagStore, Depends(flag_store)]
+
+
+def sdk_key_service(request: Request) -> SdkKeyService:
+    """Return the application's SDK key service.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The service held on ``app.state``.
+    """
+    service: SdkKeyService = getattr(request.app.state, SDK_KEYS_STATE)
+    return service
+
+
+Keys = Annotated[SdkKeyService, Depends(sdk_key_service)]
 
 router = APIRouter(prefix=PREFIX)
 
@@ -495,3 +525,65 @@ async def put_flag_environment(  # noqa: PLR0913, PLR0917
         The configuration as saved.
     """
     return await _checked(store.put_flag_environment(ctx, project_key, flag_key, environment_key, body))
+
+
+SDK_KEYS_PATH: Final = "/projects/{project_key}/environments/{environment_key}/sdk-keys"
+"""The collection of one environment's SDK keys."""
+
+
+@router.post(SDK_KEYS_PATH, status_code=status.HTTP_201_CREATED, tags=["sdk-keys"])
+async def mint_sdk_key(
+    ctx: Writer, keys: Keys, project_key: ProjectKey, environment_key: EnvironmentKey, body: SdkKeyCreate
+) -> MintedSdkKey:
+    """Mint a server or client SDK key for a live environment.
+
+    The response is the only place the key's secret ever appears: only its hash is stored.
+
+    Args:
+        ctx: The caller's org context.
+        keys: The SDK key service.
+        project_key: The project.
+        environment_key: The environment.
+        body: The key's kind and name.
+
+    Returns:
+        The minted key with its secret.
+    """
+    return await keys.mint_key(ctx, project_key, environment_key, body)
+
+
+@router.get(SDK_KEYS_PATH, tags=["sdk-keys"])
+async def list_sdk_keys(
+    ctx: Reader, keys: Keys, project_key: ProjectKey, environment_key: EnvironmentKey
+) -> SdkKeyList:
+    """List an environment's SDK keys, revoked ones included, without their secrets.
+
+    Args:
+        ctx: The caller's org context.
+        keys: The SDK key service.
+        project_key: The project.
+        environment_key: The environment.
+
+    Returns:
+        The keys, oldest first.
+    """
+    return SdkKeyList(items=await keys.list_keys(ctx, project_key, environment_key))
+
+
+@router.post(SDK_KEYS_PATH + "/{key_id}/revoke", tags=["sdk-keys"])
+async def revoke_sdk_key(
+    ctx: Writer, keys: Keys, project_key: ProjectKey, environment_key: EnvironmentKey, key_id: SdkKeyId
+) -> SdkKey:
+    """Revoke an SDK key at once. Revoking a revoked key changes nothing.
+
+    Args:
+        ctx: The caller's org context.
+        keys: The SDK key service.
+        project_key: The project.
+        environment_key: The environment.
+        key_id: The key's id.
+
+    Returns:
+        The key as it now stands.
+    """
+    return await keys.revoke_key(ctx, project_key, environment_key, key_id)

@@ -678,3 +678,68 @@ class FlagPage(BaseModel):
 
     items: list[Flag]
     cursor: str | None
+
+
+SdkKeyKind = Literal["server", "client"]
+"""What an SDK key may read: a server key reads every flag, a client key only client-side ones."""
+
+SDK_KEY_ID_PATTERN: Final = r"^[0-9a-f]{32}$"
+"""An SDK key's id: the revoke handle, never the secret or its hash."""
+
+
+class SdkKeyCreate(_Body):
+    """A request to mint an SDK key for one environment.
+
+    Attributes:
+        kind: Whether it is a server or a client key.
+        name: A label to recognise the key by in a list.
+    """
+
+    kind: SdkKeyKind
+    name: Name
+
+
+class SdkKey(BaseModel):
+    """An SDK key as listed. Never carries the secret or its hash.
+
+    Attributes:
+        id: The key's id, which revokes it.
+        kind: Whether it is a server or a client key.
+        name: Its label.
+        prefix: The secret's first characters, to recognise it by.
+        project_key: The project it reads.
+        environment_key: The environment it reads.
+        created_at: When it was minted.
+        created_by: The user who minted it.
+        revoked_at: When it was revoked, or ``None`` while it works.
+    """
+
+    id: str
+    kind: SdkKeyKind
+    name: str
+    prefix: str
+    project_key: str
+    environment_key: str
+    created_at: datetime
+    created_by: str | None
+    revoked_at: datetime | None
+
+
+class MintedSdkKey(SdkKey):
+    """A freshly minted SDK key, the one response that carries its secret.
+
+    Attributes:
+        secret: The key itself. Only its hash is stored, so it cannot be shown again.
+    """
+
+    secret: str
+
+
+class SdkKeyList(BaseModel):
+    """Every SDK key of one environment, revoked ones included, oldest first.
+
+    Attributes:
+        items: The keys.
+    """
+
+    items: list[SdkKey]

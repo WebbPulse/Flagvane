@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from webbpulse.dynamodb import Repository
+from webbpulse.identity.api_keys import API_KEY_TABLE, DynamoApiKeyStore
 from webbpulse.identity.claims import AuthorizerClaims
 from webbpulse.tenancy.core import OrgId, OrgRole
 from webbpulse.tenancy.store import DynamoOrgDirectory
@@ -20,6 +21,7 @@ from app.store import FlagStore, FlagTable
 
 FLAGS_TABLE = "flagvane-test-flags"
 DIRECTORY_TABLE = "flagvane-test-directory"
+SDK_KEYS_TABLE = "flagvane-test-sdk-keys"
 OWNER = "user-owner"
 OUTSIDER = "user-outsider"
 
@@ -32,11 +34,13 @@ class Tenancy:
         flags: The repository over the flags table.
         directory: The org directory.
         store: The flag store over the flags table.
+        sdk_keys: The SDK key store over the SDK keys table.
     """
 
     flags: Repository
     directory: DynamoOrgDirectory
     store: FlagStore
+    sdk_keys: DynamoApiKeyStore
 
     def create_org(self, slug: str, owner: str = OWNER) -> OrgId:
         """Create an org owned by a user.
@@ -64,7 +68,7 @@ class Tenancy:
 
 @pytest.fixture
 def tenancy(monkeypatch: pytest.MonkeyPatch, dynamodb_resource: object) -> Iterator[Tenancy]:
-    """Moto-backed flags and directory tables with the stores over them.
+    """Moto-backed flags, directory and SDK keys tables with the stores over them.
 
     Args:
         monkeypatch: Points the settings at the test tables.
@@ -76,12 +80,19 @@ def tenancy(monkeypatch: pytest.MonkeyPatch, dynamodb_resource: object) -> Itera
     monkeypatch.setenv("ENVIRONMENT", "test")
     monkeypatch.setenv("FLAGS_TABLE", FLAGS_TABLE)
     monkeypatch.setenv("DIRECTORY_TABLE", DIRECTORY_TABLE)
+    monkeypatch.setenv("SDK_KEYS_TABLE", SDK_KEYS_TABLE)
     get_settings.cache_clear()
     create_table(dynamodb_resource, FLAGS_TABLE, range_key="sk")
     create_table(dynamodb_resource, DIRECTORY_TABLE, range_key="sk", ttl_attribute="expires_at")
+    create_table(dynamodb_resource, SDK_KEYS_TABLE, request=API_KEY_TABLE.create_table_request())
     flags = Repository(FLAGS_TABLE)
     directory = DynamoOrgDirectory(Repository(DIRECTORY_TABLE), flags)
-    yield Tenancy(flags=flags, directory=directory, store=FlagStore(FlagTable(flags)))
+    yield Tenancy(
+        flags=flags,
+        directory=directory,
+        store=FlagStore(FlagTable(flags)),
+        sdk_keys=DynamoApiKeyStore(Repository(SDK_KEYS_TABLE)),
+    )
     get_settings.cache_clear()
 
 
@@ -95,7 +106,7 @@ def application(tenancy: Tenancy) -> FastAPI:
     Returns:
         The application.
     """
-    return create_app(store=tenancy.store, directory=tenancy.directory)
+    return create_app(store=tenancy.store, directory=tenancy.directory, sdk_keys=tenancy.sdk_keys)
 
 
 TEST_USER_HEADER = "x-test-user"
