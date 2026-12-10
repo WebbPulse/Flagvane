@@ -1,6 +1,6 @@
 {
   "name": "flagvane",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "TypeScript SDK for Flagvane feature flags and experiments.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/WebbPulse/Flagvane/tree/main/sdks/typescript#readme",
