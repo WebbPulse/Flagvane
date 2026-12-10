@@ -9,14 +9,14 @@ from webbpulse.http import ErrorSpec, ExceptionMap
 from webbpulse.http import create_app as create_service_app
 from webbpulse.identity.api_keys import ApiKeyStore, DynamoApiKeyStore
 from webbpulse.tenancy.fastapi import org_context_dependency
-from webbpulse.tenancy.store import DynamoOrgDirectory, OrgDirectory
+from webbpulse.tenancy.store import DynamoOrgDirectory, OrgDirectory, OrgScopedRepository
 
 from app.config import get_settings
 from app.evaluation import FlagEvaluator
 from app.routes import SDK_KEYS_STATE, STORE_STATE, caller_claims, router
 from app.sdk_keys import SdkKeyService
 from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
-from app.store import AlreadyExistsError, ArchivedError, FlagStore, FlagTable, NotFoundError, VersionConflictError
+from app.store import AlreadyExistsError, ArchivedError, FlagStore, NotFoundError, VersionConflictError
 
 API_VERSION = "1.0.0"
 
@@ -61,7 +61,7 @@ def create_app(
     """
     settings = get_settings()
     flags = Repository(settings.flags_table)
-    resolved_store = store or FlagStore(FlagTable(flags))
+    resolved_store = store or FlagStore(OrgScopedRepository(flags))
     resolved_directory = directory or DynamoOrgDirectory(Repository(settings.directory_table), flags)
     application = create_service_app(
         [],

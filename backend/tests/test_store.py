@@ -1,10 +1,10 @@
 """Tests for the flag store's tenant isolation and optimistic concurrency, below the HTTP layer."""
 
 import asyncio
+from collections.abc import Mapping
 
 import pytest
-from webbpulse.dynamodb import ConditionFailed
-from webbpulse.tenancy.core import OrgContext
+from webbpulse.tenancy.core import OrgContext, WriteCondition
 
 from app.models import (
     EnvironmentCreate,
@@ -17,7 +17,7 @@ from app.models import (
     Targeting,
     Variation,
 )
-from app.store import FLAG_CONFIG, TARGETING, NotFoundError
+from app.store import FLAG_CONFIG, TARGETING, NotFoundError, VersionConflictError
 from tests.conftest import OUTSIDER, OWNER, Tenancy
 
 
@@ -58,20 +58,53 @@ def test_every_stored_key_leads_with_the_org(tenancy: Tenancy) -> None:
     assert {str(item["pk"]) for item in items} == {f"{acme.org_id}#MEMBER", f"{acme.org_id}#PROJECT"}
 
 
-def test_a_racing_write_loses_with_a_conflict(tenancy: Tenancy) -> None:
+def test_a_versioned_write_replaces_the_version_it_read(tenancy: Tenancy) -> None:
+    """A change based on the stored version is written one version on."""
+    acme = _context(tenancy, "acme", OWNER)
+    store = tenancy.store
+    asyncio.run(store.create_project(acme, ProjectCreate(key="web", name="Web")))
+
+    updated = asyncio.run(store.update_project(acme, "web", ProjectUpdate(version=1, name="First")))
+
+    stored = asyncio.run(store.get_project(acme, "web"))
+    assert (updated.version, stored.version, stored.name) == (2, 2, "First")
+
+
+def test_a_racing_write_loses_with_a_conflict(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy) -> None:
     """When another write lands between the read and the write, the conditional write refuses."""
     acme = _context(tenancy, "acme", OWNER)
     store = tenancy.store
     asyncio.run(store.create_project(acme, ProjectCreate(key="web", name="Web")))
-    stale = asyncio.run(store.get_project(acme, "web"))
-    asyncio.run(store.update_project(acme, "web", ProjectUpdate(version=1, name="First")))
+    put = store.table.put
+    pending = [store.update_project(acme, "web", ProjectUpdate(version=1, name="Rival"))]
 
-    with pytest.raises(ConditionFailed):
-        asyncio.run(
-            store.table.put_versioned(
-                acme, "PROJECT", "web", {"doc": stale.model_dump_json(), "version": 2}, expected_version=1
-            )
-        )
+    async def racing(
+        ctx: OrgContext,
+        entity: str,
+        sk: str,
+        item: Mapping[str, object],
+        *parts: str,
+        condition: WriteCondition | str | None = None,
+    ) -> None:
+        """Land the rival write once, then the write the store asked for.
+
+        Args:
+            ctx: The request's org context.
+            entity: The entity name.
+            sk: The item's sort key.
+            item: The item's attributes.
+            parts: Parent identifiers in the partition key.
+            condition: The write's condition.
+        """
+        if pending:
+            await pending.pop()
+        await put(ctx, entity, sk, item, *parts, condition=condition)
+
+    monkeypatch.setattr(store.table, "put", racing)
+
+    with pytest.raises(VersionConflictError):
+        asyncio.run(store.update_project(acme, "web", ProjectUpdate(version=1, name="Mine")))
+    assert asyncio.run(store.get_project(acme, "web")).name == "Rival"
 
 
 def test_targeting_is_stored_in_its_own_attribute(tenancy: Tenancy) -> None:

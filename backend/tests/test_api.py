@@ -6,7 +6,7 @@ from http import HTTPStatus
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import JsonValue
-from webbpulse.tenancy.core import OrgContext, OrgId
+from webbpulse.tenancy.core import OrgContext, OrgId, WriteCondition
 
 from app.models import (
     MAX_CLAUSE_VALUES,
@@ -689,12 +689,12 @@ def _lose_the_race(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy, rival: Riv
     """Make a rival write land after the store's version check but before its conditional write.
 
     Args:
-        monkeypatch: Wraps the table's versioned write.
+        monkeypatch: Wraps the table's conditional write.
         tenancy: The test tables and stores, shared with the application.
         rival: The write that lands first, given the request's org context.
     """
     table = tenancy.store.table
-    original = table.put_versioned
+    original = table.put
     pending = [rival]
 
     async def racing(
@@ -703,7 +703,7 @@ def _lose_the_race(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy, rival: Riv
         sk: str,
         item: Mapping[str, object],
         *parts: str,
-        expected_version: int,
+        condition: WriteCondition | str | None = None,
     ) -> None:
         """Run the rival write once, then the write the store asked for.
 
@@ -713,13 +713,13 @@ def _lose_the_race(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy, rival: Riv
             sk: The item's sort key.
             item: The item's attributes.
             parts: Parent identifiers in the partition key.
-            expected_version: The stored version the write replaces.
+            condition: The write's condition.
         """
         if pending:
             await pending.pop()(ctx)
-        await original(ctx, entity, sk, item, *parts, expected_version=expected_version)
+        await original(ctx, entity, sk, item, *parts, condition=condition)
 
-    monkeypatch.setattr(table, "put_versioned", racing)
+    monkeypatch.setattr(table, "put", racing)
 
 
 def test_a_lost_update_race_is_a_conflict(
