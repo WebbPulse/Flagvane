@@ -1,0 +1,87 @@
+/**
+ * The on/off switch of one flag in one environment.
+ */
+
+import { errorMessage } from '@webbpulse/api-client';
+import { useMutationWithRefetch, usePolledQuery } from '@webbpulse/api-client/react';
+
+import { useFlagvaneApi } from '../api/context';
+import { queryKeys } from '../api/query-keys';
+import type { FlagEnvironment } from '../api/schemas';
+
+/** How often a switch re-reads its configuration, in milliseconds. */
+const TOGGLE_POLL_MS = 60_000;
+
+/** Props of {@link FlagToggle}. */
+export interface FlagToggleProps {
+  /** The org id. */
+  org: string;
+  /** The project key. */
+  project: string;
+  /** The flag key. */
+  flag: string;
+  /** The flag's name, for the switch's label. */
+  flagName: string;
+  /** The environment key. */
+  environment: string;
+  /** The environment's name, for the switch's label. */
+  environmentName: string;
+}
+
+/**
+ * Renders a switch showing whether the flag is on in the environment, which
+ * turns it on or off while keeping the environment's targeting unchanged.
+ *
+ * @param props - The flag and the environment.
+ * @returns The switch and any error from the last change.
+ */
+export function FlagToggle({
+  org,
+  project,
+  flag,
+  flagName,
+  environment,
+  environmentName,
+}: FlagToggleProps) {
+  const api = useFlagvaneApi();
+  const key = queryKeys.flagEnvironment(org, project, flag, environment);
+  const config = usePolledQuery(
+    ({ signal }) => api.getFlagEnvironment(org, project, flag, environment, { signal }),
+    {
+      queryKey: key,
+      intervalMs: TOGGLE_POLL_MS,
+    },
+  );
+  const change = useMutationWithRefetch(
+    (current: FlagEnvironment, on: boolean) =>
+      api.putFlagEnvironment(org, project, flag, environment, {
+        version: current.version,
+        on,
+        targeting: current.targeting,
+      }),
+    key,
+  );
+  const failure = change.error ?? config.error;
+
+  return (
+    <>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={`${flagName} in ${environmentName}`}
+        checked={config.data?.on ?? false}
+        disabled={config.data === null || change.isMutating}
+        onChange={(event) => {
+          if (config.data !== null) {
+            change.mutate(config.data, event.target.checked).catch(() => undefined);
+          }
+        }}
+      />
+      {failure === null ? null : (
+        <span role="alert">
+          {errorMessage(failure, `${flagName} could not be changed in ${environmentName}.`)}
+        </span>
+      )}
+    </>
+  );
+}
