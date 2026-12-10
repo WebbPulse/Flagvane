@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, Final, Literal, Self
 
+from flagvane.evaluation import ErrorCode, Reason
 from flagvane.evaluation.regex import portable_source
 from flagvane.evaluation.types import Operator
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, StringConstraints, model_validator
@@ -743,3 +744,45 @@ class SdkKeyList(BaseModel):
     """
 
     items: list[SdkKey]
+
+
+MAX_CONTEXT_ATTRIBUTES: Final = 200
+"""The most top-level attributes an evaluation context may carry."""
+
+
+class EvaluationRequest(_Body):
+    """A request to evaluate one flag for one context in the SDK key's environment.
+
+    Attributes:
+        flag_key: The flag to evaluate.
+        context: The evaluation context, shaped like the SDKs' ``EvaluationContext``. The
+            engine validates it, so a malformed context yields an ``ERROR`` result, not a 422.
+    """
+
+    flag_key: ResourceKey
+    context: Annotated[dict[str, JsonValue], Field(max_length=MAX_CONTEXT_ATTRIBUTES)]
+
+
+class Evaluation(BaseModel):
+    """The result of evaluating one flag, as the SDKs' local evaluation would return it.
+
+    Attributes:
+        flag_key: The flag evaluated.
+        value: The served variation's value, or ``None`` when no variation is served.
+        variation_index: The served variation's index, or ``None`` when no variation is served.
+        reason: The OpenFeature resolution reason; present on every result.
+        rule_id: The id of the matching rule, when a rule decided the result.
+        error_code: Why evaluation failed, set only when ``reason`` is ``ERROR``.
+        prerequisite_key: The first prerequisite that was not met, when one turned the flag off.
+        flag_version: The version of the flag's configuration that was evaluated, 0 when the
+            flag was never configured in the environment.
+    """
+
+    flag_key: str
+    value: JsonValue
+    variation_index: int | None
+    reason: Reason
+    rule_id: str | None
+    error_code: ErrorCode | None
+    prerequisite_key: str | None
+    flag_version: int

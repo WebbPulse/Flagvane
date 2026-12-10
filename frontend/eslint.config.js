@@ -1,45 +1,35 @@
 /**
- * ESLint configuration for the Flagvane console: typescript-eslint
- * recommendedTypeChecked plus the React hooks and refresh rules.
+ * ESLint configuration for the Flagvane console: the shared WebbPulse React
+ * preset with the React hooks and refresh rules.
  */
 
 import js from '@eslint/js';
+import { reactConfig } from '@webbpulse/eslint-config/react';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import globals from 'globals';
-import tseslint from 'typescript-eslint';
 
-export default tseslint.config(
-  { ignores: ['dist', 'coverage'] },
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [js.configs.recommended, ...tseslint.configs.recommendedTypeChecked],
-    languageOptions: {
-      ecmaVersion: 2023,
-      globals: globals.browser,
-      parserOptions: {
-        projectService: true,
-        tsconfigRootDir: import.meta.dirname,
-      },
-    },
-    plugins: {
-      'react-hooks': reactHooks,
-      'react-refresh': reactRefresh,
-    },
-    linterOptions: {
-      reportUnusedDisableDirectives: 'error',
-    },
+export default [
+  ...reactConfig({
+    project: ['./tsconfig.app.json', './tsconfig.node.json'],
+    tsconfigRootDir: import.meta.dirname,
+    plugins: { 'react-hooks': reactHooks, 'react-refresh': reactRefresh },
     rules: {
       ...reactHooks.configs.recommended.rules,
       'react-refresh/only-export-components': ['error', { allowConstantExport: true }],
     },
+  }),
+  {
+    linterOptions: {
+      reportUnusedDisableDirectives: 'error',
+    },
   },
   {
     files: ['**/*.js'],
-    extends: [js.configs.recommended],
+    ...js.configs.recommended,
     languageOptions: {
       ecmaVersion: 2023,
       globals: globals.node,
     },
   },
-);
+];
