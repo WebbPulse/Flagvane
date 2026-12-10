@@ -1,0 +1,13 @@
+[[allow]]
+rule = "python-install"
+path = ".github/workflows/ci.yml"
+contains = "of a local project resolves its dependencies unpinned"
+ticket = "PLAT-336"
+expires = 2027-03-31
+
+[[allow]]
+rule = "python-install"
+path = ".github/workflows/release-python-sdk.yml"
+contains = "of a local project resolves its dependencies unpinned"
+ticket = "PLAT-336"
+expires = 2027-03-31
