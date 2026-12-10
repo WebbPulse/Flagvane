@@ -13,7 +13,9 @@ from typing import Annotated, Final, Literal, Self
 
 from flagvane.evaluation.regex import portable_source
 from flagvane.evaluation.types import Operator
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, StringConstraints, model_validator
+from pydantic.config import JsonDict
+from pydantic.json_schema import SkipJsonSchema
 
 KEY_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 """A project, environment or flag key: 1 to 128 letters, digits, dots, underscores and hyphens.
@@ -30,6 +32,32 @@ MAX_VARIATIONS: Final = 100
 
 ROLLOUT_TOTAL: Final = 100_000
 """What a rollout's weights sum to: one hundred percent in thousandths of a percent."""
+
+MAX_TAGS: Final = 50
+"""The most tags one flag may carry."""
+
+MAX_TARGET_VALUES: Final = 10_000
+"""The most targeting keys one individual target may list."""
+
+MAX_CLAUSE_VALUES: Final = 1_000
+"""The most operands one clause may list."""
+
+MAX_TARGETS: Final = 500
+"""The most individual targets one flag configuration may hold."""
+
+MAX_RULES: Final = 500
+"""The most rules one flag configuration may hold."""
+
+MAX_PREREQUISITES: Final = 50
+"""The most prerequisites one flag configuration may name."""
+
+MAX_TARGETING_BYTES: Final = 256 * 1024
+"""The largest serialized targeting accepted, in UTF-8 bytes.
+
+Targeting is stored as one attribute of one DynamoDB item, which may not exceed 400 KB. This
+leaves room for the rest of the item and for the growth of sealing the payload under the
+org's key, so an accepted configuration always fits.
+"""
 
 ResourceKey = Annotated[str, StringConstraints(pattern=KEY_PATTERN)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -61,6 +89,45 @@ class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+def _refuse_null(value: object) -> object:
+    """Refuse an explicit ``null`` for a field that may only be omitted.
+
+    Args:
+        value: The field's raw input.
+
+    Returns:
+        The input, unchanged, for the field's own validation.
+
+    Raises:
+        ValueError: When the input is ``None``.
+    """
+    if value is None:
+        msg = "May be omitted to keep the current value, but not null."
+        raise ValueError(msg)
+    return value
+
+
+def _drop_omitted_defaults(schema: JsonDict) -> None:
+    """Remove the ``null`` defaults of omittable fields from an update body's JSON schema.
+
+    Omitting such a field keeps the stored value; ``null`` itself is refused, so the schema
+    advertises neither a null type nor a null default.
+
+    Args:
+        schema: The model's JSON schema, changed in place.
+    """
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return
+    for field in properties.values():
+        if isinstance(field, dict) and "default" in field and field["default"] is None:
+            del field["default"]
+
+
+NotNull: Final = BeforeValidator(_refuse_null)
+"""Marks an update field that may be omitted but never set to ``null``."""
+
+
 class ResourceCreate(_Body):
     """The fields every created resource takes.
 
@@ -76,7 +143,7 @@ class ResourceCreate(_Body):
 
 
 class ResourceUpdate(_Body):
-    """The fields every resource update takes. Omitted fields keep their value.
+    """The fields every resource update takes. Omitted fields keep their value; ``null`` is refused.
 
     Attributes:
         version: The version the caller last read; a stale one is refused with a 409.
@@ -84,9 +151,11 @@ class ResourceUpdate(_Body):
         description: A new description.
     """
 
+    model_config = ConfigDict(json_schema_extra=_drop_omitted_defaults)
+
     version: Version
-    name: Name | None = None
-    description: Description | None = None
+    name: Annotated[Name | SkipJsonSchema[None], NotNull] = None
+    description: Annotated[Description | SkipJsonSchema[None], NotNull] = None
 
 
 class VersionedChange(_Body):
@@ -240,7 +309,7 @@ class FlagCreate(ResourceCreate):
     variations: Annotated[list[Variation], Field(min_length=1, max_length=MAX_VARIATIONS)]
     defaults: FlagDefaults
     client_side: bool = False
-    tags: Annotated[list[Tag], Field(max_length=50)] = Field(default_factory=list[Tag])
+    tags: Annotated[list[Tag], Field(max_length=MAX_TAGS)] = Field(default_factory=list[Tag])
 
     @model_validator(mode="after")
     def _check_variations(self) -> Self:
@@ -269,10 +338,12 @@ class FlagUpdate(ResourceUpdate):
         tags: The new tags.
     """
 
-    variations: Annotated[list[Variation], Field(min_length=1, max_length=MAX_VARIATIONS)] | None = None
-    defaults: FlagDefaults | None = None
-    client_side: bool | None = None
-    tags: Annotated[list[Tag], Field(max_length=50)] | None = None
+    variations: Annotated[
+        Annotated[list[Variation], Field(min_length=1, max_length=MAX_VARIATIONS)] | SkipJsonSchema[None], NotNull
+    ] = None
+    defaults: Annotated[FlagDefaults | SkipJsonSchema[None], NotNull] = None
+    client_side: Annotated[bool | SkipJsonSchema[None], NotNull] = None
+    tags: Annotated[Annotated[list[Tag], Field(max_length=MAX_TAGS)] | SkipJsonSchema[None], NotNull] = None
 
 
 class Flag(Resource):
@@ -311,7 +382,7 @@ class Clause(_Body):
     attribute: NonEmpty | None = None
     context_kind: NonEmpty | None = None
     op: Operator
-    values: list[JsonValue]
+    values: Annotated[list[JsonValue], Field(max_length=MAX_CLAUSE_VALUES)]
     negate: bool = False
 
     @model_validator(mode="after")
@@ -426,7 +497,7 @@ class Target(_Body):
         context_kind: The context kind; the engine defaults it to ``user``.
     """
 
-    values: list[str]
+    values: Annotated[list[str], Field(max_length=MAX_TARGET_VALUES)]
     variation: VariationIndex
     context_kind: NonEmpty | None = None
 
@@ -471,9 +542,11 @@ class Targeting(_Body):
 
     off_variation: VariationIndex | None = None
     fallthrough: Serve
-    targets: list[Target] = Field(default_factory=list[Target])
-    rules: list[Rule] = Field(default_factory=list[Rule])
-    prerequisites: list[Prerequisite] = Field(default_factory=list[Prerequisite])
+    targets: Annotated[list[Target], Field(max_length=MAX_TARGETS)] = Field(default_factory=list[Target])
+    rules: Annotated[list[Rule], Field(max_length=MAX_RULES)] = Field(default_factory=list[Rule])
+    prerequisites: Annotated[list[Prerequisite], Field(max_length=MAX_PREREQUISITES)] = Field(
+        default_factory=list[Prerequisite]
+    )
 
     @model_validator(mode="after")
     def _check_rule_ids(self) -> Self:
@@ -491,6 +564,22 @@ class Targeting(_Body):
                 msg = f"Rule id {rule.id!r} is used more than once."
                 raise ValueError(msg)
             seen.add(rule.id)
+        return self
+
+    @model_validator(mode="after")
+    def _check_size(self) -> Self:
+        """Refuse targeting too large to store.
+
+        Returns:
+            The validated targeting.
+
+        Raises:
+            ValueError: When its serialized form exceeds `MAX_TARGETING_BYTES`.
+        """
+        size = len(self.model_dump_json(exclude_none=True).encode())
+        if size > MAX_TARGETING_BYTES:
+            msg = f"Targeting is {size} bytes serialized; the most accepted is {MAX_TARGETING_BYTES}."
+            raise ValueError(msg)
         return self
 
     def index_problems(self, count: int) -> list[tuple[tuple[str | int, ...], str]]:

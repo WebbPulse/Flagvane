@@ -55,7 +55,9 @@ class Paging(BaseModel):
     """The query parameters of a list route.
 
     Attributes:
-        paging: The cursor, page size and whether to include archived ones.
+        cursor: The ``cursor`` of the previous page, or ``None`` for the first page.
+        limit: The most items to return, 1 to 100.
+        include_archived: Whether archived items are listed too.
     """
 
     model_config = ConfigDict(extra="forbid")
