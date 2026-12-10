@@ -1,16 +1,29 @@
 """Tests for the management API routes."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from http import HTTPStatus
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from webbpulse.tenancy.core import OrgId
+from pydantic import JsonValue
+from webbpulse.tenancy.core import OrgContext, OrgId
 
+from app.models import (
+    MAX_CLAUSE_VALUES,
+    MAX_PREREQUISITES,
+    MAX_RULES,
+    MAX_TARGET_VALUES,
+    MAX_TARGETING_BYTES,
+    MAX_TARGETS,
+    EnvironmentUpdate,
+    FlagEnvironmentUpdate,
+    ProjectUpdate,
+    Serve,
+    Targeting,
+)
 from tests.conftest import OUTSIDER, OWNER, Tenancy
 
-type Json = dict[str, Any]
+type Json = dict[str, JsonValue]
 
 SALT_HEX_LENGTH = 32
 STAGING_VERSION_AFTER_FOUR_CHANGES = 4
@@ -234,7 +247,7 @@ def test_create_a_flag(owner: TestClient, seeded: str) -> None:
         ("number", [1, True]),
     ],
 )
-def test_variations_must_match_the_kind(owner: TestClient, seeded: str, kind: str, values: list[Any]) -> None:
+def test_variations_must_match_the_kind(owner: TestClient, seeded: str, kind: str, values: list[JsonValue]) -> None:
     """A variation of the wrong kind is refused with 422."""
     body = {**BOOLEAN_FLAG, "key": "typed", "kind": kind, "variations": [{"value": v} for v in values]}
 
@@ -531,3 +544,233 @@ def test_the_openapi_document_is_published(owner: TestClient) -> None:
         "/v1/orgs/{org_id}/projects/{project_key}/flags/{flag_key}",
         "/v1/orgs/{org_id}/projects/{project_key}/flags/{flag_key}/environments/{environment_key}",
     }
+
+
+def _null_refused(response_json: JsonValue, field: str) -> bool:
+    """Whether a 422 body names a field as refused for being null.
+
+    Args:
+        response_json: The response body.
+        field: The field's dotted location under the request body.
+
+    Returns:
+        True when one of its details names the field and the null.
+    """
+    if not isinstance(response_json, dict):
+        return False
+    details = response_json.get("details")
+    if not isinstance(details, list):
+        return False
+    return any(
+        isinstance(detail, dict) and detail.get("field") == field and "not null" in str(detail.get("message"))
+        for detail in details
+    )
+
+
+@pytest.mark.parametrize("field", ["name", "description"])
+def test_a_null_project_field_is_refused(owner: TestClient, base: str, field: str) -> None:
+    """A project PATCH setting a field to null is refused with 422 and changes nothing."""
+    owner.post(f"{base}/projects", json={"key": "web", "name": "Web", "description": "Site"})
+
+    response = owner.patch(f"{base}/projects/web", json={"version": 1, field: None})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert _null_refused(response.json(), field)
+    stored = owner.get(f"{base}/projects/web").json()
+    assert (stored["name"], stored["description"], stored["version"]) == ("Web", "Site", 1)
+
+
+@pytest.mark.parametrize("field", ["name", "description"])
+def test_a_null_environment_field_is_refused(owner: TestClient, seeded: str, field: str) -> None:
+    """An environment PATCH setting a field to null is refused with 422 and changes nothing."""
+    response = owner.patch(f"{seeded}/environments/production", json={"version": 1, field: None})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert _null_refused(response.json(), field)
+    assert owner.get(f"{seeded}/environments/production").json()["version"] == 1
+
+
+@pytest.mark.parametrize("field", ["name", "description", "variations", "defaults", "client_side", "tags"])
+def test_a_null_flag_field_is_refused(owner: TestClient, seeded: str, field: str) -> None:
+    """A flag PATCH setting a field to null is refused with 422 and changes nothing."""
+    response = owner.patch(f"{seeded}/flags/new-checkout", json={"version": 1, field: None})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert _null_refused(response.json(), field)
+    assert owner.get(f"{seeded}/flags/new-checkout").json()["version"] == 1
+
+
+def test_an_omitted_field_keeps_its_value(owner: TestClient, seeded: str) -> None:
+    """A flag PATCH carrying only the version changes nothing but the version."""
+    before = owner.get(f"{seeded}/flags/new-checkout").json()
+
+    response = owner.patch(f"{seeded}/flags/new-checkout", json={"version": 1})
+
+    assert response.status_code == HTTPStatus.OK
+    after = response.json()
+    assert after["version"] == before["version"] + 1
+    unchanged = ("name", "description", "variations", "defaults", "client_side", "tags")
+    assert {field: after[field] for field in unchanged} == {field: before[field] for field in unchanged}
+
+
+@pytest.mark.parametrize("model", ["ProjectUpdate", "EnvironmentUpdate", "FlagUpdate"])
+def test_update_bodies_do_not_advertise_null(owner: TestClient, model: str) -> None:
+    """The OpenAPI document offers no null type and no null default on any update field."""
+    schema = owner.get("/openapi.json").json()["components"]["schemas"][model]
+
+    for name, field in schema["properties"].items():
+        assert "anyOf" not in field, name
+        assert field.get("type") != "null", name
+        assert "default" not in field, name
+
+
+def test_update_models_refuse_null_in_python_too() -> None:
+    """The update models refuse null wherever they are built, not only behind the router."""
+    for body in (ProjectUpdate, EnvironmentUpdate):
+        with pytest.raises(ValueError, match="not null"):
+            body.model_validate({"version": 1, "name": None})
+
+
+def _clause_with_values(count: int) -> Json:
+    """Targeting with one rule whose clause lists many operands.
+
+    Args:
+        count: How many operands.
+
+    Returns:
+        The targeting.
+    """
+    clause: Json = {"attribute": "email", "op": "in", "values": [f"user-{n}" for n in range(count)]}
+    return {"fallthrough": {"variation": 0}, "rules": [{"id": "r", "clauses": [clause], "variation": 0}]}
+
+
+@pytest.mark.parametrize(
+    "targeting",
+    [
+        {"fallthrough": {"variation": 0}, "targets": [{"values": ["k"] * (MAX_TARGET_VALUES + 1), "variation": 0}]},
+        _clause_with_values(MAX_CLAUSE_VALUES + 1),
+        {"fallthrough": {"variation": 0}, "targets": [{"values": ["k"], "variation": 0}] * (MAX_TARGETS + 1)},
+        {
+            "fallthrough": {"variation": 0},
+            "rules": [{"id": f"r{n}", "clauses": [], "variation": 0} for n in range(MAX_RULES + 1)],
+        },
+        {"fallthrough": {"variation": 0}, "prerequisites": [{"key": "p", "variation": 0}] * (MAX_PREREQUISITES + 1)},
+        {"fallthrough": {"variation": 0}, "targets": [{"values": ["k" * (MAX_TARGETING_BYTES + 1)], "variation": 0}]},
+    ],
+    ids=["target-values", "clause-values", "targets", "rules", "prerequisites", "total-size"],
+)
+def test_oversized_targeting_is_refused(owner: TestClient, seeded: str, targeting: Json) -> None:
+    """Targeting too large for one stored item is refused with 422, not a storage error."""
+    path = f"{seeded}/flags/new-checkout/environments/production"
+
+    response = owner.put(path, json={"version": 0, "on": True, "targeting": targeting})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert owner.get(path).json()["version"] == 0
+
+
+def test_targeting_at_the_limits_is_accepted(owner: TestClient, seeded: str) -> None:
+    """Targeting at every count limit, and within the size limit, saves."""
+    targeting = _clause_with_values(MAX_CLAUSE_VALUES)
+    targeting["targets"] = [{"values": [f"k{n}" for n in range(MAX_TARGET_VALUES)], "variation": 0}]
+
+    response = owner.put(
+        f"{seeded}/flags/new-checkout/environments/production",
+        json={"version": 0, "on": True, "targeting": targeting},
+    )
+
+    assert response.status_code == HTTPStatus.OK
+
+
+type Rival = Callable[[OrgContext], Awaitable[object]]
+
+
+def _lose_the_race(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy, rival: Rival) -> None:
+    """Make a rival write land after the store's version check but before its conditional write.
+
+    Args:
+        monkeypatch: Wraps the table's versioned write.
+        tenancy: The test tables and stores, shared with the application.
+        rival: The write that lands first, given the request's org context.
+    """
+    table = tenancy.store.table
+    original = table.put_versioned
+    pending = [rival]
+
+    async def racing(
+        ctx: OrgContext,
+        entity: str,
+        sk: str,
+        item: Mapping[str, object],
+        *parts: str,
+        expected_version: int,
+    ) -> None:
+        """Run the rival write once, then the write the store asked for.
+
+        Args:
+            ctx: The request's org context.
+            entity: The entity name.
+            sk: The item's sort key.
+            item: The item's attributes.
+            parts: Parent identifiers in the partition key.
+            expected_version: The stored version the write replaces.
+        """
+        if pending:
+            await pending.pop()(ctx)
+        await original(ctx, entity, sk, item, *parts, expected_version=expected_version)
+
+    monkeypatch.setattr(table, "put_versioned", racing)
+
+
+def test_a_lost_update_race_is_a_conflict(
+    monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy, owner: TestClient, base: str
+) -> None:
+    """A PATCH whose conditional write loses to a rival write is refused with 409, keeping the rival's."""
+    owner.post(f"{base}/projects", json={"key": "web", "name": "Web"})
+
+    async def rival(ctx: OrgContext) -> object:
+        """Rename the project first.
+
+        Args:
+            ctx: The request's org context.
+
+        Returns:
+            The renamed project.
+        """
+        return await tenancy.store.update_project(ctx, "web", ProjectUpdate(version=1, name="Rival"))
+
+    _lose_the_race(monkeypatch, tenancy, rival)
+
+    response = owner.patch(f"{base}/projects/web", json={"version": 1, "name": "Mine"})
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json()["error_code"] == "version_conflict"
+    assert owner.get(f"{base}/projects/web").json()["name"] == "Rival"
+
+
+def test_a_lost_flag_environment_race_is_a_conflict(
+    monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy, owner: TestClient, seeded: str
+) -> None:
+    """A configuration PUT whose conditional write loses to a rival write is refused with 409."""
+    path = f"{seeded}/flags/new-checkout/environments/production"
+
+    async def rival(ctx: OrgContext) -> object:
+        """Save the configuration first, off.
+
+        Args:
+            ctx: The request's org context.
+
+        Returns:
+            The saved configuration.
+        """
+        body = FlagEnvironmentUpdate(version=0, on=False, targeting=Targeting(fallthrough=Serve(variation=1)))
+        return await tenancy.store.put_flag_environment(ctx, "web", "new-checkout", "production", body)
+
+    _lose_the_race(monkeypatch, tenancy, rival)
+
+    response = owner.put(path, json={"version": 0, "on": True, "targeting": TARGETING})
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json()["error_code"] == "version_conflict"
+    stored = owner.get(path).json()
+    assert (stored["on"], stored["version"], stored["targeting"]["fallthrough"]["variation"]) == (False, 1, 1)
