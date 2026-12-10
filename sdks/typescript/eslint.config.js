@@ -1,23 +1,20 @@
 /**
- * ESLint configuration for the Flagvane TypeScript SDK: typescript-eslint
- * recommendedTypeChecked.
+ * ESLint configuration for the Flagvane TypeScript SDK: the shared WebbPulse
+ * base preset.
  */
 
-import js from '@eslint/js';
+import { baseConfig } from '@webbpulse/eslint-config';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
-export default tseslint.config(
-  { ignores: ['dist', 'coverage'] },
+export default [
+  ...baseConfig({
+    project: ['./tsconfig.json'],
+    tsconfigRootDir: import.meta.dirname,
+  }),
   {
-    extends: [js.configs.recommended, ...tseslint.configs.recommendedTypeChecked],
     languageOptions: {
-      ecmaVersion: 2022,
       globals: globals.node,
-      parserOptions: {
-        projectService: true,
-        tsconfigRootDir: import.meta.dirname,
-      },
     },
     linterOptions: {
       reportUnusedDisableDirectives: 'error',
@@ -25,6 +22,6 @@ export default tseslint.config(
   },
   {
     files: ['**/*.js'],
-    extends: [tseslint.configs.disableTypeChecked],
+    ...tseslint.configs.disableTypeChecked,
   },
-);
+];
