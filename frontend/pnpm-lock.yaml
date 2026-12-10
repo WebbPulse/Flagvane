@@ -216,6 +216,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^5.1.2
         version: 5.1.2(vitest@5.1.2)
+      '@webbpulse/eslint-config':
+        specifier: 0.13.2
+        version: 0.13.2(eslint@10.16.0)(typescript@6.0.3)
       eslint:
         specifier: ^10.16.0
         version: 10.16.0
@@ -691,6 +694,11 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
+  '@webbpulse/eslint-config@0.13.2':
+    resolution: {integrity: sha512-boFGZJlF6GJzLFBk63M6g+1P0mvEk+6/mGWNSemV+RrH3dSQ7AE5dCBPekmx3x+HdGZsk6Q6lzqqNQALu1bNeQ==}
+    peerDependencies:
+      eslint: ^9.0.0 || ^10.0.0
+
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
     peerDependencies:
@@ -813,6 +821,12 @@ packages:
   escape-string-regexp@4.0.0:
     resolution: {integrity: sha512-TtpcNJ3XAzx3Gq8sWRzJaVajRs0uVxA2YAkdb1jm2YkPz4G6egUFAyA3n5vtEIZefPk5Wa4UXbKuS5fKkJWdgA==}
     engines: {node: '>=10'}
+
+  eslint-config-prettier@10.2.0:
+    resolution: {integrity: sha512-cHIX3FC55lfB6ZTW6Gim/z4/y5kXu+GMGvlU8TJ6QzZFMs3M4SPiUvTx1jp8F7lE/hPv0pXAB3J7AcBo/DINvA==}
+    hasBin: true
+    peerDependencies:
+      eslint: '>=7.0.0'
 
   eslint-plugin-react-hooks@7.1.1:
     resolution: {integrity: sha512-f2I7Gw6JbvCexzIInuSbZpfdQ44D7iqdWX01FKLvrPgqxoE7oMj8clOfto8U6vYiz4yd5oKu39rRSVOe1zRu0g==}
@@ -1881,6 +1895,18 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
+  '@webbpulse/eslint-config@0.13.2(eslint@10.16.0)(typescript@6.0.3)':
+    dependencies:
+      '@eslint/js': 10.0.1(eslint@10.16.0)
+      eslint: 10.16.0
+      eslint-config-prettier: 10.2.0(eslint@10.16.0)
+      globals: 17.15.0
+      typescript-eslint: 8.75.0(eslint@10.16.0)(typescript@6.0.3)
+    transitivePeerDependencies:
+      - '@typescript/native'
+      - supports-color
+      - typescript
+
   acorn-jsx@5.3.2(acorn@8.19.0):
     dependencies:
       acorn: 8.19.0
@@ -1986,6 +2012,10 @@ snapshots:
   escalade@3.2.0: {}
 
   escape-string-regexp@4.0.0: {}
+
+  eslint-config-prettier@10.2.0(eslint@10.16.0):
+    dependencies:
+      eslint: 10.16.0
 
   eslint-plugin-react-hooks@7.1.1(eslint@10.16.0):
     dependencies:
