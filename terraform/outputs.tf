@@ -47,3 +47,23 @@ output "sdk_keys_table_arn" {
   description = "ARN of the DynamoDB table holding SDK key hashes, keyed by hash, with user and tenant indexes."
   value       = module.dynamodb.table_arns["sdk_keys"]
 }
+
+output "stripe_price_lookup_keys" {
+  description = "Lookup keys of Flagvane's Stripe prices, by catalogue key, for the backend's find_price_id. Null while stripe_billing_enabled is false."
+  value       = one(module.stripe_billing[*].price_lookup_keys)
+}
+
+output "stripe_meter_event_names" {
+  description = "Event names the backend reports usage under, by meter key. Null while stripe_billing_enabled is false."
+  value       = one(module.stripe_billing[*].meter_event_names)
+}
+
+output "stripe_portal_configuration_id" {
+  description = "Customer portal configuration id to pass when creating portal sessions. Null while stripe_billing_enabled is false."
+  value       = one(module.stripe_billing[*].portal_configuration_id)
+}
+
+output "stripe_webhook_secret_parameter_name" {
+  description = "SSM SecureString holding the Stripe webhook signing secret, which the webhook handler reads. Null while stripe_billing_enabled is false."
+  value       = one(module.stripe_billing[*].webhook_secret_parameter_name)
+}
