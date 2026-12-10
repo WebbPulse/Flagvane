@@ -7,11 +7,13 @@ from pydantic import BaseModel
 from webbpulse.dynamodb import InvalidStartKey, Repository
 from webbpulse.http import ErrorSpec, ExceptionMap
 from webbpulse.http import create_app as create_service_app
+from webbpulse.identity.api_keys import ApiKeyStore, DynamoApiKeyStore
 from webbpulse.tenancy.fastapi import org_context_dependency
 from webbpulse.tenancy.store import DynamoOrgDirectory, OrgDirectory
 
 from app.config import get_settings
-from app.routes import STORE_STATE, caller_claims, router
+from app.routes import SDK_KEYS_STATE, STORE_STATE, caller_claims, router
+from app.sdk_keys import SdkKeyService
 from app.store import AlreadyExistsError, ArchivedError, FlagStore, FlagTable, NotFoundError, VersionConflictError
 
 API_VERSION = "1.0.0"
@@ -42,12 +44,15 @@ class Health(BaseModel):
     environment: str
 
 
-def create_app(store: FlagStore | None = None, directory: OrgDirectory | None = None) -> FastAPI:
+def create_app(
+    store: FlagStore | None = None, directory: OrgDirectory | None = None, sdk_keys: ApiKeyStore | None = None
+) -> FastAPI:
     """Build the Flagvane API application.
 
     Args:
         store: The flag store, defaulting to one over the configured flags table.
         directory: The org directory, defaulting to one over the configured directory table.
+        sdk_keys: The SDK key store, defaulting to one over the configured SDK keys table.
 
     Returns:
         The application with every route registered and its OpenAPI document at ``/openapi.json``.
@@ -72,6 +77,8 @@ def create_app(store: FlagStore | None = None, directory: OrgDirectory | None = 
         redoc_url=None,
     )
     setattr(application.state, STORE_STATE, resolved_store)
+    resolved_keys = sdk_keys or DynamoApiKeyStore(Repository(settings.sdk_keys_table))
+    setattr(application.state, SDK_KEYS_STATE, SdkKeyService(resolved_keys, resolved_store))
 
     @application.get("/health", tags=["health"])
     def health() -> Health:

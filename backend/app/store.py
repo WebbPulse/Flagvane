@@ -522,6 +522,20 @@ class FlagStore:
         """
         return await self._get(ctx, _ENVIRONMENTS, environment_key, project_key)
 
+    async def require_live_environment(self, ctx: OrgContext, project_key: str, environment_key: str) -> Environment:
+        """Read an environment that may be written under: it and its project are live.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+
+        Returns:
+            The environment.
+        """
+        await self._live(ctx, _PROJECTS, project_key)
+        return await self._live(ctx, _ENVIRONMENTS, environment_key, project_key)
+
     async def list_environments(
         self, ctx: OrgContext, project_key: str, *, cursor: str | None, limit: int, include_archived: bool
     ) -> OrgPage[Environment]:

@@ -9,6 +9,7 @@ locals {
 
   flags_table_arn     = module.dynamodb.table_arns["flags"]
   directory_table_arn = module.dynamodb.table_arns["directory"]
+  sdk_keys_table_arn  = module.dynamodb.table_arns["sdk_keys"]
 
   lambda_api_tables_policy_json = jsonencode({
     Version = "2012-10-17"
@@ -42,6 +43,17 @@ locals {
           "dynamodb:UpdateItem",
         ]
         Resource = [local.directory_table_arn]
+      },
+      {
+        Sid    = "ReadWriteSdkKeysTable"
+        Effect = "Allow"
+        Action = [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:Query",
+          "dynamodb:UpdateItem",
+        ]
+        Resource = [local.sdk_keys_table_arn, "${local.sdk_keys_table_arn}/index/*"]
       },
     ]
   })
@@ -78,6 +90,7 @@ module "lambda_api" {
     LOG_LEVEL       = "INFO"
     FLAGS_TABLE     = module.dynamodb.table_names["flags"]
     DIRECTORY_TABLE = module.dynamodb.table_names["directory"]
+    SDK_KEYS_TABLE  = module.dynamodb.table_names["sdk_keys"]
   }
 
   api_role = {
