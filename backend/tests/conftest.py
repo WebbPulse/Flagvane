@@ -11,13 +11,13 @@ from webbpulse.dynamodb import Repository
 from webbpulse.identity.api_keys import API_KEY_TABLE, DynamoApiKeyStore
 from webbpulse.identity.claims import AuthorizerClaims
 from webbpulse.tenancy.core import OrgId, OrgRole
-from webbpulse.tenancy.store import DynamoOrgDirectory
+from webbpulse.tenancy.store import DynamoOrgDirectory, OrgScopedRepository
 from webbpulse.testing import create_table
 
 from app.config import get_settings
 from app.main import create_app
 from app.routes import caller_claims
-from app.store import FlagStore, FlagTable
+from app.store import FlagStore
 
 FLAGS_TABLE = "flagvane-test-flags"
 DIRECTORY_TABLE = "flagvane-test-directory"
@@ -90,7 +90,7 @@ def tenancy(monkeypatch: pytest.MonkeyPatch, dynamodb_resource: object) -> Itera
     yield Tenancy(
         flags=flags,
         directory=directory,
-        store=FlagStore(FlagTable(flags)),
+        store=FlagStore(OrgScopedRepository(flags)),
         sdk_keys=DynamoApiKeyStore(Repository(SDK_KEYS_TABLE)),
     )
     get_settings.cache_clear()

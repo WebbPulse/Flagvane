@@ -112,38 +112,6 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-class FlagTable(OrgScopedRepository):
-    """The org-scoped flags table, with a write conditioned on the stored version."""
-
-    async def put_versioned(
-        self,
-        ctx: OrgContext,
-        entity: str,
-        sk: str,
-        item: Mapping[str, object],
-        *parts: str,
-        expected_version: int,
-    ) -> None:
-        """Write one item in the caller's org only when its stored version is the expected one.
-
-        Args:
-            ctx: The request's org context.
-            entity: The entity name.
-            sk: The item's sort key.
-            item: The item's attributes, without its primary key.
-            parts: Parent identifiers in the partition key.
-            expected_version: The stored version the write replaces; 0 requires that no item exists.
-
-        Raises:
-            webbpulse.dynamodb.ConditionFailed: When the stored version differs.
-        """
-        condition: ConditionBase = (
-            Attr(self.partition_attribute).not_exists() if expected_version == 0 else Attr(VERSION).eq(expected_version)
-        )
-        record = {**item, **self._key(ctx, entity, sk, parts)}
-        await asyncio.to_thread(self.repository.put, record, condition=condition)
-
-
 @dataclass(frozen=True, slots=True)
 class _Kind[R: Resource]:
     """How one resource kind is stored.
@@ -165,7 +133,7 @@ _FLAGS: Final = _Kind(FLAG, Flag)
 class FlagStore:
     """Tenant-scoped reads and writes of projects, environments, flags and flag configuration."""
 
-    def __init__(self, table: FlagTable, *, clock: Callable[[], datetime] = _now) -> None:
+    def __init__(self, table: OrgScopedRepository, *, clock: Callable[[], datetime] = _now) -> None:
         """Wrap the flags table.
 
         Args:
@@ -174,6 +142,19 @@ class FlagStore:
         """
         self.table = table
         self.clock = clock
+
+    def _expecting(self, version: int) -> ConditionBase:
+        """The condition that a write replaces the stored item at one version.
+
+        Args:
+            version: The stored version the write replaces; 0 requires that no item exists.
+
+        Returns:
+            A condition on the item at the write's key.
+        """
+        if version == 0:
+            return Attr(self.table.partition_attribute).not_exists()
+        return Attr(VERSION).eq(version)
 
     @staticmethod
     def _item(resource: Resource) -> dict[str, object]:
@@ -263,8 +244,8 @@ class FlagStore:
             AlreadyExistsError: When a resource with its key already exists, archived or not.
         """
         try:
-            await self.table.put_versioned(
-                ctx, kind.entity, resource.key, self._item(resource), *parts, expected_version=0
+            await self.table.put(
+                ctx, kind.entity, resource.key, self._item(resource), *parts, condition=self._expecting(0)
             )
         except ConditionFailed as exc:
             msg = f"A {kind.entity.lower()} with key {resource.key!r} already exists."
@@ -303,8 +284,8 @@ class FlagStore:
             }
         )
         try:
-            await self.table.put_versioned(
-                ctx, kind.entity, current.key, self._item(updated), *parts, expected_version=current.version
+            await self.table.put(
+                ctx, kind.entity, current.key, self._item(updated), *parts, condition=self._expecting(current.version)
             )
         except ConditionFailed as exc:
             msg = f"The {kind.entity.lower()} {current.key!r} changed; re-read it and retry."
@@ -809,8 +790,8 @@ class FlagStore:
             VERSION: state.version,
         }
         try:
-            await self.table.put_versioned(
-                ctx, FLAG_CONFIG, flag_key, item, project_key, environment_key, expected_version=body.version
+            await self.table.put(
+                ctx, FLAG_CONFIG, flag_key, item, project_key, environment_key, condition=self._expecting(body.version)
             )
         except ConditionFailed as exc:
             msg = f"The flag {flag_key!r} changed in {environment_key!r}; re-read it and retry."
