@@ -8,6 +8,11 @@ output "flags_table_arn" {
   value       = module.dynamodb.table_arns["flags"]
 }
 
+output "directory_table_arn" {
+  description = "ARN of the DynamoDB org directory table: orgs, slugs and the user-to-org membership mirror."
+  value       = module.dynamodb.table_arns["directory"]
+}
+
 output "api_function_name" {
   description = "Name of the API Lambda function, null until lambda_api_bootstrap_artifact is set."
   value       = one(module.lambda_api[*].function_name)
@@ -36,4 +41,9 @@ output "lambda_deploy_targets" {
 output "lambda_api_deploy_policy_arn" {
   description = "ARN of the managed policy the deploy role needs to publish and smoke the API. Null until lambda_api_bootstrap_artifact is set."
   value       = one(aws_iam_policy.lambda_api_deploy[*].arn)
+}
+
+output "sdk_keys_table_arn" {
+  description = "ARN of the DynamoDB table holding SDK key hashes, keyed by hash, with user and tenant indexes."
+  value       = module.dynamodb.table_arns["sdk_keys"]
 }

@@ -7,7 +7,9 @@ locals {
 
   lambda_api_alias = "live"
 
-  flags_table_arn = module.dynamodb.table_arns["flags"]
+  flags_table_arn     = module.dynamodb.table_arns["flags"]
+  directory_table_arn = module.dynamodb.table_arns["directory"]
+  sdk_keys_table_arn  = module.dynamodb.table_arns["sdk_keys"]
 
   lambda_api_tables_policy_json = jsonencode({
     Version = "2012-10-17"
@@ -28,6 +30,30 @@ locals {
           "dynamodb:UpdateItem",
         ]
         Resource = [local.flags_table_arn, "${local.flags_table_arn}/index/*"]
+      },
+      {
+        Sid    = "ReadWriteDirectoryTable"
+        Effect = "Allow"
+        Action = [
+          "dynamodb:ConditionCheckItem",
+          "dynamodb:DeleteItem",
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:Query",
+          "dynamodb:UpdateItem",
+        ]
+        Resource = [local.directory_table_arn]
+      },
+      {
+        Sid    = "ReadWriteSdkKeysTable"
+        Effect = "Allow"
+        Action = [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:Query",
+          "dynamodb:UpdateItem",
+        ]
+        Resource = [local.sdk_keys_table_arn, "${local.sdk_keys_table_arn}/index/*"]
       },
     ]
   })
@@ -59,10 +85,12 @@ module "lambda_api" {
   alias_name = local.lambda_api_alias
 
   environment_variables = {
-    ENVIRONMENT  = var.environment
-    SERVICE_NAME = "flagvane-api"
-    LOG_LEVEL    = "INFO"
-    FLAGS_TABLE  = module.dynamodb.table_names["flags"]
+    ENVIRONMENT     = var.environment
+    SERVICE_NAME    = "flagvane-api"
+    LOG_LEVEL       = "INFO"
+    FLAGS_TABLE     = module.dynamodb.table_names["flags"]
+    DIRECTORY_TABLE = module.dynamodb.table_names["directory"]
+    SDK_KEYS_TABLE  = module.dynamodb.table_names["sdk_keys"]
   }
 
   api_role = {
