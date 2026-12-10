@@ -19,7 +19,7 @@ cd backend && uv sync --frozen && uv run pytest
 cd frontend && pnpm install --frozen-lockfile && pnpm test
 ```
 
-The backend resolves `webbpulse` from the WebbPulse CodeArtifact domain; export `UV_INDEX_CODEARTIFACT_USERNAME=aws` and a CodeArtifact token as `UV_INDEX_CODEARTIFACT_PASSWORD` before syncing.
+The backend resolves `webbpulse` from the WebbPulse CodeArtifact domain. uv authenticates through the `keyrings.codeartifact` keyring backend: set `UV_KEYRING_PROVIDER=subprocess` and point your keyringrc at the `WebbPulse-Artifacts/AgentToolkit` profile. The frontend resolves `@webbpulse/*` after `aws codeartifact login --tool npm --domain webbpulse --domain-owner 432410731887 --repository npm --namespace webbpulse --region us-west-2 --profile WebbPulse-Artifacts/AgentToolkit >/dev/null 2>&1`. Never call `aws codeartifact get-authorization-token` in a shell, and never read `~/.npmrc`.
 
 ## Delivery
 
