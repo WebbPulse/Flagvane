@@ -1,0 +1,591 @@
+"""Request and response models of the management API: projects, environments and flags.
+
+Every request body is validated here, at the boundary, before anything reaches storage. The
+targeting shapes mirror the flag config of ``spec/snapshot/schema.json`` field for field, so a
+stored flag environment renders into the evaluation engine's input without translation.
+"""
+
+import math
+import re
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Annotated, Final, Literal, Self
+
+from flagvane.evaluation.regex import portable_source
+from flagvane.evaluation.types import Operator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
+
+KEY_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+"""A project, environment or flag key: 1 to 128 letters, digits, dots, underscores and hyphens.
+
+The first character is a letter or digit. Keys become parts of DynamoDB keys, so the pattern
+also keeps the ``#`` delimiter out of them.
+"""
+
+KEY_REGEX: Final = re.compile(KEY_PATTERN)
+"""`KEY_PATTERN`, compiled."""
+
+MAX_VARIATIONS: Final = 100
+"""The most variations one flag may declare."""
+
+ROLLOUT_TOTAL: Final = 100_000
+"""What a rollout's weights sum to: one hundred percent in thousandths of a percent."""
+
+ResourceKey = Annotated[str, StringConstraints(pattern=KEY_PATTERN)]
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Description = Annotated[str, StringConstraints(max_length=2000)]
+Tag = Annotated[str, StringConstraints(pattern=KEY_PATTERN)]
+NonEmpty = Annotated[str, StringConstraints(min_length=1)]
+Version = Annotated[int, Field(ge=1)]
+VariationIndex = Annotated[int, Field(ge=0)]
+Weight = Annotated[int, Field(ge=0, le=ROLLOUT_TOTAL)]
+
+FlagKind = Literal["boolean", "string", "number", "json"]
+
+
+def is_valid_key(value: str) -> bool:
+    """Whether a value is a valid project, environment or flag key.
+
+    Args:
+        value: The candidate key.
+
+    Returns:
+        True when it matches `KEY_PATTERN` in full.
+    """
+    return KEY_REGEX.fullmatch(value) is not None
+
+
+class _Body(BaseModel):
+    """A request body: unknown fields are refused and nothing is coerced, so ``"1"`` is not an index."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class ResourceCreate(_Body):
+    """The fields every created resource takes.
+
+    Attributes:
+        key: The resource's immutable key, unique among its siblings.
+        name: A human-readable name.
+        description: A longer free-text description.
+    """
+
+    key: ResourceKey
+    name: Name
+    description: Description = ""
+
+
+class ResourceUpdate(_Body):
+    """The fields every resource update takes. Omitted fields keep their value.
+
+    Attributes:
+        version: The version the caller last read; a stale one is refused with a 409.
+        name: A new name.
+        description: A new description.
+    """
+
+    version: Version
+    name: Name | None = None
+    description: Description | None = None
+
+
+class VersionedChange(_Body):
+    """A body carrying only the version the caller last read, for archive and restore.
+
+    Attributes:
+        version: The version the caller last read; a stale one is refused with a 409.
+    """
+
+    version: Version
+
+
+class Resource(BaseModel):
+    """The fields every stored resource carries.
+
+    Attributes:
+        key: The resource's key.
+        name: Its human-readable name.
+        description: Its description.
+        version: Incremented on every change, starting at 1.
+        archived: Whether it is archived. Nothing is ever deleted.
+        created_at: When it was created.
+        updated_at: When it last changed.
+    """
+
+    key: ResourceKey
+    name: str
+    description: str
+    version: Version
+    archived: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectCreate(ResourceCreate):
+    """The body creating a project."""
+
+
+class ProjectUpdate(ResourceUpdate):
+    """The body updating a project."""
+
+
+class Project(Resource):
+    """A project: the flags of one product, shared across its environments."""
+
+
+class EnvironmentCreate(ResourceCreate):
+    """The body creating an environment in a project."""
+
+
+class EnvironmentUpdate(ResourceUpdate):
+    """The body updating an environment."""
+
+
+class Environment(Resource):
+    """An environment of a project, such as development, staging or production.
+
+    Attributes:
+        project_key: The project the environment belongs to.
+    """
+
+    project_key: ResourceKey
+
+
+class Variation(_Body):
+    """One value a flag can serve.
+
+    Attributes:
+        value: The served value, of the flag's kind.
+        name: A human-readable label.
+        description: A longer description.
+    """
+
+    value: JsonValue
+    name: Annotated[str, StringConstraints(max_length=200)] = ""
+    description: Description = ""
+
+
+class FlagDefaults(_Body):
+    """The variations a flag serves in an environment whose targeting was never saved.
+
+    Attributes:
+        on_variation: Served to everyone while the flag is on, the default fallthrough.
+        off_variation: Served while the flag is off.
+    """
+
+    on_variation: VariationIndex
+    off_variation: VariationIndex
+
+
+def _matches_kind(kind: FlagKind, value: JsonValue) -> bool:
+    """Whether a variation value is of the flag's kind.
+
+    Args:
+        kind: The flag's kind.
+        value: The variation value.
+
+    Returns:
+        True when the value fits the kind; any JSON value fits ``json``.
+    """
+    if kind == "boolean":
+        return isinstance(value, bool)
+    if kind == "string":
+        return isinstance(value, str)
+    if kind == "number":
+        return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+    return True
+
+
+def variation_problems(
+    kind: FlagKind,
+    variations: Sequence[Variation],
+    defaults: FlagDefaults,
+) -> list[tuple[tuple[str | int, ...], str]]:
+    """Every way a flag's variations and defaults disagree with its kind and each other.
+
+    Args:
+        kind: The flag's kind.
+        variations: The flag's variations.
+        defaults: The flag's default variations.
+
+    Returns:
+        Each problem's location under the flag body and its message; empty when consistent.
+    """
+    problems: list[tuple[tuple[str | int, ...], str]] = [
+        (("variations", index, "value"), f"A {kind} flag's variations must be {kind} values.")
+        for index, variation in enumerate(variations)
+        if not _matches_kind(kind, variation.value)
+    ]
+    count = len(variations)
+    problems.extend(
+        (("defaults", field), f"Variation index {index} is out of range for {count} variations.")
+        for field, index in (("on_variation", defaults.on_variation), ("off_variation", defaults.off_variation))
+        if index >= count
+    )
+    return problems
+
+
+class FlagCreate(ResourceCreate):
+    """The body creating a flag in a project.
+
+    Attributes:
+        kind: What the flag serves: boolean, string, number or any JSON.
+        variations: The values the flag can serve, referenced by index.
+        defaults: The variations served in an environment whose targeting was never saved.
+        client_side: Whether client-side SDK keys may read the flag.
+        tags: Free-form labels for filtering.
+    """
+
+    kind: FlagKind
+    variations: Annotated[list[Variation], Field(min_length=1, max_length=MAX_VARIATIONS)]
+    defaults: FlagDefaults
+    client_side: bool = False
+    tags: Annotated[list[Tag], Field(max_length=50)] = Field(default_factory=list[Tag])
+
+    @model_validator(mode="after")
+    def _check_variations(self) -> Self:
+        """Refuse variations of the wrong kind and defaults outside them.
+
+        Returns:
+            The validated body.
+
+        Raises:
+            ValueError: When a variation or a default disagrees with the kind or the count.
+        """
+        problems = variation_problems(self.kind, self.variations, self.defaults)
+        if problems:
+            raise ValueError("; ".join(f"{'.'.join(map(str, loc))}: {message}" for loc, message in problems))
+        return self
+
+
+class FlagUpdate(ResourceUpdate):
+    """The body updating a flag. Its key, kind and salt never change.
+
+    Attributes:
+        variations: The new variations. Existing ones may change value but none may be
+            removed, because stored targeting refers to them by index.
+        defaults: The new default variations.
+        client_side: Whether client-side SDK keys may read the flag.
+        tags: The new tags.
+    """
+
+    variations: Annotated[list[Variation], Field(min_length=1, max_length=MAX_VARIATIONS)] | None = None
+    defaults: FlagDefaults | None = None
+    client_side: bool | None = None
+    tags: Annotated[list[Tag], Field(max_length=50)] | None = None
+
+
+class Flag(Resource):
+    """A flag, defined once per project and configured per environment.
+
+    Attributes:
+        project_key: The project the flag belongs to.
+        kind: What the flag serves.
+        variations: The values the flag can serve.
+        defaults: The variations served in an environment whose targeting was never saved.
+        client_side: Whether client-side SDK keys may read the flag.
+        tags: Free-form labels.
+        salt: The bucketing salt, fixed at creation so rollouts stay sticky.
+    """
+
+    project_key: ResourceKey
+    kind: FlagKind
+    variations: Annotated[list[Variation], Field(min_length=1, max_length=MAX_VARIATIONS)]
+    defaults: FlagDefaults
+    client_side: bool
+    tags: list[Tag]
+    salt: NonEmpty
+
+
+class Clause(_Body):
+    """One attribute test; a rule matches when all of its clauses match.
+
+    Attributes:
+        attribute: The context attribute tested; the engine defaults it to the targeting key.
+        context_kind: The context kind tested; the engine defaults it to ``user``.
+        op: The operator.
+        values: The operands; the clause matches when any one does.
+        negate: Whether to invert the result.
+    """
+
+    attribute: NonEmpty | None = None
+    context_kind: NonEmpty | None = None
+    op: Operator
+    values: list[JsonValue]
+    negate: bool = False
+
+    @model_validator(mode="after")
+    def _check_patterns(self) -> Self:
+        """Refuse a ``matches`` operand outside the portable regex dialect every SDK runs.
+
+        Returns:
+            The validated clause.
+
+        Raises:
+            ValueError: When a ``matches`` operand is not a string in the portable dialect.
+        """
+        if self.op != "matches":
+            return self
+        for index, value in enumerate(self.values):
+            if not isinstance(value, str) or portable_source(value) is None:
+                msg = f"values.{index}: a matches pattern must be a string in the portable regex dialect."
+                raise ValueError(msg)
+        return self
+
+
+class WeightedVariation(_Body):
+    """One bucket of a rollout.
+
+    Attributes:
+        variation: The variation index served in this bucket.
+        weight: The bucket's share, in thousandths of a percent.
+    """
+
+    variation: VariationIndex
+    weight: Weight
+
+
+class Rollout(_Body):
+    """A percentage split over variations.
+
+    Attributes:
+        variations: The buckets, whose weights sum to 100000.
+        bucket_by: The attribute hashed for bucketing; the engine defaults it to the key.
+        context_kind: The context kind bucketed on; the engine defaults it to ``user``.
+    """
+
+    variations: Annotated[list[WeightedVariation], Field(min_length=1)]
+    bucket_by: NonEmpty | None = None
+    context_kind: NonEmpty | None = None
+
+    @model_validator(mode="after")
+    def _check_total(self) -> Self:
+        """Refuse weights that do not sum to one hundred percent.
+
+        Returns:
+            The validated rollout.
+
+        Raises:
+            ValueError: When the weights do not sum to `ROLLOUT_TOTAL`.
+        """
+        total = sum(bucket.weight for bucket in self.variations)
+        if total != ROLLOUT_TOTAL:
+            msg = f"Rollout weights must sum to {ROLLOUT_TOTAL}, got {total}."
+            raise ValueError(msg)
+        return self
+
+
+class Serve(_Body):
+    """What to serve: exactly one of a fixed variation index or a rollout.
+
+    Attributes:
+        variation: A fixed variation index.
+        rollout: A percentage split.
+    """
+
+    variation: VariationIndex | None = None
+    rollout: Rollout | None = None
+
+    @model_validator(mode="after")
+    def _check_exactly_one(self) -> Self:
+        """Refuse a serve naming both or neither of a variation and a rollout.
+
+        Returns:
+            The validated serve.
+
+        Raises:
+            ValueError: When not exactly one is set.
+        """
+        if (self.variation is None) == (self.rollout is None):
+            msg = "Set exactly one of variation and rollout."
+            raise ValueError(msg)
+        return self
+
+    def indexes(self) -> list[tuple[tuple[str | int, ...], int]]:
+        """Every variation index this serve refers to, with its location.
+
+        Returns:
+            Each index and where it sits under the serve.
+        """
+        if self.rollout is not None:
+            return [
+                (("rollout", "variations", position, "variation"), bucket.variation)
+                for position, bucket in enumerate(self.rollout.variations)
+            ]
+        if self.variation is not None:
+            return [(("variation",), self.variation)]
+        return []
+
+
+class Target(_Body):
+    """Serves a variation to listed targeting keys of one context kind.
+
+    Attributes:
+        values: The targeting keys.
+        variation: The variation index served to them.
+        context_kind: The context kind; the engine defaults it to ``user``.
+    """
+
+    values: list[str]
+    variation: VariationIndex
+    context_kind: NonEmpty | None = None
+
+
+class Rule(Serve):
+    """A targeting rule: clauses plus exactly one of a variation or a rollout.
+
+    Attributes:
+        id: The rule's id, unique within the flag.
+        clauses: The clauses, all of which must match.
+    """
+
+    id: NonEmpty
+    clauses: list[Clause]
+
+
+class Prerequisite(_Body):
+    """Another flag that must be on and serving the given variation.
+
+    Attributes:
+        key: The prerequisite flag's key.
+        variation: The variation index it must serve.
+    """
+
+    key: NonEmpty
+    variation: VariationIndex
+
+
+class Targeting(_Body):
+    """How a flag serves in one environment while on, and what it serves while off.
+
+    This is the payload that carries rule operands and targeting keys, so it is stored as
+    one field that can be sealed under the org's key.
+
+    Attributes:
+        off_variation: Served while the flag is off; ``None`` serves the caller's default.
+        fallthrough: Served when no target or rule matches.
+        targets: Individual targets, checked before rules.
+        rules: Targeting rules, checked in order.
+        prerequisites: Flags that must serve given variations first.
+    """
+
+    off_variation: VariationIndex | None = None
+    fallthrough: Serve
+    targets: list[Target] = Field(default_factory=list[Target])
+    rules: list[Rule] = Field(default_factory=list[Rule])
+    prerequisites: list[Prerequisite] = Field(default_factory=list[Prerequisite])
+
+    @model_validator(mode="after")
+    def _check_rule_ids(self) -> Self:
+        """Refuse two rules sharing an id.
+
+        Returns:
+            The validated targeting.
+
+        Raises:
+            ValueError: When a rule id repeats.
+        """
+        seen: set[str] = set()
+        for rule in self.rules:
+            if rule.id in seen:
+                msg = f"Rule id {rule.id!r} is used more than once."
+                raise ValueError(msg)
+            seen.add(rule.id)
+        return self
+
+    def index_problems(self, count: int) -> list[tuple[tuple[str | int, ...], str]]:
+        """Every variation index outside a flag's variations, with its location.
+
+        Args:
+            count: How many variations the flag has.
+
+        Returns:
+            Each out-of-range index's location under the targeting and its message.
+        """
+        located: list[tuple[tuple[str | int, ...], int]] = []
+        if self.off_variation is not None:
+            located.append((("off_variation",), self.off_variation))
+        located.extend((("fallthrough", *loc), index) for loc, index in self.fallthrough.indexes())
+        located.extend(
+            (("targets", position, "variation"), target.variation) for position, target in enumerate(self.targets)
+        )
+        for position, rule in enumerate(self.rules):
+            located.extend((("rules", position, *loc), index) for loc, index in rule.indexes())
+        return [
+            (loc, f"Variation index {index} is out of range for {count} variations.")
+            for loc, index in located
+            if index >= count
+        ]
+
+
+class FlagEnvironment(BaseModel):
+    """A flag's configuration in one environment.
+
+    Attributes:
+        project_key: The project.
+        environment_key: The environment.
+        flag_key: The flag.
+        on: Whether the flag is on in the environment.
+        targeting: How it serves there.
+        version: Incremented on every change; 0 until the configuration is first saved.
+        updated_at: When it last changed, or ``None`` before it was first saved.
+    """
+
+    project_key: ResourceKey
+    environment_key: ResourceKey
+    flag_key: ResourceKey
+    on: bool
+    targeting: Targeting
+    version: Annotated[int, Field(ge=0)]
+    updated_at: datetime | None
+
+
+class FlagEnvironmentUpdate(_Body):
+    """The body replacing a flag's configuration in one environment.
+
+    Attributes:
+        version: The version the caller last read, 0 for a configuration never saved; a
+            stale one is refused with a 409.
+        on: Whether the flag is on.
+        targeting: How it serves.
+    """
+
+    version: Annotated[int, Field(ge=0)]
+    on: bool
+    targeting: Targeting
+
+
+class ProjectPage(BaseModel):
+    """One page of projects.
+
+    Attributes:
+        items: The page's projects.
+        cursor: Pass back as ``cursor`` for the next page; ``None`` when there are no more.
+    """
+
+    items: list[Project]
+    cursor: str | None
+
+
+class EnvironmentPage(BaseModel):
+    """One page of environments.
+
+    Attributes:
+        items: The page's environments.
+        cursor: Pass back as ``cursor`` for the next page; ``None`` when there are no more.
+    """
+
+    items: list[Environment]
+    cursor: str | None
+
+
+class FlagPage(BaseModel):
+    """One page of flags.
+
+    Attributes:
+        items: The page's flags.
+        cursor: Pass back as ``cursor`` for the next page; ``None`` when there are no more.
+    """
+
+    items: list[Flag]
+    cursor: str | None

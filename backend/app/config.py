@@ -12,10 +12,13 @@ class Settings(BaseServiceSettings):
     Attributes:
         service_name: Logical service name, which becomes the OpenTelemetry service.name.
         flags_table: Name of the DynamoDB single table holding every tenant's flags.
+        directory_table: Name of the DynamoDB org directory table: orgs, slugs and the
+            user-to-org mirror, read by the service role only.
     """
 
     service_name: str = Field(default="flagvane-api")
     flags_table: str = Field(default="flagvane-local-flags")
+    directory_table: str = Field(default="flagvane-local-directory")
 
 
 @lru_cache(maxsize=1)

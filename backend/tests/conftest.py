@@ -1,0 +1,145 @@
+"""Shared fixtures: moto-backed tables, a seeded org directory and an authenticated test client."""
+
+import asyncio
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from webbpulse.dynamodb import Repository
+from webbpulse.identity.claims import AuthorizerClaims
+from webbpulse.tenancy.core import OrgId, OrgRole
+from webbpulse.tenancy.store import DynamoOrgDirectory
+from webbpulse.testing import create_table
+
+from app.config import get_settings
+from app.main import create_app
+from app.routes import caller_claims
+from app.store import FlagStore, FlagTable
+
+FLAGS_TABLE = "flagvane-test-flags"
+DIRECTORY_TABLE = "flagvane-test-directory"
+OWNER = "user-owner"
+OUTSIDER = "user-outsider"
+
+
+@dataclass(frozen=True, slots=True)
+class Tenancy:
+    """The tables and stores a test runs against.
+
+    Attributes:
+        flags: The repository over the flags table.
+        directory: The org directory.
+        store: The flag store over the flags table.
+    """
+
+    flags: Repository
+    directory: DynamoOrgDirectory
+    store: FlagStore
+
+    def create_org(self, slug: str, owner: str = OWNER) -> OrgId:
+        """Create an org owned by a user.
+
+        Args:
+            slug: The org's slug.
+            owner: The owning user's id.
+
+        Returns:
+            The new org's id.
+        """
+        org = asyncio.run(self.directory.create_org(slug=slug, name=slug.title(), owner_user_id=owner))
+        return org.org_id
+
+    def add_member(self, org_id: OrgId, user_id: str, role: OrgRole) -> None:
+        """Add a user to an org with a role.
+
+        Args:
+            org_id: The org.
+            user_id: The user.
+            role: The role.
+        """
+        asyncio.run(self.directory.set_role(org_id, user_id, role))
+
+
+@pytest.fixture
+def tenancy(monkeypatch: pytest.MonkeyPatch, dynamodb_resource: object) -> Iterator[Tenancy]:
+    """Moto-backed flags and directory tables with the stores over them.
+
+    Args:
+        monkeypatch: Points the settings at the test tables.
+        dynamodb_resource: The moto DynamoDB resource.
+
+    Yields:
+        The tables and stores.
+    """
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("FLAGS_TABLE", FLAGS_TABLE)
+    monkeypatch.setenv("DIRECTORY_TABLE", DIRECTORY_TABLE)
+    get_settings.cache_clear()
+    create_table(dynamodb_resource, FLAGS_TABLE, range_key="sk")
+    create_table(dynamodb_resource, DIRECTORY_TABLE, range_key="sk", ttl_attribute="expires_at")
+    flags = Repository(FLAGS_TABLE)
+    directory = DynamoOrgDirectory(Repository(DIRECTORY_TABLE), flags)
+    yield Tenancy(flags=flags, directory=directory, store=FlagStore(FlagTable(flags)))
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def application(tenancy: Tenancy) -> FastAPI:
+    """The application over the test tables.
+
+    Args:
+        tenancy: The test tables and stores.
+
+    Returns:
+        The application.
+    """
+    return create_app(store=tenancy.store, directory=tenancy.directory)
+
+
+TEST_USER_HEADER = "x-test-user"
+
+
+def _test_claims(request: Request) -> AuthorizerClaims:
+    """Stand in for the authorizer: the caller is whoever the test header names.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        Claims naming that user.
+    """
+    return AuthorizerClaims({"sub": request.headers[TEST_USER_HEADER]})
+
+
+@pytest.fixture
+def client_for(application: FastAPI) -> Iterator[Callable[[str], TestClient]]:
+    """Build test clients whose requests carry a given user's verified claims.
+
+    Args:
+        application: The application under test.
+
+    Yields:
+        A function from a user id to a client authenticated as that user.
+    """
+    application.dependency_overrides[caller_claims] = _test_claims
+    clients: list[TestClient] = []
+
+    def build(user_id: str) -> TestClient:
+        """Build a client authenticated as one user.
+
+        Args:
+            user_id: The user the claims name.
+
+        Returns:
+            The client.
+        """
+        client = TestClient(application, headers={TEST_USER_HEADER: user_id})
+        clients.append(client)
+        return client
+
+    yield build
+    application.dependency_overrides.clear()
+    for client in clients:
+        client.close()

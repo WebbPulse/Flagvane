@@ -1,0 +1,495 @@
+"""The management API routes: projects, environments, flags and per-environment flag configuration.
+
+Every route lives under ``/v1/orgs/{org_id}``. The router's org context dependency answers 404
+for an org the caller is not a member of, and each route declares the org permission it needs.
+"""
+
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Final
+
+from fastapi import APIRouter, Depends, Path, Query, Request, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field
+from webbpulse.identity.claims import AuthorizerClaims
+from webbpulse.identity.scopes import claims_or_api_key
+from webbpulse.tenancy.core import OrgContext
+from webbpulse.tenancy.fastapi import require_org_permission
+
+from app.models import (
+    KEY_PATTERN,
+    Environment,
+    EnvironmentCreate,
+    EnvironmentPage,
+    EnvironmentUpdate,
+    Flag,
+    FlagCreate,
+    FlagEnvironment,
+    FlagEnvironmentUpdate,
+    FlagPage,
+    FlagUpdate,
+    Project,
+    ProjectCreate,
+    ProjectPage,
+    ProjectUpdate,
+    VersionedChange,
+)
+from app.store import FlagStore, InvalidChangeError
+
+PREFIX: Final = "/v1/orgs/{org_id}"
+"""The path every management route lives under."""
+
+STORE_STATE: Final = "flag_store"
+"""The `app.state` attribute holding the `FlagStore`."""
+
+caller_claims: Callable[[Request], Awaitable[AuthorizerClaims]] = claims_or_api_key()
+"""The caller's verified claims, from the authorizer or an API key; tests override it."""
+
+Reader = Annotated[OrgContext, Depends(require_org_permission("data:read"))]
+Writer = Annotated[OrgContext, Depends(require_org_permission("data:write"))]
+ProjectKey = Annotated[str, Path(pattern=KEY_PATTERN)]
+EnvironmentKey = Annotated[str, Path(pattern=KEY_PATTERN)]
+FlagKey = Annotated[str, Path(pattern=KEY_PATTERN)]
+
+
+class Paging(BaseModel):
+    """The query parameters of a list route.
+
+    Attributes:
+        paging: The cursor, page size and whether to include archived ones.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    cursor: Annotated[str | None, Field(max_length=2048)] = None
+    limit: Annotated[int, Field(ge=1, le=100)] = 50
+    include_archived: bool = False
+
+
+PagingQuery = Annotated[Paging, Query()]
+
+
+def flag_store(request: Request) -> FlagStore:
+    """Return the application's flag store.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The store held on ``app.state``.
+    """
+    store: FlagStore = getattr(request.app.state, STORE_STATE)
+    return store
+
+
+Store = Annotated[FlagStore, Depends(flag_store)]
+
+router = APIRouter(prefix=PREFIX)
+
+
+async def _checked[T](operation: Awaitable[T]) -> T:
+    """Await a store call, rendering an inconsistent change as a request validation error.
+
+    Args:
+        operation: The store call.
+
+    Returns:
+        Its result.
+
+    Raises:
+        RequestValidationError: When the store refuses the change as inconsistent, with each
+            problem located under the request body.
+    """
+    try:
+        return await operation
+    except InvalidChangeError as exc:
+        raise RequestValidationError(
+            [{"loc": ("body", *loc), "msg": message, "type": "value_error"} for loc, message in exc.problems]
+        ) from exc
+
+
+@router.post("/projects", status_code=status.HTTP_201_CREATED, tags=["projects"])
+async def create_project(ctx: Writer, store: Store, body: ProjectCreate) -> Project:
+    """Create a project.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        body: The project to create.
+
+    Returns:
+        The created project.
+    """
+    return await store.create_project(ctx, body)
+
+
+@router.get("/projects", tags=["projects"])
+async def list_projects(
+    ctx: Reader,
+    store: Store,
+    paging: PagingQuery,
+) -> ProjectPage:
+    """List the org's projects, one page at a time.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        paging: The cursor, page size and whether to include archived ones.
+
+    Returns:
+        One page of projects.
+    """
+    page = await store.list_projects(
+        ctx, cursor=paging.cursor, limit=paging.limit, include_archived=paging.include_archived
+    )
+    return ProjectPage(items=list(page.items), cursor=page.cursor)
+
+
+@router.get("/projects/{project_key}", tags=["projects"])
+async def get_project(ctx: Reader, store: Store, project_key: ProjectKey) -> Project:
+    """Read a project.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+
+    Returns:
+        The project.
+    """
+    return await store.get_project(ctx, project_key)
+
+
+@router.patch("/projects/{project_key}", tags=["projects"])
+async def update_project(ctx: Writer, store: Store, project_key: ProjectKey, body: ProjectUpdate) -> Project:
+    """Update a project's name or description.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        body: The update and the version it replaces.
+
+    Returns:
+        The updated project.
+    """
+    return await store.update_project(ctx, project_key, body)
+
+
+@router.post("/projects/{project_key}/archive", tags=["projects"])
+async def archive_project(ctx: Writer, store: Store, project_key: ProjectKey, body: VersionedChange) -> Project:
+    """Archive a project. Nothing under it changes until it is restored.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        body: The version it replaces.
+
+    Returns:
+        The archived project.
+    """
+    return await store.set_project_archived(ctx, project_key, body.version, archived=True)
+
+
+@router.post("/projects/{project_key}/restore", tags=["projects"])
+async def restore_project(ctx: Writer, store: Store, project_key: ProjectKey, body: VersionedChange) -> Project:
+    """Restore an archived project.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        body: The version it replaces.
+
+    Returns:
+        The restored project.
+    """
+    return await store.set_project_archived(ctx, project_key, body.version, archived=False)
+
+
+@router.post("/projects/{project_key}/environments", status_code=status.HTTP_201_CREATED, tags=["environments"])
+async def create_environment(
+    ctx: Writer, store: Store, project_key: ProjectKey, body: EnvironmentCreate
+) -> Environment:
+    """Create an environment in a project.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        body: The environment to create.
+
+    Returns:
+        The created environment.
+    """
+    return await store.create_environment(ctx, project_key, body)
+
+
+@router.get("/projects/{project_key}/environments", tags=["environments"])
+async def list_environments(
+    ctx: Reader,
+    store: Store,
+    project_key: ProjectKey,
+    paging: PagingQuery,
+) -> EnvironmentPage:
+    """List a project's environments, one page at a time.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        paging: The cursor, page size and whether to include archived ones.
+
+    Returns:
+        One page of environments.
+    """
+    page = await store.list_environments(
+        ctx, project_key, cursor=paging.cursor, limit=paging.limit, include_archived=paging.include_archived
+    )
+    return EnvironmentPage(items=list(page.items), cursor=page.cursor)
+
+
+@router.get("/projects/{project_key}/environments/{environment_key}", tags=["environments"])
+async def get_environment(
+    ctx: Reader, store: Store, project_key: ProjectKey, environment_key: EnvironmentKey
+) -> Environment:
+    """Read an environment.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        environment_key: The environment.
+
+    Returns:
+        The environment.
+    """
+    return await store.get_environment(ctx, project_key, environment_key)
+
+
+@router.patch("/projects/{project_key}/environments/{environment_key}", tags=["environments"])
+async def update_environment(
+    ctx: Writer,
+    store: Store,
+    project_key: ProjectKey,
+    environment_key: EnvironmentKey,
+    body: EnvironmentUpdate,
+) -> Environment:
+    """Update an environment's name or description.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        environment_key: The environment.
+        body: The update and the version it replaces.
+
+    Returns:
+        The updated environment.
+    """
+    return await store.update_environment(ctx, project_key, environment_key, body)
+
+
+@router.post("/projects/{project_key}/environments/{environment_key}/archive", tags=["environments"])
+async def archive_environment(
+    ctx: Writer,
+    store: Store,
+    project_key: ProjectKey,
+    environment_key: EnvironmentKey,
+    body: VersionedChange,
+) -> Environment:
+    """Archive an environment.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        environment_key: The environment.
+        body: The version it replaces.
+
+    Returns:
+        The archived environment.
+    """
+    return await store.set_environment_archived(ctx, project_key, environment_key, body.version, archived=True)
+
+
+@router.post("/projects/{project_key}/environments/{environment_key}/restore", tags=["environments"])
+async def restore_environment(
+    ctx: Writer,
+    store: Store,
+    project_key: ProjectKey,
+    environment_key: EnvironmentKey,
+    body: VersionedChange,
+) -> Environment:
+    """Restore an archived environment.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        environment_key: The environment.
+        body: The version it replaces.
+
+    Returns:
+        The restored environment.
+    """
+    return await store.set_environment_archived(ctx, project_key, environment_key, body.version, archived=False)
+
+
+@router.post("/projects/{project_key}/flags", status_code=status.HTTP_201_CREATED, tags=["flags"])
+async def create_flag(ctx: Writer, store: Store, project_key: ProjectKey, body: FlagCreate) -> Flag:
+    """Create a flag in a project. It starts off in every environment.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        body: The flag to create.
+
+    Returns:
+        The created flag.
+    """
+    return await store.create_flag(ctx, project_key, body)
+
+
+@router.get("/projects/{project_key}/flags", tags=["flags"])
+async def list_flags(
+    ctx: Reader,
+    store: Store,
+    project_key: ProjectKey,
+    paging: PagingQuery,
+) -> FlagPage:
+    """List a project's flags, one page at a time.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        paging: The cursor, page size and whether to include archived ones.
+
+    Returns:
+        One page of flags.
+    """
+    page = await store.list_flags(
+        ctx, project_key, cursor=paging.cursor, limit=paging.limit, include_archived=paging.include_archived
+    )
+    return FlagPage(items=list(page.items), cursor=page.cursor)
+
+
+@router.get("/projects/{project_key}/flags/{flag_key}", tags=["flags"])
+async def get_flag(ctx: Reader, store: Store, project_key: ProjectKey, flag_key: FlagKey) -> Flag:
+    """Read a flag.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        flag_key: The flag.
+
+    Returns:
+        The flag.
+    """
+    return await store.get_flag(ctx, project_key, flag_key)
+
+
+@router.patch("/projects/{project_key}/flags/{flag_key}", tags=["flags"])
+async def update_flag(ctx: Writer, store: Store, project_key: ProjectKey, flag_key: FlagKey, body: FlagUpdate) -> Flag:
+    """Update a flag's name, description, variations, defaults, client-side access or tags.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        flag_key: The flag.
+        body: The update and the version it replaces.
+
+    Returns:
+        The updated flag.
+    """
+    return await _checked(store.update_flag(ctx, project_key, flag_key, body))
+
+
+@router.post("/projects/{project_key}/flags/{flag_key}/archive", tags=["flags"])
+async def archive_flag(
+    ctx: Writer, store: Store, project_key: ProjectKey, flag_key: FlagKey, body: VersionedChange
+) -> Flag:
+    """Archive a flag.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        flag_key: The flag.
+        body: The version it replaces.
+
+    Returns:
+        The archived flag.
+    """
+    return await store.set_flag_archived(ctx, project_key, flag_key, body.version, archived=True)
+
+
+@router.post("/projects/{project_key}/flags/{flag_key}/restore", tags=["flags"])
+async def restore_flag(
+    ctx: Writer, store: Store, project_key: ProjectKey, flag_key: FlagKey, body: VersionedChange
+) -> Flag:
+    """Restore an archived flag.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        flag_key: The flag.
+        body: The version it replaces.
+
+    Returns:
+        The restored flag.
+    """
+    return await store.set_flag_archived(ctx, project_key, flag_key, body.version, archived=False)
+
+
+@router.get("/projects/{project_key}/flags/{flag_key}/environments/{environment_key}", tags=["flags"])
+async def get_flag_environment(
+    ctx: Reader,
+    store: Store,
+    project_key: ProjectKey,
+    flag_key: FlagKey,
+    environment_key: EnvironmentKey,
+) -> FlagEnvironment:
+    """Read a flag's on state and targeting in one environment.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        flag_key: The flag.
+        environment_key: The environment.
+
+    Returns:
+        The configuration; version 0 when it was never saved.
+    """
+    return await store.get_flag_environment(ctx, project_key, flag_key, environment_key)
+
+
+@router.put("/projects/{project_key}/flags/{flag_key}/environments/{environment_key}", tags=["flags"])
+async def put_flag_environment(  # noqa: PLR0913, PLR0917
+    ctx: Writer,
+    store: Store,
+    project_key: ProjectKey,
+    flag_key: FlagKey,
+    environment_key: EnvironmentKey,
+    body: FlagEnvironmentUpdate,
+) -> FlagEnvironment:
+    """Replace a flag's on state and targeting in one environment.
+
+    Args:
+        ctx: The caller's org context.
+        store: The flag store.
+        project_key: The project.
+        flag_key: The flag.
+        environment_key: The environment.
+        body: The configuration and the version it replaces.
+
+    Returns:
+        The configuration as saved.
+    """
+    return await _checked(store.put_flag_environment(ctx, project_key, flag_key, environment_key, body))

@@ -8,6 +8,11 @@ output "flags_table_arn" {
   value       = module.dynamodb.table_arns["flags"]
 }
 
+output "directory_table_arn" {
+  description = "ARN of the DynamoDB org directory table: orgs, slugs and the user-to-org membership mirror."
+  value       = module.dynamodb.table_arns["directory"]
+}
+
 output "api_function_name" {
   description = "Name of the API Lambda function, null until lambda_api_bootstrap_artifact is set."
   value       = one(module.lambda_api[*].function_name)
