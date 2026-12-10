@@ -2,7 +2,6 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, staging]
 
 permissions:
   contents: read
@@ -54,7 +53,7 @@ jobs:
   backend:
     name: Backend
     needs: changes
-    if: needs.changes.outputs.backend == 'true' && vars.CI_AWS_ROLE_ARN != ''
+    if: needs.changes.outputs.backend == 'true'
     permissions:
       contents: read
       id-token: write
@@ -64,7 +63,7 @@ jobs:
       working-directory: backend
       install-command: >-
         uv lock --check &&
-        uv sync --frozen &&
+        uv sync --frozen --all-groups &&
         uv run --no-sync python -c
         'import importlib.metadata as m; print("webbpulse", m.version("webbpulse"))'
       ruff-target: "app tests e2e"
@@ -79,7 +78,7 @@ jobs:
       codeartifact-index: codeartifact
       aws-region: us-west-2
     secrets:
-      role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
+      role-to-assume: ${{ vars.CI_AWS_ROLE_ARN || vars.CODEARTIFACT_READ_ROLE_ARN }}
       codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
 
   frontend:
@@ -239,7 +238,7 @@ jobs:
       - workflow-lint
     if: always()
     steps:
-      - name: Fail unless every upstream job succeeded or was skipped
+      - name: Fail unless every upstream job succeeded, and every job whose paths changed ran
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
@@ -247,5 +246,26 @@ jobs:
           echo "$RESULTS"
           if echo "$RESULTS" | grep -Eq '"result": *"(failure|cancelled)"'; then
             echo "::error::at least one upstream job failed or was cancelled"
+            exit 1
+          fi
+          missing="$(echo "$RESULTS" | jq -r '
+            {
+              "changes": null,
+              "dependency-pins": null,
+              "workflow-lint": null,
+              "backend": "backend",
+              "frontend": "frontend",
+              "sdk-python": "sdk-python",
+              "sdk-python-runtime-deps": "sdk-python",
+              "sdk-typescript": "sdk-typescript",
+              "terraform": "terraform"
+            }
+            | to_entries[]
+            | select(.value == null or $needs.changes.outputs[.value] == "true")
+            | select($needs[.key].result != "success")
+            | "\(.key) (\($needs[.key].result))"
+          ' --argjson needs "$RESULTS" -n)"
+          if [ -n "$missing" ]; then
+            echo "::error::jobs that must run for this change did not succeed: $(echo "$missing" | paste -sd, -)"
             exit 1
           fi
