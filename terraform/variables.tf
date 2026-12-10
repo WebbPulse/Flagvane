@@ -44,3 +44,70 @@ variable "log_retention_days" {
     error_message = "log_retention_days must be a CloudWatch Logs retention value between 1 and 365 days."
   }
 }
+
+variable "stripe_billing_enabled" {
+  description = "Whether this workspace manages Flagvane's Stripe catalogue, meter, webhook endpoint and portal configuration in account acct_1UkxmoI383NKypyv. True on staging, where the provider holds a test-mode key. False on production until the account is activated (OWN-6), so no live-mode object is created before then. Enabling it requires stripe_api_key."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.stripe_billing_enabled || var.stripe_api_key != null
+    error_message = "stripe_billing_enabled needs stripe_api_key: set the workspace's sensitive stripe_api_key variable to the environment's restricted Terraform key from the Flagvane 1Password vault."
+  }
+}
+
+variable "stripe_api_key" {
+  description = "Restricted Stripe key the stripe provider authenticates with: test mode on staging, live mode on production. It is the workspace's sensitive stripe_api_key variable, moved there from the Flagvane 1Password vault through stdin, and is never written to a file. Null leaves Stripe unmanaged."
+  type        = string
+  default     = null
+  sensitive   = true
+  ephemeral   = true
+
+  validation {
+    condition     = var.stripe_api_key == null || can(regex("^rk_(test|live)_[A-Za-z0-9]+$", var.stripe_api_key))
+    error_message = "stripe_api_key must be a restricted Stripe key, rk_test_ or rk_live_, never a standard secret key."
+  }
+}
+
+variable "stripe_webhook_url" {
+  description = "https URL Stripe posts billing events to. Null registers the API's function URL plus the shared /billing/stripe/webhook route, which needs lambda_api_bootstrap_artifact set."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.stripe_webhook_url == null || can(regex("^https://[^\\s/]+/[^\\s]*$", var.stripe_webhook_url))
+    error_message = "stripe_webhook_url must be an https URL with a path, such as https://api.example.com/billing/stripe/webhook."
+  }
+}
+
+variable "stripe_pricing" {
+  description = "Flagvane's price catalogue. Free allows free_evaluations_per_month flag evaluations and free_seats seats at no charge. Pro charges pro_monthly_cents a month per organization, includes pro_included_evaluations evaluations, then pro_overage_cents_per_million for each further million. Amounts are US cents. Changing an amount replaces the Stripe price and archives the old one; lookup keys move to the replacement."
+  type = object({
+    free_evaluations_per_month    = number
+    free_seats                    = number
+    pro_monthly_cents             = number
+    pro_included_evaluations      = number
+    pro_overage_cents_per_million = number
+  })
+  default = {
+    free_evaluations_per_month    = 1000000
+    free_seats                    = 3
+    pro_monthly_cents             = 2500
+    pro_included_evaluations      = 10000000
+    pro_overage_cents_per_million = 500
+  }
+  nullable = false
+
+  validation {
+    condition = alltrue([
+      for value in values(var.stripe_pricing) : value >= 0 && floor(value) == value
+    ])
+    error_message = "Every stripe_pricing value must be a non-negative integer."
+  }
+
+  validation {
+    condition     = var.stripe_pricing.pro_included_evaluations >= 1 && var.stripe_pricing.free_seats >= 1
+    error_message = "pro_included_evaluations and free_seats must be at least 1."
+  }
+}
