@@ -27,5 +27,14 @@ module "dynamodb" {
         },
       ]
     }
+    directory = {
+      attributes = [
+        { name = "pk", type = "S" },
+        { name = "sk", type = "S" },
+      ]
+      hash_key      = "pk"
+      range_key     = "sk"
+      ttl_attribute = "expires_at"
+    }
   }
 }

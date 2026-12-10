@@ -1,11 +1,31 @@
-"""The Flagvane FastAPI application and its health route."""
+"""The Flagvane FastAPI application: the health route and the management API."""
 
 from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel
+from webbpulse.dynamodb import InvalidStartKey, Repository
+from webbpulse.http import ErrorSpec, ExceptionMap
+from webbpulse.http import create_app as create_service_app
+from webbpulse.tenancy.fastapi import org_context_dependency
+from webbpulse.tenancy.store import DynamoOrgDirectory, OrgDirectory
 
 from app.config import get_settings
+from app.routes import STORE_STATE, caller_claims, router
+from app.store import AlreadyExistsError, ArchivedError, FlagStore, FlagTable, NotFoundError, VersionConflictError
+
+API_VERSION = "1.0.0"
+
+EXCEPTIONS: ExceptionMap = {
+    NotFoundError: ErrorSpec(404, error_code="not_found"),
+    AlreadyExistsError: ErrorSpec(409, message="A resource with that key already exists.", error_code="already_exists"),
+    VersionConflictError: ErrorSpec(
+        409, message="The resource changed since it was read; re-read it and retry.", error_code="version_conflict"
+    ),
+    ArchivedError: ErrorSpec(409, message="The resource or its parent is archived.", error_code="archived"),
+    InvalidStartKey: ErrorSpec(400, message="The cursor is not valid.", error_code="invalid_cursor"),
+}
+"""How the store's refusals render."""
 
 
 class Health(BaseModel):
@@ -22,16 +42,38 @@ class Health(BaseModel):
     environment: str
 
 
-def create_app() -> FastAPI:
+def create_app(store: FlagStore | None = None, directory: OrgDirectory | None = None) -> FastAPI:
     """Build the Flagvane API application.
 
+    Args:
+        store: The flag store, defaulting to one over the configured flags table.
+        directory: The org directory, defaulting to one over the configured directory table.
+
     Returns:
-        The application with every route registered.
+        The application with every route registered and its OpenAPI document at ``/openapi.json``.
     """
     settings = get_settings()
-    application = FastAPI(title="Flagvane API", docs_url=None, redoc_url=None)
+    flags = Repository(settings.flags_table)
+    resolved_store = store or FlagStore(FlagTable(flags))
+    resolved_directory = directory or DynamoOrgDirectory(Repository(settings.directory_table), flags)
+    application = create_service_app(
+        [],
+        title="Flagvane API",
+        version=API_VERSION,
+        service_name=settings.service_name,
+        settings=settings,
+        include_health=False,
+        instrument=False,
+        error_codes=True,
+        validation_details=True,
+        dynamodb_error_handlers=True,
+        exception_map=EXCEPTIONS,
+        docs_url=None,
+        redoc_url=None,
+    )
+    setattr(application.state, STORE_STATE, resolved_store)
 
-    @application.get("/health")
+    @application.get("/health", tags=["health"])
     def health() -> Health:
         """Answer the deploy smoke, the readiness check and the warm ping.
 
@@ -40,6 +82,10 @@ def create_app() -> FastAPI:
         """
         return Health(status="ok", service=settings.service_name, environment=settings.environment)
 
+    application.include_router(
+        router,
+        dependencies=[Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))],
+    )
     return application
 
 
