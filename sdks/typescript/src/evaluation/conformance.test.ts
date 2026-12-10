@@ -71,16 +71,16 @@ function listField(data: Readonly<Record<string, unknown>>, name: string): reado
  * @throws Error when the case lacks a name or an expected object.
  */
 function toCase(value: unknown): Case {
-  if (!isRecord(value) || typeof value.name !== 'string' || !isRecord(value.expected)) {
+  if (!isRecord(value) || typeof value['name'] !== 'string' || !isRecord(value['expected'])) {
     throw new Error(`Malformed fixture case: ${JSON.stringify(value)}`);
   }
   return {
-    name: value.name,
-    flag: value.flag,
-    context: value.context,
-    segments: 'segments' in value ? value.segments : {},
-    flags: 'flags' in value ? value.flags : {},
-    expected: value.expected,
+    name: value['name'],
+    flag: value['flag'],
+    context: value['context'],
+    segments: 'segments' in value ? value['segments'] : {},
+    flags: 'flags' in value ? value['flags'] : {},
+    expected: value['expected'],
   };
 }
 
@@ -94,16 +94,16 @@ function toCase(value: unknown): Case {
 function toBucketCase(value: unknown): BucketCase {
   if (
     isRecord(value) &&
-    typeof value.flag_key === 'string' &&
-    typeof value.salt === 'string' &&
-    typeof value.bucket_by_value === 'string' &&
-    typeof value.bucket === 'number'
+    typeof value['flag_key'] === 'string' &&
+    typeof value['salt'] === 'string' &&
+    typeof value['bucket_by_value'] === 'string' &&
+    typeof value['bucket'] === 'number'
   ) {
     return {
-      flag_key: value.flag_key,
-      salt: value.salt,
-      bucket_by_value: value.bucket_by_value,
-      bucket: value.bucket,
+      flag_key: value['flag_key'],
+      salt: value['salt'],
+      bucket_by_value: value['bucket_by_value'],
+      bucket: value['bucket'],
     };
   }
   throw new Error(`Malformed bucketing fixture: ${JSON.stringify(value)}`);

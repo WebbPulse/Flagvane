@@ -219,6 +219,9 @@ importers:
       '@webbpulse/eslint-config':
         specifier: 0.13.2
         version: 0.13.2(eslint@10.16.0)(typescript@6.0.3)
+      '@webbpulse/tsconfig':
+        specifier: 0.13.0
+        version: 0.13.0
       eslint:
         specifier: ^10.16.0
         version: 10.16.0
@@ -698,6 +701,9 @@ packages:
     resolution: {integrity: sha512-boFGZJlF6GJzLFBk63M6g+1P0mvEk+6/mGWNSemV+RrH3dSQ7AE5dCBPekmx3x+HdGZsk6Q6lzqqNQALu1bNeQ==}
     peerDependencies:
       eslint: ^9.0.0 || ^10.0.0
+
+  '@webbpulse/tsconfig@0.13.0':
+    resolution: {integrity: sha512-vgPuaHKXn0+dWC3KAEsvak+V30PaneAMPMMj5KF+GaeFsW2UV8s1p2JFS4RjCXLUt8/LtgiaMr3am04JcQUdRg==}
 
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
@@ -1906,6 +1912,8 @@ snapshots:
       - '@typescript/native'
       - supports-color
       - typescript
+
+  '@webbpulse/tsconfig@0.13.0': {}
 
   acorn-jsx@5.3.2(acorn@8.19.0):
     dependencies:
