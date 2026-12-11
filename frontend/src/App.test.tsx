@@ -7,8 +7,8 @@ import { clearPolledQueryCache } from '@webbpulse/api-client/react';
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { DEVICE_APPROVAL_PATH } from './App';
 import { SIGN_IN_FAILED } from './components/SignInPage';
-import { DEVICE_APPROVAL_PATH } from './device-handoff';
 import { FAKE_ORG_ID, FakeFlagvaneApi, fakeOrg, fakeProject } from './testing/fake-api';
 import { FAKE_API_BASE_URL, FAKE_EMAIL, FAKE_PASSWORD, FakeIdentity } from './testing/fake-auth';
 import { renderConsole } from './testing/render';

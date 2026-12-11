@@ -4,11 +4,11 @@
  */
 
 import { useAuth } from '@webbpulse/auth/react';
+import { identityHandOff } from '@webbpulse/auth/react-router';
 import { Button, Field, Input } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
-import { deviceHandOff } from '../device-handoff';
 import { REGISTER_PATH, VERIFIED_PARAM } from '../routes';
 import { ErrorList } from './ErrorList';
 
@@ -24,6 +24,8 @@ export const EMAIL_VERIFIED = 'Your email address is verified. Sign in to contin
 
 /** Props of {@link SignInPage}. */
 export interface SignInPageProps {
+  /** The identity pages, such as the device approval page, a sign-in may hand back to. */
+  handOffPaths: readonly string[];
   /** The origin the device approval page must sit on; empty means the console's own. */
   identityOrigin: string;
   /** Sends the browser back to the device approval page. */
@@ -36,17 +38,18 @@ export interface SignInPageProps {
  * for with `prompt=login`, which the guard keeps on the form and this page
  * sends back to the approval page itself.
  *
- * @param props - The identity origin and the way back to the approval page.
+ * @param props - The hand-off paths, the identity origin and the way back to
+ *   the approval page.
  * @returns The page.
  */
-export function SignInPage({ identityOrigin, onHandOff }: SignInPageProps) {
+export function SignInPage({ handOffPaths, identityOrigin, onHandOff }: SignInPageProps) {
   const { login, isBusy } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [searchParams] = useSearchParams();
   const justVerified = searchParams.has(VERIFIED_PARAM);
-  const handOff = deviceHandOff(searchParams.toString(), identityOrigin);
+  const handOff = identityHandOff(searchParams.toString(), { handOffPaths, identityOrigin });
 
   /**
    * Signs in with the entered credentials.

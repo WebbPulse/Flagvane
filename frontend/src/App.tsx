@@ -21,7 +21,6 @@ import { ProjectPicker } from './components/ProjectPicker';
 import { RegisterPage } from './components/RegisterPage';
 import { SignInPage } from './components/SignInPage';
 import { VerifyEmailPage } from './components/VerifyEmailPage';
-import { DEVICE_APPROVAL_PATH } from './device-handoff';
 import { REGISTER_PATH, SIGN_IN_PATH, VERIFY_EMAIL_PATH } from './routes';
 
 /** Props of {@link App}. */
@@ -50,6 +49,9 @@ export interface AppProps {
 function assignLocation(url: string): void {
   window.location.assign(url);
 }
+
+/** Where the identity routes serve the `flagvane login` approval page. */
+export const DEVICE_APPROVAL_PATH = '/api/auth/device';
 
 /** The identity pages a signed-in visitor on sign-in may be handed back to. */
 const DEVICE_HAND_OFF_PATHS: readonly string[] = [DEVICE_APPROVAL_PATH];
@@ -85,7 +87,11 @@ export function App({ api, auth, identityOrigin, redirect = assignLocation }: Ap
                   onHandOff={redirect}
                   fallback={SESSION_LOADING}
                 >
-                  <SignInPage identityOrigin={identityOrigin} onHandOff={redirect} />
+                  <SignInPage
+                    handOffPaths={DEVICE_HAND_OFF_PATHS}
+                    identityOrigin={identityOrigin}
+                    onHandOff={redirect}
+                  />
                 </RequireGuest>
               }
             />

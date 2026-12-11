@@ -189,8 +189,8 @@ importers:
         specifier: 0.27.0
         version: 0.27.0(react@19.3.1)
       '@webbpulse/auth':
-        specifier: 0.36.0
-        version: 0.36.0(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.38.0
+        version: 0.38.0(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@webbpulse/billing':
         specifier: 0.2.0
         version: 0.2.0(react@19.3.1)
@@ -1129,8 +1129,8 @@ packages:
       react:
         optional: true
 
-  '@webbpulse/auth@0.36.0':
-    resolution: {integrity: sha512-ltO9W8T67k9M5pCZDIDSx40E7AI6Ke4NqaoqcvyvpbGyNnVug8p0gjl7apbhMNhHl60KFBlEveblBv9T5Wt9/A==}
+  '@webbpulse/auth@0.38.0':
+    resolution: {integrity: sha512-fzANjZqJWsOGkeri5GuxVwEJmGUIVBkO0G6XP5wVAF0gNg5eruN4R/Jz9RHEle1k/VgEq+hLVE5yiEFMmW4ddA==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
       react-router-dom: ^7.0.0
@@ -2898,7 +2898,7 @@ snapshots:
     optionalDependencies:
       react: 19.3.1
 
-  '@webbpulse/auth@0.36.0(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
+  '@webbpulse/auth@0.38.0(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@webbpulse/api-client': 0.27.0(react@19.3.1)
     optionalDependencies:
