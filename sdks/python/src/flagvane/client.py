@@ -127,10 +127,13 @@ class FlagvaneClient(Evaluator):
             self._stopped.wait(self._poll_interval)
 
     def _poll(self) -> None:
-        """Fetch the snapshot once and record the outcome; never raises."""
-        try:
-            response = self._transport.send(self._state.request())
-        except Exception as error:  # noqa: BLE001
-            self._state.record_failure(error)
-            return
-        self._state.record_response(response)
+        """Fetch the snapshot once, falling back from the CDN to the config service; never raises."""
+        retry = True
+        while retry:
+            request = self._state.request()
+            try:
+                response = self._transport.send(request)
+            except Exception as error:  # noqa: BLE001
+                retry = self._state.record_failure(request, error)
+            else:
+                retry = self._state.record_response(request, response)

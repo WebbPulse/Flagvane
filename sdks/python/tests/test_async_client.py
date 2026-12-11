@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from flagvane import AsyncFlagvaneClient, HttpRequest, HttpResponse
-from tests.config_server import SDK_KEY, ConfigServer, example
+from tests.config_server import CDN_PATH, SDK_KEY, ConfigServer, example
 from tests.test_client import closed_port_url, wait_for
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ def test_loads_polls_with_the_etag_and_evaluates(server: ConfigServer) -> None:
         """Run the client until it has polled three times."""
         async with AsyncFlagvaneClient(SDK_KEY, base_url=server.base_url, poll_interval=FAST_POLL) as client:
             assert await client.wait_until_ready(WAIT)
-            await asyncio.to_thread(wait_for, lambda: len(server.statuses()) >= 3)  # noqa: PLR2004
+            await asyncio.to_thread(wait_for, lambda: len(server.statuses()) >= 3)
             assert client.bool_value("new-checkout", default=False, context={"targetingKey": "user-in"})
             assert client.string_value("banner-text", "fallback") == "Welcome"
 
@@ -124,3 +124,25 @@ def test_wait_until_ready_times_out_before_start() -> None:
         return await client.wait_until_ready(0.05)
 
     assert asyncio.run(scenario()) is False
+
+
+def test_reads_the_named_cdn_copy_and_falls_back_on_failure(server: ConfigServer) -> None:
+    """The asyncio client follows the CDN URL without the key and returns to the API when the CDN fails."""
+    server.cdn_path = CDN_PATH
+
+    async def scenario() -> None:
+        """Run the client through a CDN read and a CDN failure."""
+        async with AsyncFlagvaneClient(SDK_KEY, base_url=server.base_url, poll_interval=FAST_POLL) as client:
+            assert await client.wait_until_ready(WAIT)
+            await asyncio.to_thread(wait_for, lambda: CDN_PATH in [request.path for request in server.requests])
+            server.cdn_status = 404
+            await asyncio.to_thread(wait_for, lambda: 404 in server.statuses())
+            failed = server.statuses().index(404)
+            await asyncio.to_thread(wait_for, lambda: len(server.requests) > failed + 1)
+            assert client.ready
+
+    asyncio.run(scenario())
+    cdn = next(request for request in server.requests if request.path == CDN_PATH)
+    assert "authorization" not in cdn.headers
+    failed = server.statuses().index(404)
+    assert server.requests[failed + 1].path == "/v1/config"

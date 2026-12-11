@@ -36,6 +36,25 @@ module "dynamodb" {
       range_key     = "sk"
       ttl_attribute = "expires_at"
     }
+    rate-limits = {
+      attributes    = [{ name = "pk", type = "S" }]
+      hash_key      = "pk"
+      ttl_attribute = "expires_at"
+    }
+    users = {
+      attributes = [
+        { name = "id", type = "S" },
+        { name = "email_lower", type = "S" },
+      ]
+      hash_key = "id"
+      global_secondary_indexes = [
+        {
+          name            = "email_lower-index"
+          hash_key        = "email_lower"
+          projection_type = "ALL"
+        },
+      ]
+    }
     sdk_keys = {
       attributes = [
         { name = "key_hash", type = "S" },

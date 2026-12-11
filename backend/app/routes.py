@@ -10,6 +10,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, Path, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
+from webbpulse.identity import DeviceGrantLiveness, DeviceGrantStore
 from webbpulse.identity.claims import AuthorizerClaims
 from webbpulse.identity.scopes import claims_or_api_key
 from webbpulse.tenancy.core import OrgContext
@@ -35,11 +36,12 @@ from app.models import (
     ProjectUpdate,
     SdkKey,
     SdkKeyCreate,
-    SdkKeyList,
+    SdkKeyPage,
     VersionedChange,
 )
 from app.sdk_keys import SdkKeyService
 from app.store import FlagStore, InvalidChangeError
+from app.write_guard import BILLING_LAPSED_RESPONSES
 
 PREFIX: Final = "/v1/orgs/{org_id}"
 """The path every management route lives under."""
@@ -50,12 +52,53 @@ STORE_STATE: Final = "flag_store"
 SDK_KEYS_STATE: Final = "sdk_key_service"
 """The `app.state` attribute holding the `SdkKeyService`."""
 
-caller_claims: Callable[[Request], Awaitable[AuthorizerClaims]] = claims_or_api_key()
-"""The caller's verified claims, from the authorizer only; tests override it.
+CLAIMS_STATE: Final = "caller_claims"
+"""The `app.state` attribute holding the dependency `caller_claims` delegates to."""
 
-No key store is passed, so an SDK key presented here is refused with a 401: SDK keys read
-config and never reach the management API.
-"""
+ClaimsDependency = Callable[[Request], Awaitable[AuthorizerClaims]]
+"""A dependency answering a request's verified claims or raising a 401."""
+
+
+def build_claims_dependency(device_grants: DeviceGrantStore | None) -> ClaimsDependency:
+    """Build the dependency verifying a management request's caller.
+
+    No key store is passed, so an SDK key presented here is refused with a 401: SDK keys read
+    config and never reach the management API.
+
+    Args:
+        device_grants: The device grant store behind ``flagvane login`` tokens. With one, a
+            device token is honoured only while its grant is live, so revoking a CLI session
+            takes effect within seconds. ``None`` refuses every device token, which is right
+            while device login is off.
+
+    Returns:
+        The dependency.
+    """
+    dependency: ClaimsDependency = claims_or_api_key(
+        device_grants=DeviceGrantLiveness(device_grants) if device_grants is not None else None
+    )
+    return dependency
+
+
+async def caller_claims(request: Request) -> AuthorizerClaims:
+    """Answer the caller's verified claims, from the authorizer only; tests override it.
+
+    Args:
+        request: The incoming request, whose application holds the dependency `create_app`
+            built for its device login switch.
+
+    Returns:
+        The verified claims.
+
+    Raises:
+        fastapi.HTTPException: A 401 when no authorizer verified the request, or when a device
+            token's grant is revoked, expired or not accepted here.
+    """
+    dependency: ClaimsDependency | None = getattr(request.app.state, CLAIMS_STATE, None)
+    if dependency is None:
+        dependency = build_claims_dependency(None)
+    return await dependency(request)
+
 
 Reader = Annotated[OrgContext, Depends(require_org_permission("data:read"))]
 Writer = Annotated[OrgContext, Depends(require_org_permission("data:write"))]
@@ -139,7 +182,7 @@ async def _checked[T](operation: Awaitable[T]) -> T:
         ) from exc
 
 
-@router.post("/projects", status_code=status.HTTP_201_CREATED, tags=["projects"])
+@router.post("/projects", status_code=status.HTTP_201_CREATED, responses=BILLING_LAPSED_RESPONSES, tags=["projects"])
 async def create_project(ctx: Writer, store: Store, body: ProjectCreate) -> Project:
     """Create a project.
 
@@ -191,7 +234,7 @@ async def get_project(ctx: Reader, store: Store, project_key: ProjectKey) -> Pro
     return await store.get_project(ctx, project_key)
 
 
-@router.patch("/projects/{project_key}", tags=["projects"])
+@router.patch("/projects/{project_key}", responses=BILLING_LAPSED_RESPONSES, tags=["projects"])
 async def update_project(ctx: Writer, store: Store, project_key: ProjectKey, body: ProjectUpdate) -> Project:
     """Update a project's name or description.
 
@@ -207,7 +250,7 @@ async def update_project(ctx: Writer, store: Store, project_key: ProjectKey, bod
     return await store.update_project(ctx, project_key, body)
 
 
-@router.post("/projects/{project_key}/archive", tags=["projects"])
+@router.post("/projects/{project_key}/archive", responses=BILLING_LAPSED_RESPONSES, tags=["projects"])
 async def archive_project(ctx: Writer, store: Store, project_key: ProjectKey, body: VersionedChange) -> Project:
     """Archive a project. Nothing under it changes until it is restored.
 
@@ -223,7 +266,7 @@ async def archive_project(ctx: Writer, store: Store, project_key: ProjectKey, bo
     return await store.set_project_archived(ctx, project_key, body.version, archived=True)
 
 
-@router.post("/projects/{project_key}/restore", tags=["projects"])
+@router.post("/projects/{project_key}/restore", responses=BILLING_LAPSED_RESPONSES, tags=["projects"])
 async def restore_project(ctx: Writer, store: Store, project_key: ProjectKey, body: VersionedChange) -> Project:
     """Restore an archived project.
 
@@ -239,7 +282,12 @@ async def restore_project(ctx: Writer, store: Store, project_key: ProjectKey, bo
     return await store.set_project_archived(ctx, project_key, body.version, archived=False)
 
 
-@router.post("/projects/{project_key}/environments", status_code=status.HTTP_201_CREATED, tags=["environments"])
+@router.post(
+    "/projects/{project_key}/environments",
+    status_code=status.HTTP_201_CREATED,
+    responses=BILLING_LAPSED_RESPONSES,
+    tags=["environments"],
+)
 async def create_environment(
     ctx: Writer, store: Store, project_key: ProjectKey, body: EnvironmentCreate
 ) -> Environment:
@@ -299,7 +347,9 @@ async def get_environment(
     return await store.get_environment(ctx, project_key, environment_key)
 
 
-@router.patch("/projects/{project_key}/environments/{environment_key}", tags=["environments"])
+@router.patch(
+    "/projects/{project_key}/environments/{environment_key}", responses=BILLING_LAPSED_RESPONSES, tags=["environments"]
+)
 async def update_environment(
     ctx: Writer,
     store: Store,
@@ -322,7 +372,11 @@ async def update_environment(
     return await store.update_environment(ctx, project_key, environment_key, body)
 
 
-@router.post("/projects/{project_key}/environments/{environment_key}/archive", tags=["environments"])
+@router.post(
+    "/projects/{project_key}/environments/{environment_key}/archive",
+    responses=BILLING_LAPSED_RESPONSES,
+    tags=["environments"],
+)
 async def archive_environment(
     ctx: Writer,
     store: Store,
@@ -345,7 +399,11 @@ async def archive_environment(
     return await store.set_environment_archived(ctx, project_key, environment_key, body.version, archived=True)
 
 
-@router.post("/projects/{project_key}/environments/{environment_key}/restore", tags=["environments"])
+@router.post(
+    "/projects/{project_key}/environments/{environment_key}/restore",
+    responses=BILLING_LAPSED_RESPONSES,
+    tags=["environments"],
+)
 async def restore_environment(
     ctx: Writer,
     store: Store,
@@ -368,7 +426,12 @@ async def restore_environment(
     return await store.set_environment_archived(ctx, project_key, environment_key, body.version, archived=False)
 
 
-@router.post("/projects/{project_key}/flags", status_code=status.HTTP_201_CREATED, tags=["flags"])
+@router.post(
+    "/projects/{project_key}/flags",
+    status_code=status.HTTP_201_CREATED,
+    responses=BILLING_LAPSED_RESPONSES,
+    tags=["flags"],
+)
 async def create_flag(ctx: Writer, store: Store, project_key: ProjectKey, body: FlagCreate) -> Flag:
     """Create a flag in a project. It starts off in every environment.
 
@@ -424,7 +487,7 @@ async def get_flag(ctx: Reader, store: Store, project_key: ProjectKey, flag_key:
     return await store.get_flag(ctx, project_key, flag_key)
 
 
-@router.patch("/projects/{project_key}/flags/{flag_key}", tags=["flags"])
+@router.patch("/projects/{project_key}/flags/{flag_key}", responses=BILLING_LAPSED_RESPONSES, tags=["flags"])
 async def update_flag(ctx: Writer, store: Store, project_key: ProjectKey, flag_key: FlagKey, body: FlagUpdate) -> Flag:
     """Update a flag's name, description, variations, defaults, client-side access or tags.
 
@@ -441,7 +504,7 @@ async def update_flag(ctx: Writer, store: Store, project_key: ProjectKey, flag_k
     return await _checked(store.update_flag(ctx, project_key, flag_key, body))
 
 
-@router.post("/projects/{project_key}/flags/{flag_key}/archive", tags=["flags"])
+@router.post("/projects/{project_key}/flags/{flag_key}/archive", responses=BILLING_LAPSED_RESPONSES, tags=["flags"])
 async def archive_flag(
     ctx: Writer, store: Store, project_key: ProjectKey, flag_key: FlagKey, body: VersionedChange
 ) -> Flag:
@@ -460,7 +523,7 @@ async def archive_flag(
     return await store.set_flag_archived(ctx, project_key, flag_key, body.version, archived=True)
 
 
-@router.post("/projects/{project_key}/flags/{flag_key}/restore", tags=["flags"])
+@router.post("/projects/{project_key}/flags/{flag_key}/restore", responses=BILLING_LAPSED_RESPONSES, tags=["flags"])
 async def restore_flag(
     ctx: Writer, store: Store, project_key: ProjectKey, flag_key: FlagKey, body: VersionedChange
 ) -> Flag:
@@ -502,7 +565,11 @@ async def get_flag_environment(
     return await store.get_flag_environment(ctx, project_key, flag_key, environment_key)
 
 
-@router.put("/projects/{project_key}/flags/{flag_key}/environments/{environment_key}", tags=["flags"])
+@router.put(
+    "/projects/{project_key}/flags/{flag_key}/environments/{environment_key}",
+    responses=BILLING_LAPSED_RESPONSES,
+    tags=["flags"],
+)
 async def put_flag_environment(  # noqa: PLR0913, PLR0917
     ctx: Writer,
     store: Store,
@@ -531,13 +598,28 @@ SDK_KEYS_PATH: Final = "/projects/{project_key}/environments/{environment_key}/s
 """The collection of one environment's SDK keys."""
 
 
-@router.post(SDK_KEYS_PATH, status_code=status.HTTP_201_CREATED, tags=["sdk-keys"])
+class SdkKeyPaging(BaseModel):
+    """The query parameters of the SDK key list route.
+
+    Attributes:
+        cursor: The ``cursor`` of the previous page, or ``None`` for the first page.
+        limit: The most keys to return, 1 to 100.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    cursor: Annotated[str | None, Field(pattern=SDK_KEY_ID_PATTERN)] = None
+    limit: Annotated[int, Field(ge=1, le=100)] = 50
+
+
+@router.post(SDK_KEYS_PATH, status_code=status.HTTP_201_CREATED, responses=BILLING_LAPSED_RESPONSES, tags=["sdk-keys"])
 async def mint_sdk_key(
     ctx: Writer, keys: Keys, project_key: ProjectKey, environment_key: EnvironmentKey, body: SdkKeyCreate
 ) -> MintedSdkKey:
     """Mint a server or client SDK key for a live environment.
 
-    The response is the only place the key's secret ever appears: only its hash is stored.
+    The response is the only place the key's secret ever appears: only its hash is stored. An
+    environment holds a capped number of unrevoked keys; minting past the cap is a 422.
 
     Args:
         ctx: The caller's org context.
@@ -549,28 +631,33 @@ async def mint_sdk_key(
     Returns:
         The minted key with its secret.
     """
-    return await keys.mint_key(ctx, project_key, environment_key, body)
+    return await _checked(keys.mint_key(ctx, project_key, environment_key, body))
 
 
 @router.get(SDK_KEYS_PATH, tags=["sdk-keys"])
 async def list_sdk_keys(
-    ctx: Reader, keys: Keys, project_key: ProjectKey, environment_key: EnvironmentKey
-) -> SdkKeyList:
-    """List an environment's SDK keys, revoked ones included, without their secrets.
+    ctx: Reader,
+    keys: Keys,
+    project_key: ProjectKey,
+    environment_key: EnvironmentKey,
+    paging: Annotated[SdkKeyPaging, Query()],
+) -> SdkKeyPage:
+    """List one page of an environment's SDK keys, revoked ones included, without their secrets.
 
     Args:
         ctx: The caller's org context.
         keys: The SDK key service.
         project_key: The project.
         environment_key: The environment.
+        paging: The cursor and page size.
 
     Returns:
-        The keys, oldest first.
+        The page of keys, oldest first, and the cursor for the next one.
     """
-    return SdkKeyList(items=await keys.list_keys(ctx, project_key, environment_key))
+    return await keys.list_keys(ctx, project_key, environment_key, cursor=paging.cursor, limit=paging.limit)
 
 
-@router.post(SDK_KEYS_PATH + "/{key_id}/revoke", tags=["sdk-keys"])
+@router.post(SDK_KEYS_PATH + "/{key_id}/revoke", responses=BILLING_LAPSED_RESPONSES, tags=["sdk-keys"])
 async def revoke_sdk_key(
     ctx: Writer, keys: Keys, project_key: ProjectKey, environment_key: EnvironmentKey, key_id: SdkKeyId
 ) -> SdkKey:
