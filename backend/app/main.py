@@ -1,4 +1,4 @@
-"""The Flagvane FastAPI application: the health route, the console's sign-in, the management API and the SDK routes."""
+"""The Flagvane FastAPI application: health, sign-in, org creation, the management API and the SDK routes."""
 
 from typing import Literal
 
@@ -8,6 +8,7 @@ from webbpulse.dynamodb import InvalidStartKey, Repository
 from webbpulse.http import ErrorSpec, ExceptionMap
 from webbpulse.http import create_app as create_service_app
 from webbpulse.identity.api_keys import ApiKeyStore, DynamoApiKeyStore
+from webbpulse.tenancy.core import SlugUnavailable
 from webbpulse.tenancy.fastapi import org_context_dependency
 from webbpulse.tenancy.store import DynamoOrgDirectory, OrgDirectory, OrgScopedRepository
 
@@ -15,6 +16,7 @@ from app.config import get_settings
 from app.evaluation import FlagEvaluator
 from app.identity import build_identity_router
 from app.me_routes import me_router
+from app.org_routes import org_router
 from app.routes import SDK_KEYS_STATE, STORE_STATE, caller_claims, router
 from app.sdk_keys import SdkKeyService
 from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
@@ -30,6 +32,7 @@ EXCEPTIONS: ExceptionMap = {
     ),
     ArchivedError: ErrorSpec(409, message="The resource or its parent is archived.", error_code="archived"),
     InvalidStartKey: ErrorSpec(400, message="The cursor is not valid.", error_code="invalid_cursor"),
+    SlugUnavailable: ErrorSpec(409, message="That slug is already taken.", error_code="slug_unavailable"),
 }
 """How the store's refusals render."""
 
@@ -105,6 +108,7 @@ def create_app(
     )
     application.include_router(sdk_router)
     application.include_router(me_router)
+    application.include_router(org_router)
     if settings.identity_enabled:
         application.include_router(build_identity_router(settings))
     return application

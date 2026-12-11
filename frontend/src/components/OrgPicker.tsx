@@ -1,5 +1,5 @@
 /**
- * The landing page: choose one of the signed-in user's orgs.
+ * The landing page: choose one of the signed-in user's orgs, or create one.
  */
 
 import { errorMessage } from '@webbpulse/api-client';
@@ -10,9 +10,11 @@ import { useFlagvaneApi } from '../api/context';
 import { queryKeys } from '../api/query-keys';
 import { orgPath } from '../routes';
 import { ErrorList } from './ErrorList';
+import { OrgCreateForm } from './OrgCreateForm';
 
 /**
- * Renders the user's orgs as links to their projects.
+ * Renders the user's orgs as links to their projects, and the form creating
+ * another. A user in no org is asked to create their first one.
  *
  * @returns The page.
  */
@@ -33,7 +35,9 @@ export function OrgPicker() {
         }
       />
       {orgs.isLoading ? <p>Loading organizations…</p> : null}
-      {orgs.data?.length === 0 ? <p>You are not a member of any organization yet.</p> : null}
+      {orgs.data?.length === 0 ? (
+        <p>You are not a member of any organization yet. Create one to get started.</p>
+      ) : null}
       <ul>
         {orgs.data?.map((org) => (
           <li key={org.orgId}>
@@ -41,6 +45,7 @@ export function OrgPicker() {
           </li>
         ))}
       </ul>
+      {orgs.data === undefined ? null : <OrgCreateForm />}
     </section>
   );
 }

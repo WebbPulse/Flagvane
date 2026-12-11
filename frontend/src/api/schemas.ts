@@ -202,6 +202,23 @@ export interface Page<T> {
   cursor: string | null;
 }
 
+/** An org slug: 3 to 40 lowercase letters, digits and inner hyphens. */
+export const ORG_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
+
+/** The longest org slug. */
+export const MAX_ORG_SLUG_LENGTH = 40;
+
+/** The body creating an org. */
+export const orgCreateSchema = z.object({
+  name: nameSchema,
+  slug: z.string().regex(ORG_SLUG_PATTERN, {
+    message: 'Use 3 to 40 lowercase letters, digits and inner hyphens.',
+  }),
+});
+
+/** A parsed {@link orgCreateSchema}. */
+export type OrgCreate = z.infer<typeof orgCreateSchema>;
+
 /** The body creating a project or an environment. */
 export const resourceCreateSchema = z.object({
   key: resourceKeySchema,

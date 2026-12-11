@@ -140,6 +140,32 @@ describe('createFlagvaneApi', () => {
     ]);
   });
 
+  it('creates an org with POST /v1/orgs and returns its summary', async () => {
+    const { api, seen } = apiAnswering(
+      { org_id: FAKE_ORG_ID, slug: 'acme', name: 'Acme', status: 'pending', role: 'owner' },
+      201,
+    );
+
+    expect(await api.createOrg({ name: 'Acme', slug: 'acme' })).toEqual({
+      ...fakeOrg(FAKE_ORG_ID, 'Acme'),
+      status: 'pending',
+    });
+    expect(seen).toEqual([
+      {
+        method: 'POST',
+        url: 'https://api.test/v1/orgs',
+        body: { name: 'Acme', slug: 'acme' },
+        authorization: 'Bearer token-1',
+      },
+    ]);
+  });
+
+  it('refuses a created org that breaks the tenancy contract', async () => {
+    const { api } = apiAnswering({ org_id: 'not-a-ulid' }, 201);
+
+    await expect(api.createOrg({ name: 'Acme', slug: 'acme' })).rejects.toThrow();
+  });
+
   it('refuses an org list that breaks the tenancy contract', async () => {
     const { api } = apiAnswering([{ org_id: 'not-a-ulid' }]);
 
