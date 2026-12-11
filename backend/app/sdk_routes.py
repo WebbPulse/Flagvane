@@ -45,7 +45,7 @@ class ServerCaller:
 
 
 def _unauthenticated() -> HTTPException:
-    """The 401 for a missing, malformed, unknown or revoked key, or a key whose org is gone.
+    """The 401 for a missing, malformed, unknown or revoked key, or one whose org or environment is gone.
 
     Returns:
         The exception.
@@ -99,8 +99,8 @@ async def server_caller(
         The caller.
 
     Raises:
-        HTTPException: 401 when the key is missing, unknown or revoked, or its org may no
-            longer read data; 403 when it is a client key.
+        HTTPException: 401 when the key is missing, unknown or revoked, its org may no longer
+            read data, or its environment or project is archived or gone; 403 when it is a client key.
     """
     if credentials is None:
         raise _unauthenticated()
@@ -115,7 +115,10 @@ async def server_caller(
     org = await directory.get_org(principal.org_id)
     if org is None or not can_in_org(SDK_ROLE, org.status, "data:read"):
         raise _unauthenticated()
-    return ServerCaller(OrgContext(org=org, user_id=principal.subject, role=SDK_ROLE), principal)
+    ctx = OrgContext(org=org, user_id=principal.subject, role=SDK_ROLE)
+    if not await keys.is_live(ctx, principal):
+        raise _unauthenticated()
+    return ServerCaller(ctx, principal)
 
 
 Server = Annotated[ServerCaller, Depends(server_caller)]
