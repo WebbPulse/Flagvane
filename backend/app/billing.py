@@ -2,7 +2,8 @@
 
 The routes are the shared ``webbpulse.billing.fastapi.billing_router``, built with
 ``org_prefix="/v1"``. ``GET /v1/orgs/{org_id}/billing`` answers the org's plan as the shared
-``BillingSummary``, read from the directory table alone, so it works before Stripe is configured.
+``BillingSummary``, read from the directory table, with this UTC month's flag evaluations from the
+counters in the flags table (``app.usage``), so it works before Stripe is configured.
 ``POST /v1/orgs/{org_id}/billing/checkout-session`` and ``POST
 /v1/orgs/{org_id}/billing/portal-session`` answer a Stripe-hosted page to send the browser to. All
 three sit under ``/v1/orgs``, behind the HTTP API's JWT authorizer, and declare ``billing:read`` or
@@ -30,6 +31,7 @@ from pydantic import ValidationError
 from webbpulse.billing.core import Limit, Plan, PlanCatalogue
 from webbpulse.billing.fastapi import BillingUrls, billing_router
 from webbpulse.billing.stripe import BillingDirectory, BillingService, load_billing_stripe_settings
+from webbpulse.billing.usage import UsageReader
 from webbpulse.dynamodb import Repository
 from webbpulse.integrations.stripe import (
     BillingGateway,
@@ -514,12 +516,16 @@ def build_stripe_gateway() -> StripeGateway:
     return StripeGateway(stripe_settings)
 
 
-def build_billing_service(settings: Settings, directory: BillingDirectory) -> BillingService:
+def build_billing_service(
+    settings: Settings, directory: BillingDirectory, usage: UsageReader | None = None
+) -> BillingService:
     """Build the billing service the deployed API uses, over a gateway built on first use.
 
     Args:
         settings: The API's settings, naming the directory table webhook events are claimed in.
         directory: The org directory holding billing state.
+        usage: Reads the org's usage for the summary, such as a ``CounterUsageReader``; None
+            leaves the summary without usage.
 
     Returns:
         The billing service. Nothing is read from SSM until its first Stripe call.
@@ -530,6 +536,7 @@ def build_billing_service(settings: Settings, directory: BillingDirectory) -> Bi
         CATALOGUE,
         events=DynamoWebhookEventStore(Repository(settings.directory_table)),
         audit=LoggedAuditSink(),
+        usage=usage,
     )
 
 
@@ -582,6 +589,7 @@ def build_billing_router(service: BillingService, settings: Settings) -> APIRout
             events=service.events,
             audit=service.audit,
             notifier=service.notifier,
+            usage=service.usage,
         )
     router = APIRouter(tags=["billing"])
     router.include_router(billing_router(service, urls=urls, claims_dependency=caller_claims, org_prefix=ORG_PREFIX))

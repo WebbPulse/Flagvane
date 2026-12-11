@@ -10,12 +10,14 @@ The key alone names the org, project and environment, so no path carries any of 
   when the CDN path stops answering.
 - ``POST /v1/evaluate`` evaluates one flag for one context with a server SDK key. Client keys
   are refused: they are meant for browsers and mobile apps and may read only client-side flags.
+  Each evaluation counts once on the org's ``flag.evaluations`` meter, in process, flushed to
+  DynamoDB after a response once a minute.
 """
 
 from dataclasses import dataclass
 from typing import Annotated, Final
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from webbpulse.tenancy.core import OrgContext, OrgRole, can_in_org
 from webbpulse.tenancy.store import OrgDirectory
@@ -28,6 +30,7 @@ from app.routes import Keys, Store
 from app.sdk_keys import SERVER_KIND, SdkPrincipal
 from app.snapshot import SnapshotVariant, encode_snapshot
 from app.store import FlagStore
+from app.usage import METER_STATE, EvaluationMeter
 
 EVALUATOR_STATE: Final = "flag_evaluator"
 """The `app.state` attribute holding the `FlagEvaluator`."""
@@ -85,6 +88,19 @@ def flag_evaluator(request: Request) -> FlagEvaluator:
     """
     evaluator: FlagEvaluator = getattr(request.app.state, EVALUATOR_STATE)
     return evaluator
+
+
+def evaluation_meter(request: Request) -> EvaluationMeter:
+    """Return the application's evaluation meter.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The meter held on ``app.state``.
+    """
+    meter: EvaluationMeter = getattr(request.app.state, METER_STATE)
+    return meter
 
 
 def org_directory(request: Request) -> OrgDirectory:
@@ -194,6 +210,7 @@ async def _snapshot_url(caller: SdkCaller, store: FlagStore, variant: SnapshotVa
 Caller = Annotated[SdkCaller, Depends(sdk_caller)]
 Server = Annotated[SdkCaller, Depends(server_caller)]
 Evaluator = Annotated[FlagEvaluator, Depends(flag_evaluator)]
+Meter = Annotated[EvaluationMeter, Depends(evaluation_meter)]
 
 sdk_router = APIRouter(prefix="/v1")
 
@@ -240,22 +257,30 @@ async def get_config(caller: Caller, store: Store, if_none_match: Annotated[str 
 
 
 @sdk_router.post("/evaluate", tags=["evaluation"])
-async def evaluate_flag(caller: Server, evaluator: Evaluator, body: EvaluationRequest) -> Evaluation:
+async def evaluate_flag(
+    caller: Server, evaluator: Evaluator, meter: Meter, body: EvaluationRequest, background: BackgroundTasks
+) -> Evaluation:
     """Evaluate one flag for one context in the server SDK key's environment.
 
     The result is the one a server SDK evaluating the environment's snapshot locally returns:
     the same engine runs on the same rendered config. Every result carries a reason; a
     malformed context or flag yields an ``ERROR`` result with an error code, not a failure.
+    Every result, an ``ERROR`` one included, counts as one evaluation for the org.
 
     Args:
         caller: The verified server SDK key.
         evaluator: The flag evaluator.
+        meter: Counts the evaluation for the org.
         body: The flag key and the evaluation context.
+        background: Runs the flush of counted evaluations after the response, when one is due.
 
     Returns:
         The served value, variation index, reason, rule id, error code and unmet prerequisite.
     """
     principal = caller.principal
-    return await evaluator.evaluate(
+    result = await evaluator.evaluate(
         caller.ctx, principal.project_key, principal.environment_key, body.flag_key, body.context
     )
+    meter.record(caller.ctx.org_id)
+    background.add_task(meter.flush_if_due)
+    return result

@@ -36,6 +36,7 @@ from app.routes import CLAIMS_STATE, SDK_KEYS_STATE, STORE_STATE, build_claims_d
 from app.sdk_keys import SdkKeyService
 from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
 from app.store import AlreadyExistsError, ArchivedError, FlagStore, NotFoundError, VersionConflictError
+from app.usage import METER_STATE, EvaluationMeter, usage_counter, usage_reader
 
 API_VERSION = "1.0.0"
 
@@ -83,7 +84,7 @@ def create_app(  # noqa: PLR0913, PLR0917
         sdk_keys: The SDK key store, defaulting to one over the configured SDK keys table.
         billing: The billing service behind the org billing routes and the Stripe webhook, defaulting
             to one over the directory whose Stripe gateway is built on first use from the Stripe
-            parameters in SSM.
+            parameters in SSM, whose summary reads this month's evaluations from the flags table.
         device_grant_stores: The device grant's stores, defaulting to ones over the identity
             tables while the identity routes and device login are both on. With stores, the
             management API honours a ``flagvane login`` token while its grant is live; without,
@@ -131,6 +132,8 @@ def create_app(  # noqa: PLR0913, PLR0917
     resolved_keyring = keyring or default_keyring(settings)
     setattr(application.state, KEYRING_STATE, resolved_keyring)
     setattr(application.state, ERASER_STATE, eraser or OrgEraser.from_settings(settings))
+    counter = usage_counter(flags)
+    setattr(application.state, METER_STATE, EvaluationMeter(counter))
 
     @application.get("/health", tags=["health"])
     def health() -> Health:
@@ -141,7 +144,7 @@ def create_app(  # noqa: PLR0913, PLR0917
         """
         return Health(status="ok", service=settings.service_name, environment=settings.environment)
 
-    resolved_billing = billing or build_billing_service(settings, resolved_directory)
+    resolved_billing = billing or build_billing_service(settings, resolved_directory, usage_reader(counter))
     shared_context = org_context_dependency(resolved_directory, claims_dependency=caller_claims)
     org_context = Depends(shared_context)
     writable_context = Depends(require_writable(resolved_billing, context_dependency=shared_context))
