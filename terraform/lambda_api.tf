@@ -83,14 +83,14 @@ module "lambda_api" {
 
   alias_name = local.lambda_api_alias
 
-  environment_variables = {
+  environment_variables = merge({
     ENVIRONMENT     = var.environment
     SERVICE_NAME    = "flagvane-api"
     LOG_LEVEL       = "INFO"
     FLAGS_TABLE     = module.dynamodb.table_names["flags"]
     DIRECTORY_TABLE = module.dynamodb.table_names["directory"]
     SDK_KEYS_TABLE  = module.dynamodb.table_names["sdk_keys"]
-  }
+  }, local.identity_lambda_environment)
 
   api_role = {
     inline_policies = {

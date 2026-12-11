@@ -94,11 +94,31 @@ output "frontend_deploy_policy_arn" {
 }
 
 output "identity_audience" {
-  description = "The aud claim the HTTP API's JWT authorizer requires on /v1/orgs routes once identity_issuer is set. The issuer must stamp exactly this on the access tokens it mints for Flagvane."
+  description = "The aud claim the HTTP API's JWT authorizer requires on /v1/orgs and /me routes. The identity issuer stamps exactly this on the access tokens it mints for Flagvane."
   value       = local.identity_audience
 }
 
 output "identity_jwt_authorizer_id" {
-  description = "Id of the HTTP API's JWT authorizer, null while identity_issuer or lambda_api_bootstrap_artifact is unset."
+  description = "Id of the HTTP API's JWT authorizer, null while identity_jwt_enabled is false or lambda_api_bootstrap_artifact is unset."
   value       = one(module.api[*].identity_jwt_authorizer_id)
+}
+
+output "identity_issuer" {
+  description = "The identity issuer: IDENTITY_ISSUER on the function, the iss claim and the JWT authorizer's issuer. Null until lambda_api_bootstrap_artifact is set. Check it with curl <issuer>/.well-known/openid-configuration."
+  value       = local.identity_issuer
+}
+
+output "identity_signing_key_arns" {
+  description = "The KMS identity signing keys, active signer first. Null until lambda_api_bootstrap_artifact is set."
+  value       = one(module.identity[*].signing_key_arns)
+}
+
+output "identity_table_names" {
+  description = "Logical name to physical name for the identity module's tables, for a reviewer checking an apply. The function derives the same names from IDENTITY_TABLE_PREFIX."
+  value       = one(module.identity[*].table_names)
+}
+
+output "ses_configuration_set_name" {
+  description = "SES configuration set the identity emails are sent through."
+  value       = module.ses.configuration_set_name
 }
