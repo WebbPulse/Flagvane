@@ -7,10 +7,11 @@ import { MemoryRouter } from 'react-router-dom';
 
 import type { FlagvaneApi } from '../api/flagvane';
 import { App } from '../App';
-import { FakeIdentity } from './fake-auth';
+import { FAKE_API_BASE_URL, FakeIdentity } from './fake-auth';
 
 /**
- * Renders the whole console over an API, starting at a path.
+ * Renders the whole console over an API, starting at a path, with the identity
+ * routes on the fake API's origin.
  *
  * @param api - The API the pages use.
  * @param path - The starting URL path.
@@ -26,7 +27,12 @@ export function renderConsole(
 ): RenderResult {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <App api={api} auth={identity.client} redirect={redirect} />
+      <App
+        api={api}
+        auth={identity.client}
+        identityOrigin={FAKE_API_BASE_URL}
+        redirect={redirect}
+      />
     </MemoryRouter>,
   );
 }

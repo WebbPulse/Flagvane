@@ -21,6 +21,7 @@ import { ProjectPicker } from './components/ProjectPicker';
 import { RegisterPage } from './components/RegisterPage';
 import { SignInPage } from './components/SignInPage';
 import { VerifyEmailPage } from './components/VerifyEmailPage';
+import { DEVICE_APPROVAL_PATH } from './device-handoff';
 import { REGISTER_PATH, SIGN_IN_PATH, VERIFY_EMAIL_PATH } from './routes';
 
 /** Props of {@link App}. */
@@ -29,7 +30,15 @@ export interface AppProps {
   api: FlagvaneApi;
   /** The session client the API client takes its access token from. */
   auth: AnyAuthClient;
-  /** Sends the browser to a Stripe page; defaults to a full navigation. */
+  /**
+   * The origin the identity routes, and so the device approval page, are
+   * served from. Empty means the console's own origin.
+   */
+  identityOrigin: string;
+  /**
+   * Sends the browser to a page outside the console, such as Stripe or the
+   * device approval page; defaults to a full navigation.
+   */
   redirect?: (url: string) => void;
 }
 
@@ -42,18 +51,24 @@ function assignLocation(url: string): void {
   window.location.assign(url);
 }
 
+/** The identity pages a signed-in visitor on sign-in may be handed back to. */
+const DEVICE_HAND_OFF_PATHS: readonly string[] = [DEVICE_APPROVAL_PATH];
+
 /** Shown while the session settles. */
 const SESSION_LOADING = <Spinner label="Loading" />;
 
 /**
  * Renders the console's routes inside the shell. Every page but sign-in,
  * registration and email verification needs a session; a visitor without one, or whose session ends, is sent to sign-in
- * and returned afterwards. The caller supplies the router.
+ * and returned afterwards. A sign-in reached from the device approval page
+ * hands the browser back to it, after a fresh sign-in when it asks for one.
+ * The caller supplies the router.
  *
- * @param props - The API and session clients, and the redirect to Stripe.
+ * @param props - The API and session clients, the identity origin, and the
+ *   redirect out of the console.
  * @returns The console.
  */
-export function App({ api, auth, redirect = assignLocation }: AppProps) {
+export function App({ api, auth, identityOrigin, redirect = assignLocation }: AppProps) {
   return (
     <AuthProvider client={auth}>
       <FlagvaneApiContext value={api}>
@@ -65,10 +80,12 @@ export function App({ api, auth, redirect = assignLocation }: AppProps) {
                 <RequireGuest
                   home="/"
                   signInPath={SIGN_IN_PATH}
-                  identityOrigin=""
+                  handOffPaths={DEVICE_HAND_OFF_PATHS}
+                  identityOrigin={identityOrigin}
+                  onHandOff={redirect}
                   fallback={SESSION_LOADING}
                 >
-                  <SignInPage />
+                  <SignInPage identityOrigin={identityOrigin} onHandOff={redirect} />
                 </RequireGuest>
               }
             />

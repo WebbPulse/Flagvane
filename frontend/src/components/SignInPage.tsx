@@ -8,6 +8,7 @@ import { Button, Field, Input } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
+import { deviceHandOff } from '../device-handoff';
 import { REGISTER_PATH, VERIFIED_PARAM } from '../routes';
 import { ErrorList } from './ErrorList';
 
@@ -21,19 +22,31 @@ export const SECOND_FACTOR_UNSUPPORTED =
 /** Shown when the visitor arrives from a verification link that went through. */
 export const EMAIL_VERIFIED = 'Your email address is verified. Sign in to continue.';
 
+/** Props of {@link SignInPage}. */
+export interface SignInPageProps {
+  /** The origin the device approval page must sit on; empty means the console's own. */
+  identityOrigin: string;
+  /** Sends the browser back to the device approval page. */
+  onHandOff: (url: string) => void;
+}
+
 /**
  * Renders the sign-in form. A successful sign-in leaves the page through the
- * guest guard around it.
+ * guest guard around it, except a fresh sign-in the device approval page asked
+ * for with `prompt=login`, which the guard keeps on the form and this page
+ * sends back to the approval page itself.
  *
+ * @param props - The identity origin and the way back to the approval page.
  * @returns The page.
  */
-export function SignInPage() {
+export function SignInPage({ identityOrigin, onHandOff }: SignInPageProps) {
   const { login, isBusy } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [searchParams] = useSearchParams();
   const justVerified = searchParams.has(VERIFIED_PARAM);
+  const handOff = deviceHandOff(searchParams.toString(), identityOrigin);
 
   /**
    * Signs in with the entered credentials.
@@ -47,6 +60,8 @@ export function SignInPage() {
       (outcome) => {
         if (outcome.mfaRequired) {
           setProblem(SECOND_FACTOR_UNSUPPORTED);
+        } else if (handOff?.reauthenticate === true) {
+          onHandOff(handOff.returnTo);
         }
       },
       () => {

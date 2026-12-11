@@ -5,6 +5,7 @@
 
 import { createApiClient } from '@webbpulse/api-client';
 import { createAuthClient } from '@webbpulse/auth';
+import { identityOriginFrom } from '@webbpulse/auth/browser';
 import '@webbpulse/ui/styles.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -32,7 +33,7 @@ const api = createFlagvaneApi(
 createRoot(container).render(
   <StrictMode>
     <BrowserRouter>
-      <App api={api} auth={auth} />
+      <App api={api} auth={auth} identityOrigin={identityOriginFrom(config.apiBaseUrl)} />
     </BrowserRouter>
   </StrictMode>,
 );

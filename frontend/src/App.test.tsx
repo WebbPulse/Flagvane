@@ -5,11 +5,12 @@
 
 import { clearPolledQueryCache } from '@webbpulse/api-client/react';
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SIGN_IN_FAILED } from './components/SignInPage';
+import { DEVICE_APPROVAL_PATH } from './device-handoff';
 import { FAKE_ORG_ID, FakeFlagvaneApi, fakeOrg, fakeProject } from './testing/fake-api';
-import { FAKE_EMAIL, FAKE_PASSWORD, FakeIdentity } from './testing/fake-auth';
+import { FAKE_API_BASE_URL, FAKE_EMAIL, FAKE_PASSWORD, FakeIdentity } from './testing/fake-auth';
 import { renderConsole } from './testing/render';
 
 afterEach(() => {
@@ -27,6 +28,114 @@ async function signIn(password: string): Promise<void> {
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: password } });
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
 }
+
+/** The device approval page on the fake identity origin, for one pending code. */
+const APPROVAL_URL = `${FAKE_API_BASE_URL}${DEVICE_APPROVAL_PATH}?user_code=WDJB-MJHT`;
+
+/**
+ * The sign-in path the device approval page sends a browser to.
+ *
+ * @param returnTo - The page to return to.
+ * @param fresh - Whether to ask for a fresh sign-in with `prompt=login`.
+ * @returns The path with its query.
+ */
+function deviceSignInPath(returnTo: string, fresh: boolean): string {
+  const params = new URLSearchParams({ returnTo });
+  if (fresh) {
+    params.set('prompt', 'login');
+  }
+  return `/login?${params.toString()}`;
+}
+
+describe('App device approval hand-off', () => {
+  it('hands a signed-in visitor straight back to the approval page', async () => {
+    const redirect = vi.fn<(url: string) => void>();
+    renderConsole(
+      new FakeFlagvaneApi(),
+      deviceSignInPath(APPROVAL_URL, false),
+      undefined,
+      redirect,
+    );
+
+    await vi.waitFor(() => {
+      expect(redirect).toHaveBeenCalledWith(APPROVAL_URL);
+    });
+    expect(redirect).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands a visitor back to the approval page after signing in', async () => {
+    const redirect = vi.fn<(url: string) => void>();
+    renderConsole(
+      new FakeFlagvaneApi(),
+      deviceSignInPath(APPROVAL_URL, false),
+      new FakeIdentity(false),
+      redirect,
+    );
+
+    await signIn(FAKE_PASSWORD);
+
+    await vi.waitFor(() => {
+      expect(redirect).toHaveBeenCalledWith(APPROVAL_URL);
+    });
+  });
+
+  it('keeps the form up for a signed-in visitor when prompt=login asks for a fresh sign-in', async () => {
+    const redirect = vi.fn<(url: string) => void>();
+    renderConsole(new FakeFlagvaneApi(), deviceSignInPath(APPROVAL_URL, true), undefined, redirect);
+
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeTruthy();
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it('hands back to the approval page once the fresh sign-in succeeds', async () => {
+    const redirect = vi.fn<(url: string) => void>();
+    renderConsole(new FakeFlagvaneApi(), deviceSignInPath(APPROVAL_URL, true), undefined, redirect);
+
+    await signIn(FAKE_PASSWORD);
+
+    await vi.waitFor(() => {
+      expect(redirect).toHaveBeenCalledWith(APPROVAL_URL);
+    });
+    expect(redirect).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays on the form and hands nothing back when the fresh sign-in fails', async () => {
+    const redirect = vi.fn<(url: string) => void>();
+    renderConsole(new FakeFlagvaneApi(), deviceSignInPath(APPROVAL_URL, true), undefined, redirect);
+
+    await signIn('wrong password');
+
+    expect(await screen.findByText(SIGN_IN_FAILED)).toBeTruthy();
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another site', `https://evil.test${DEVICE_APPROVAL_PATH}?user_code=WDJB-MJHT`],
+    ['another identity path', `${FAKE_API_BASE_URL}/api/auth/authorize`],
+  ])('never hands a signed-in visitor to %s and goes home instead', async (_label, returnTo) => {
+    const redirect = vi.fn<(url: string) => void>();
+    renderConsole(new FakeFlagvaneApi(), deviceSignInPath(returnTo, false), undefined, redirect);
+
+    expect(await screen.findByRole('heading', { name: 'Choose an organization' })).toBeTruthy();
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it('never hands to another site after a fresh sign-in', async () => {
+    const redirect = vi.fn<(url: string) => void>();
+    const returnTo = `https://evil.test${DEVICE_APPROVAL_PATH}`;
+    renderConsole(
+      new FakeFlagvaneApi(),
+      deviceSignInPath(returnTo, true),
+      new FakeIdentity(false),
+      redirect,
+    );
+
+    await signIn(FAKE_PASSWORD);
+
+    expect(await screen.findByRole('heading', { name: 'Choose an organization' })).toBeTruthy();
+    expect(redirect).not.toHaveBeenCalled();
+  });
+});
 
 describe('App', () => {
   it('renders the product name as the page heading', () => {
