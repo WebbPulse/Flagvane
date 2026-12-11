@@ -206,6 +206,19 @@ def org_keyring(request: Request) -> TenantKeyring:
     return keyring
 
 
+def optional_org_keyring(request: Request) -> TenantKeyring | None:
+    """Return the application's keyring, if it has one.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The keyring held on ``app.state``, or ``None`` when the app was built without one.
+    """
+    keyring: TenantKeyring | None = getattr(request.app.state, KEYRING_STATE, None)
+    return keyring
+
+
 def org_eraser(request: Request) -> OrgEraser:
     """Return the application's org eraser.
 

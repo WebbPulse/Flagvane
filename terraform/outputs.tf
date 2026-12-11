@@ -132,3 +132,13 @@ output "snapshot_cdn_url" {
   description = "Base URL of the CloudFront distribution serving config snapshots to SDKs, without a trailing slash."
   value       = "https://${aws_cloudfront_distribution.snapshots.domain_name}"
 }
+
+output "tenant_cmk_arn" {
+  description = "ARN of the shared tenant KMS key that wraps every org's KEK."
+  value       = module.tenant_foundation.pooled_key_arn
+}
+
+output "kek_store_table_name" {
+  description = "Name of the key-store table holding each org's wrapped KEK; deleting an org's items crypto-shreds it."
+  value       = module.tenant_foundation.key_store_table_name
+}
