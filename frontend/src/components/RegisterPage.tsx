@@ -10,6 +10,7 @@ import { Link } from 'react-router-dom';
 
 import { SIGN_IN_PATH } from '../routes';
 import { ErrorList } from './ErrorList';
+import { ResendVerificationForm } from './ResendVerificationForm';
 
 /** Shown when the request never reached the identity routes, such as a network failure. */
 export const REGISTRATION_FAILED = 'Registration failed. Try again in a moment.';
@@ -40,7 +41,7 @@ function needsVerification(error: unknown): boolean {
 /**
  * Renders the registration form. A registration that signs the user in leaves
  * the page through the guest guard around it; one that needs the address
- * verified first says to check the inbox.
+ * verified first says to check the inbox and offers to send a new link.
  *
  * @returns The page.
  */
@@ -87,6 +88,8 @@ export function RegisterPage() {
       <section>
         <h2>Check your email</h2>
         <p>{CHECK_YOUR_EMAIL}</p>
+        <h3>No email?</h3>
+        <ResendVerificationForm initialEmail={email.trim()} />
         <p>
           <Link to={SIGN_IN_PATH}>Go to sign in</Link>
         </p>
