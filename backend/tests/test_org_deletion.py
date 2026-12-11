@@ -191,3 +191,31 @@ def test_only_an_owner_may_delete_a_suspended_org(tenancy: Tenancy, deleting_app
     kept = asyncio.run(tenancy.directory.get_org(org))
     assert kept is not None
     assert kept.status == "suspended"
+
+
+def test_a_created_org_gets_a_kek_that_its_deletion_shreds(
+    tenancy: Tenancy, kek_repo: Repository, deleting_app: FastAPI
+) -> None:
+    """``POST /v1/orgs`` provisions the new org's KEK and records its version, so deleting it shreds a key."""
+    owner = _client(deleting_app, OWNER)
+
+    created = owner.post("/v1/orgs", json={"name": "Acme", "slug": "acme"})
+
+    assert created.status_code == HTTPStatus.CREATED
+    org = created.json()["org_id"]
+    assert _kek_sort_keys(kek_repo, org) == ["0001"]
+    stored = asyncio.run(tenancy.directory.get_org(org))
+    assert stored is not None
+    assert stored.kek_version == 1
+    assert owner.delete(f"/v1/orgs/{org}").status_code == HTTPStatus.OK
+    assert _kek_sort_keys(kek_repo, org) == ["SHREDDED"]
+
+
+def test_without_a_keyring_a_created_org_has_no_kek(tenancy: Tenancy, client_for: Callable[[str], TestClient]) -> None:
+    """An app built without a keyring still creates orgs, and records no KEK version on them."""
+    created = client_for(OWNER).post("/v1/orgs", json={"name": "Acme", "slug": "acme"})
+
+    assert created.status_code == HTTPStatus.CREATED
+    stored = asyncio.run(tenancy.directory.get_org(created.json()["org_id"]))
+    assert stored is not None
+    assert stored.kek_version is None
