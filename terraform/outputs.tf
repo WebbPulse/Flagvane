@@ -67,3 +67,28 @@ output "stripe_webhook_secret_parameter_name" {
   description = "SSM SecureString holding the Stripe webhook signing secret, which the webhook handler reads. Null while stripe_billing_enabled is false."
   value       = one(module.stripe_billing[*].webhook_secret_parameter_name)
 }
+
+output "frontend_url" {
+  description = "Public URL of the console: its CloudFront distribution's default hostname until a custom domain is attached."
+  value       = module.console.frontend_url
+}
+
+output "frontend_bucket" {
+  description = "S3 bucket the console deploy syncs the build into, the FRONTEND_S3_BUCKET Environment variable."
+  value       = module.console.bucket_name
+}
+
+output "cloudfront_distribution_id" {
+  description = "CloudFront distribution serving the console, the CLOUDFRONT_DISTRIBUTION_ID Environment variable."
+  value       = module.console.distribution_id
+}
+
+output "frontend_api_base_url" {
+  description = "API base URL the console is built against, without a trailing slash, the VITE_API_BASE_URL Environment variable. Null until lambda_api_bootstrap_artifact is set."
+  value       = local.api_origin
+}
+
+output "frontend_deploy_policy_arn" {
+  description = "ARN of the managed policy that lets the deploy role sync the console bucket and invalidate its distribution. This workspace attaches it to the github-actions-deploy role."
+  value       = aws_iam_policy.frontend_deploy.arn
+}
