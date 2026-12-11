@@ -24,5 +24,5 @@ def test_health_answers_ok(api_base_url: str) -> None:
     """The deployed API answers GET /health with 200 and status ok."""
     response = httpx.get(f"{api_base_url}/health", timeout=30.0)
 
-    assert response.status_code == HTTPStatus.OK
-    assert response.json()["status"] == "ok"
+    assert response.status_code == HTTPStatus.OK  # noqa: S101
+    assert response.json()["status"] == "ok"  # noqa: S101

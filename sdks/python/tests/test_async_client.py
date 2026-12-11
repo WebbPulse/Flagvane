@@ -38,7 +38,7 @@ def test_loads_polls_with_the_etag_and_evaluates(server: ConfigServer) -> None:
         """Run the client until it has polled three times."""
         async with AsyncFlagvaneClient(SDK_KEY, base_url=server.base_url, poll_interval=FAST_POLL) as client:
             assert await client.wait_until_ready(WAIT)
-            await asyncio.to_thread(wait_for, lambda: len(server.statuses()) >= 3)  # noqa: PLR2004
+            await asyncio.to_thread(wait_for, lambda: len(server.statuses()) >= 3)
             assert client.bool_value("new-checkout", default=False, context={"targetingKey": "user-in"})
             assert client.string_value("banner-text", "fallback") == "Welcome"
 

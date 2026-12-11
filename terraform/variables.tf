@@ -19,21 +19,6 @@ variable "environment" {
   }
 }
 
-variable "lambda_api_bootstrap_artifact" {
-  description = "The zip the lambda-api function is created from, as the python-lambda-zip job in deploy-backend.yml uploaded it to this account's Platform artifact bucket under lambda/flagvane-api/. s3_key is its s3-key output (lambda/flagvane-api/bootstrap.zip for the seeded object), s3_object_version and source_code_hash the matching outputs. CreateFunction reads the object, so it must exist before the apply that first sets this. Null, the default, creates no lambda-api resource at all. Once the function exists the deploy workflow owns its code, so this value never needs changing again."
-  type = object({
-    s3_key            = string
-    s3_object_version = optional(string)
-    source_code_hash  = optional(string)
-  })
-  default = null
-
-  validation {
-    condition     = var.lambda_api_bootstrap_artifact == null || can(regex("^lambda/flagvane-api/[^/]+\\.zip$", try(var.lambda_api_bootstrap_artifact.s3_key, "")))
-    error_message = "lambda_api_bootstrap_artifact.s3_key must be lambda/flagvane-api/<name>.zip, the s3-key output of the zip job in deploy-backend.yml."
-  }
-}
-
 variable "log_retention_days" {
   description = "Days the API function's CloudWatch log group keeps events."
   type        = number
@@ -71,7 +56,7 @@ variable "stripe_api_key" {
 }
 
 variable "stripe_webhook_url" {
-  description = "https URL Stripe posts billing events to. Null registers the API's HTTP API URL plus the shared /billing/stripe/webhook route, which needs lambda_api_bootstrap_artifact set."
+  description = "https URL Stripe posts billing events to. Null registers the API's HTTP API URL plus the shared /billing/stripe/webhook route."
   type        = string
   default     = null
 
