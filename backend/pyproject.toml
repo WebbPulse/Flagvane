@@ -4,7 +4,7 @@ version = "0"
 description = "Flagvane management and evaluation API, served by FastAPI on AWS Lambda."
 requires-python = ">=3.13"
 dependencies = [
-  "webbpulse[dynamodb,fastapi,identity,security,stripe,tenancy]==0.142.0",
+  "webbpulse[dynamodb,fastapi,identity,security,stripe,tenancy]==0.143.1",
   "fastapi>=0.115",
   "pydantic>=2.9,<3",
   "pydantic-settings>=2.6,<3",
@@ -21,7 +21,7 @@ dev = [
   "pyright>=1.1.400",
   "bandit>=1.8",
   "pip-audit>=2.9",
-  "webbpulse[testing]==0.142.0",
+  "webbpulse[testing]==0.143.1",
   "hypothesis>=6.120",
   "jsonschema>=4.23",
 ]
@@ -32,6 +32,7 @@ e2e = [
 
 [tool.uv]
 package = false
+required-version = ">=0.13"
 
 [[tool.uv.index]]
 name = "codeartifact"
@@ -42,36 +43,17 @@ explicit = true
 webbpulse = { index = "codeartifact" }
 
 [tool.ruff]
-line-length = 120
-target-version = "py313"
+extend = "../.webbpulse/ruff.toml"
 extend-exclude = [".venv"]
-
-[tool.ruff.lint]
-select = ["ALL"]
-ignore = [
-  "COM812",
-  "CPY001",
-  "D203",
-  "D213",
-  "ISC001",
-]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
-"e2e/**" = ["S101"]
-
-[tool.ruff.lint.pydocstyle]
-convention = "google"
 
 [tool.ruff.lint.isort]
 known-first-party = ["app"]
 
 [tool.pyright]
+extends = "../.webbpulse/pyrightconfig.json"
 include = ["app", "tests", "e2e", "scripts"]
 venvPath = "."
 venv = ".venv"
-pythonVersion = "3.13"
-typeCheckingMode = "standard"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

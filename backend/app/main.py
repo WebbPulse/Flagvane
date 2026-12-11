@@ -1,4 +1,4 @@
-"""The Flagvane FastAPI application: health, sign-in, org creation, the management API and the SDK routes."""
+"""The Flagvane FastAPI application: health, sign-in, org creation, billing, the management API and the SDK routes."""
 
 from typing import Literal
 
@@ -12,7 +12,14 @@ from webbpulse.tenancy.core import SlugUnavailable
 from webbpulse.tenancy.fastapi import org_context_dependency
 from webbpulse.tenancy.store import DynamoOrgDirectory, OrgDirectory, OrgScopedRepository
 
-from app.billing import BILLING_EXCEPTIONS, BILLING_STATE, LazyBillingService, billing_router, default_billing
+from app.billing import (
+    BILLING_EXCEPTIONS,
+    BILLING_STATE,
+    LazyBillingService,
+    billing_router,
+    default_billing,
+    org_billing_router,
+)
 from app.config import get_settings
 from app.evaluate_routes import evaluate_router
 from app.evaluation import FlagEvaluator
@@ -110,14 +117,10 @@ def create_app(
         """
         return Health(status="ok", service=settings.service_name, environment=settings.environment)
 
-    application.include_router(
-        router,
-        dependencies=[Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))],
-    )
-    application.include_router(
-        evaluate_router,
-        dependencies=[Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))],
-    )
+    org_context = Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))
+    application.include_router(router, dependencies=[org_context])
+    application.include_router(org_billing_router, dependencies=[org_context])
+    application.include_router(evaluate_router, dependencies=[org_context])
     application.include_router(sdk_router)
     application.include_router(me_router)
     application.include_router(org_router)

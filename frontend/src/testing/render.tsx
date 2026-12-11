@@ -15,16 +15,18 @@ import { FakeIdentity } from './fake-auth';
  * @param api - The API the pages use.
  * @param path - The starting URL path.
  * @param identity - The identity service; defaults to one holding a session.
+ * @param redirect - Receives the URLs the console sends the browser to.
  * @returns The render result.
  */
 export function renderConsole(
   api: FlagvaneApi,
   path: string,
   identity: FakeIdentity = new FakeIdentity(true),
+  redirect: (url: string) => void = () => undefined,
 ): RenderResult {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <App api={api} auth={identity.client} />
+      <App api={api} auth={identity.client} redirect={redirect} />
     </MemoryRouter>,
   );
 }

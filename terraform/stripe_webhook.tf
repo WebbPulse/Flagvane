@@ -23,9 +23,7 @@ locals {
 }
 
 resource "aws_iam_role_policy" "lambda_api_stripe" {
-  count = local.lambda_api_count
-
   name   = "stripe-webhook-parameters"
-  role   = module.lambda_api[0].role_name
+  role   = module.lambda_api.role_name
   policy = local.lambda_api_stripe_policy_json
 }

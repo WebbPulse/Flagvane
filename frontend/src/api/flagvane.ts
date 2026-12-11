@@ -1,10 +1,11 @@
 /**
  * The typed client of the Flagvane management API: the signed-in user's orgs,
- * and the projects, environments, flags and per-environment flag configuration
- * under `/v1/orgs/{org}`.
+ * and the projects, environments, flags, per-environment flag configuration
+ * and billing under `/v1/orgs/{org}`.
  */
 
 import type { ApiClient, QueryParams } from '@webbpulse/api-client';
+import { parseBillingSummary, parseSessionUrl, type BillingSummary } from '@webbpulse/billing';
 import { fetchMyOrgs, parseOrgSummary, type OrgSummary } from '@webbpulse/tenancy';
 import type { z } from 'zod';
 
@@ -118,6 +119,12 @@ export interface FlagvaneApi {
     environment: string,
     body: FlagEnvironmentUpdate,
   ): Promise<FlagEnvironment>;
+  /** Reads an org's plan, subscription state and usage. */
+  getBilling(org: string, options?: ReadOptions): Promise<BillingSummary>;
+  /** Starts a Stripe Checkout for a plan and returns the URL to send the browser to. */
+  createCheckoutSession(org: string, lookupKey: string): Promise<string>;
+  /** Opens the Stripe customer portal and returns the URL to send the browser to. */
+  createPortalSession(org: string): Promise<string>;
 }
 
 /**
@@ -303,6 +310,24 @@ export function createFlagvaneApi(client: ApiClient): FlagvaneApi {
         orgPath(org, 'projects', project, 'flags', flag, 'environments', environment),
         body,
       ),
+    getBilling: async (org, options) => {
+      const path = orgPath(org, 'billing');
+      const response = await client.get<unknown>(
+        path,
+        options?.signal === undefined ? {} : { signal: options.signal },
+      );
+      return parseBillingSummary(response.data);
+    },
+    createCheckoutSession: async (org, lookupKey) => {
+      const response = await client.post<unknown>(orgPath(org, 'billing', 'checkout-session'), {
+        lookup_key: lookupKey,
+      });
+      return parseSessionUrl(response.data);
+    },
+    createPortalSession: async (org) => {
+      const response = await client.post<unknown>(orgPath(org, 'billing', 'portal-session'));
+      return parseSessionUrl(response.data);
+    },
   };
 }
 

@@ -14,13 +14,13 @@ output "directory_table_arn" {
 }
 
 output "api_function_name" {
-  description = "Name of the API Lambda function, null until lambda_api_bootstrap_artifact is set."
-  value       = one(module.lambda_api[*].function_name)
+  description = "Name of the API Lambda function."
+  value       = module.lambda_api.function_name
 }
 
 output "api_url" {
-  description = "Base URL of the API's HTTP API, without a trailing slash, the E2E_API_BASE_URL Environment variable. Null until lambda_api_bootstrap_artifact is set."
-  value       = one(module.api[*].api_url)
+  description = "Base URL of the API's HTTP API, without a trailing slash, the E2E_API_BASE_URL Environment variable."
+  value       = module.api.api_url
 }
 
 output "github_actions_role_arn" {
@@ -34,13 +34,13 @@ output "github_actions_ci_role_arn" {
 }
 
 output "lambda_deploy_targets" {
-  description = "Function name to the aliases the deploy job moves, the LAMBDA_DEPLOY_TARGETS Environment variable. Empty until lambda_api_bootstrap_artifact is set."
-  value       = try(module.lambda_api[0].deploy_targets, {})
+  description = "Function name to the aliases the deploy job moves, the LAMBDA_DEPLOY_TARGETS Environment variable."
+  value       = module.lambda_api.deploy_targets
 }
 
 output "lambda_api_deploy_policy_arn" {
-  description = "ARN of the managed policy the deploy role needs to publish and smoke the API. Null until lambda_api_bootstrap_artifact is set."
-  value       = one(aws_iam_policy.lambda_api_deploy[*].arn)
+  description = "ARN of the managed policy the deploy role needs to publish and smoke the API."
+  value       = aws_iam_policy.lambda_api_deploy.arn
 }
 
 output "sdk_keys_table_arn" {
@@ -84,8 +84,8 @@ output "cloudfront_distribution_id" {
 }
 
 output "frontend_api_base_url" {
-  description = "API base URL the console is built against, without a trailing slash, the VITE_API_BASE_URL Environment variable. Null until lambda_api_bootstrap_artifact is set."
-  value       = one(module.api[*].api_url)
+  description = "API base URL the console is built against, without a trailing slash, the VITE_API_BASE_URL Environment variable."
+  value       = module.api.api_url
 }
 
 output "frontend_deploy_policy_arn" {
@@ -99,23 +99,23 @@ output "identity_audience" {
 }
 
 output "identity_jwt_authorizer_id" {
-  description = "Id of the HTTP API's JWT authorizer, null while identity_jwt_enabled is false or lambda_api_bootstrap_artifact is unset."
-  value       = one(module.api[*].identity_jwt_authorizer_id)
+  description = "Id of the HTTP API's JWT authorizer, null while identity_jwt_enabled is false."
+  value       = module.api.identity_jwt_authorizer_id
 }
 
 output "identity_issuer" {
-  description = "The identity issuer: IDENTITY_ISSUER on the function, the iss claim and the JWT authorizer's issuer. Null until lambda_api_bootstrap_artifact is set. Check it with curl <issuer>/.well-known/openid-configuration."
+  description = "The identity issuer: IDENTITY_ISSUER on the function, the iss claim and the JWT authorizer's issuer. Check it with curl <issuer>/.well-known/openid-configuration."
   value       = local.identity_issuer
 }
 
 output "identity_signing_key_arns" {
-  description = "The KMS identity signing keys, active signer first. Null until lambda_api_bootstrap_artifact is set."
-  value       = one(module.identity[*].signing_key_arns)
+  description = "The KMS identity signing keys, active signer first."
+  value       = module.identity.signing_key_arns
 }
 
 output "identity_table_names" {
   description = "Logical name to physical name for the identity module's tables, for a reviewer checking an apply. The function derives the same names from IDENTITY_TABLE_PREFIX."
-  value       = one(module.identity[*].table_names)
+  value       = module.identity.table_names
 }
 
 output "ses_configuration_set_name" {

@@ -94,10 +94,8 @@ module "github_actions_role" {
 }
 
 resource "aws_iam_role_policy_attachment" "github_actions_lambda_api_deploy" {
-  count = local.lambda_api_count
-
   role       = module.github_actions_role.role_name
-  policy_arn = aws_iam_policy.lambda_api_deploy[0].arn
+  policy_arn = aws_iam_policy.lambda_api_deploy.arn
 }
 
 module "github_actions_ci_role" {

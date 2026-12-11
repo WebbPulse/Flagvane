@@ -1,15 +1,15 @@
 locals {
-  identity_api_host = local.lambda_api_count == 0 ? null : replace(module.api[0].api_url, "https://", "")
+  identity_api_host = replace(module.api.api_url, "https://", "")
 
-  identity_issuer = local.lambda_api_count == 0 ? null : coalesce(var.identity_issuer, "https://${local.identity_api_host}/api/auth")
+  identity_issuer = coalesce(var.identity_issuer, "https://${local.identity_api_host}/api/auth")
 
-  identity_registrable_domain = local.lambda_api_count == 0 ? null : regex("^https://([^/]+)", local.identity_issuer)[0]
+  identity_registrable_domain = regex("^https://([^/]+)", local.identity_issuer)[0]
 
   users_table_arn       = module.dynamodb.table_arns["users"]
   rate_limits_table_arn = module.dynamodb.table_arns["rate-limits"]
 
-  identity_lambda_environment = local.lambda_api_count == 0 ? {} : merge(
-    module.identity[0].identity_environment,
+  identity_lambda_environment = merge(
+    module.identity.identity_environment,
     {
       IDENTITY_ENABLED      = "true"
       IDENTITY_TABLE_PREFIX = local.prefix
@@ -68,8 +68,6 @@ locals {
 }
 
 module "identity" {
-  count = local.lambda_api_count
-
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/identity"
   version = "2.64.0"
 
@@ -78,8 +76,8 @@ module "identity" {
   audience           = local.identity_audience
   registrable_domain = local.identity_registrable_domain
 
-  identity_role_name = module.lambda_api[0].role_name
-  identity_role_arn  = module.lambda_api[0].role_arn
+  identity_role_name = module.lambda_api.role_name
+  identity_role_arn  = module.lambda_api.role_arn
 
   enable_mfa_encryption_key = false
 
@@ -106,9 +104,7 @@ module "ses" {
 }
 
 resource "aws_iam_role_policy" "lambda_api_identity" {
-  count = local.lambda_api_count
-
   name   = "identity-users-rate-limits-and-mail"
-  role   = module.lambda_api[0].role_name
+  role   = module.lambda_api.role_name
   policy = local.lambda_api_identity_policy_json
 }

@@ -45,7 +45,7 @@ export function OrgPicker() {
           </li>
         ))}
       </ul>
-      {orgs.data === undefined ? null : <OrgCreateForm />}
+      {orgs.data === null ? null : <OrgCreateForm />}
     </section>
   );
 }

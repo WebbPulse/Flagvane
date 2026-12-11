@@ -95,7 +95,7 @@ def test_fixtures_are_present() -> None:
         names = [case["name"] for case in data.get("cases", [])]
         assert names or data.get("buckets"), stem
         assert len(names) == len(set(names)), stem
-    assert len(BUCKETS) >= 50  # noqa: PLR2004
+    assert len(BUCKETS) >= 50
 
 
 @pytest.mark.parametrize("case", CASES)
