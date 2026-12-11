@@ -25,6 +25,7 @@ from app.routes import CLAIMS_STATE, SDK_KEYS_STATE, STORE_STATE, build_claims_d
 from app.sdk_keys import SdkKeyService
 from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
 from app.store import AlreadyExistsError, ArchivedError, FlagStore, NotFoundError, VersionConflictError
+from app.usage import METER_STATE, EvaluationMeter, MonthlyUsage, usage_counter
 from app.write_guard import management_context_dependency
 
 API_VERSION = "1.0.0"
@@ -71,7 +72,7 @@ def create_app(
         sdk_keys: The SDK key store, defaulting to one over the configured SDK keys table.
         billing: The billing service behind the org billing routes and the Stripe webhook, defaulting
             to one over the directory whose Stripe gateway is built on first use from the Stripe
-            parameters in SSM.
+            parameters in SSM, whose summary reads this month's evaluations from the flags table.
         device_grant_stores: The device grant's stores, defaulting to ones over the identity
             tables while the identity routes and device login are both on. With stores, the
             management API honours a ``flagvane login`` token while its grant is live; without,
@@ -111,6 +112,8 @@ def create_app(
     resolved_device_stores = device_grant_stores or build_device_grant_stores(settings)
     device_grants = resolved_device_stores.grants if resolved_device_stores is not None else None
     setattr(application.state, CLAIMS_STATE, build_claims_dependency(device_grants))
+    counter = usage_counter(flags)
+    setattr(application.state, METER_STATE, EvaluationMeter(counter))
 
     @application.get("/health", tags=["health"])
     def health() -> Health:
@@ -121,7 +124,7 @@ def create_app(
         """
         return Health(status="ok", service=settings.service_name, environment=settings.environment)
 
-    resolved_billing = billing or build_billing_service(settings, resolved_directory)
+    resolved_billing = billing or build_billing_service(settings, resolved_directory, MonthlyUsage(counter))
     org_context = Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))
     management_context = Depends(
         management_context_dependency(resolved_directory, resolved_billing, claims_dependency=caller_claims)
