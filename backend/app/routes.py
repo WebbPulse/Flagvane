@@ -102,6 +102,7 @@ async def caller_claims(request: Request) -> AuthorizerClaims:
 
 Reader = Annotated[OrgContext, Depends(require_org_permission("data:read"))]
 Writer = Annotated[OrgContext, Depends(require_org_permission("data:write"))]
+Revoker = Annotated[OrgContext, Depends(require_org_permission("data:write", allow_when_suspended=True))]
 ProjectKey = Annotated[str, Path(pattern=KEY_PATTERN)]
 EnvironmentKey = Annotated[str, Path(pattern=KEY_PATTERN)]
 FlagKey = Annotated[str, Path(pattern=KEY_PATTERN)]
@@ -657,11 +658,15 @@ async def list_sdk_keys(
     return await keys.list_keys(ctx, project_key, environment_key, cursor=paging.cursor, limit=paging.limit)
 
 
-@router.post(SDK_KEYS_PATH + "/{key_id}/revoke", responses=BILLING_LAPSED_RESPONSES, tags=["sdk-keys"])
+@router.post(SDK_KEYS_PATH + "/{key_id}/revoke", tags=["sdk-keys"])
 async def revoke_sdk_key(
-    ctx: Writer, keys: Keys, project_key: ProjectKey, environment_key: EnvironmentKey, key_id: SdkKeyId
+    ctx: Revoker, keys: Keys, project_key: ProjectKey, environment_key: EnvironmentKey, key_id: SdkKeyId
 ) -> SdkKey:
     """Revoke an SDK key at once. Revoking a revoked key changes nothing.
+
+    A suspended or lapsed org can still revoke: revoking a leaked key is a security action, so
+    neither the suspension nor the billing write guard refuses it. The role must still grant
+    ``data:write``.
 
     Args:
         ctx: The caller's org context.

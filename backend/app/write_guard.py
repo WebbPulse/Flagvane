@@ -12,6 +12,11 @@ with 403 ``org_suspended`` before any later guard runs, so that refusal is trans
 past its grace period fires no webhook and leaves the org active, which is why the guard reads
 the entitlement itself rather than relying on the suspension.
 
+A write the shared dependency lets through a suspension is let through a lapse too: a route
+declared with ``require_org_permission(..., allow_when_suspended=True)``, such as revoking a
+leaked SDK key, is a security action rather than a management write, so `allows_suspended_write`
+exempts it here as well.
+
 Only the management router takes this dependency. The SDK snapshot and evaluation routes and
 the management evaluate route never read it, so a lapsed org's flags keep serving. PLAT-568
 tracks hoisting this guard into ``webbpulse.billing.fastapi``.
@@ -26,7 +31,12 @@ from webbpulse.billing.fastapi import EntitlementSource
 from webbpulse.http import ErrorResponse
 from webbpulse.identity.claims import AuthorizerClaims
 from webbpulse.tenancy.core import OrgContext, OrgDirectory, OrgId, parse_org_id
-from webbpulse.tenancy.fastapi import ORG_SUSPENDED_ERROR_CODE, SAFE_METHODS, org_context_dependency
+from webbpulse.tenancy.fastapi import (
+    ORG_SUSPENDED_ERROR_CODE,
+    SAFE_METHODS,
+    allows_suspended_write,
+    org_context_dependency,
+)
 
 BILLING_LAPSED_ERROR_CODE: Final = "billing_lapsed"
 """The ``error_code`` of a management write refused because the org's subscription lapsed."""
@@ -106,7 +116,8 @@ def management_context_dependency(
 
     Returns:
         An ``async def`` dependency returning the `OrgContext`, and storing it on the request as
-        the shared dependency does, or raising 402 ``billing_lapsed`` for a write to a lapsed org.
+        the shared dependency does, or raising 402 ``billing_lapsed`` for a write to a lapsed org
+        that `allows_suspended_write` does not exempt.
     """
     shared = org_context_dependency(directory, claims_dependency=claims_dependency)
 
@@ -121,7 +132,11 @@ def management_context_dependency(
             if _refused_as_suspended(exc) and await is_lapsed(source, parse_org_id(request.path_params[ORG_ID_PARAM])):
                 raise billing_lapsed() from exc
             raise
-        if request.method.upper() not in SAFE_METHODS and await is_lapsed(source, ctx.org_id):
+        if (
+            request.method.upper() not in SAFE_METHODS
+            and not allows_suspended_write(request.scope.get("route"), ctx.role)
+            and await is_lapsed(source, ctx.org_id)
+        ):
             raise billing_lapsed()
         return ctx
 
