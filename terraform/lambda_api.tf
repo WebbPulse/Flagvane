@@ -90,6 +90,9 @@ module "lambda_api" {
     FLAGS_TABLE     = module.dynamodb.table_names["flags"]
     DIRECTORY_TABLE = module.dynamodb.table_names["directory"]
     SDK_KEYS_TABLE  = module.dynamodb.table_names["sdk_keys"]
+
+    STRIPE_API_KEY_PARAMETER        = local.stripe_api_key_parameter_name
+    STRIPE_WEBHOOK_SECRET_PARAMETER = local.stripe_webhook_secret_parameter_name
   }, local.identity_lambda_environment)
 
   api_role = {
