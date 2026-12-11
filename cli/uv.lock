@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -517,7 +517,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "mcp", specifier = ">=1.20" },
     { name = "pydantic", specifier = ">=2.9,<3" },
-    { name = "webbpulse", extras = ["device-login"], specifier = "==0.142.0", index = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/" },
+    { name = "webbpulse", extras = ["device-login"], specifier = "==0.145.3", index = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/" },
 ]
 
 [package.metadata.requires-dev]
@@ -1600,15 +1600,15 @@ wheels = [
 
 [[package]]
 name = "webbpulse"
-version = "0.142.0"
+version = "0.145.3"
 source = { registry = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/" }
 dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
 ]
-sdist = { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.142.0/webbpulse-0.142.0.tar.gz", hash = "sha512:09fde8e22d715eee0ff9e281c1b330d62ca1c0b19cc013a0b1b05cd0959cb7a3e82e87060deb7273b3a9fc46f54bf243f157eec38886a13cd402c8263dadb75b", size = 862992, upload-time = "2026-12-11T04:49:49.696Z" }
+sdist = { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.145.3/webbpulse-0.145.3.tar.gz", hash = "sha512:362d0b4ad2a7271f72d3c826d9481a18a228f2ea47bbe9e21669afd613df2274f1d2c37e34c7a1aa754d1816aa62e0d04b39045726371f8109ac84d835b3b5c4", size = 878412, upload-time = "2026-12-11T06:01:05.678Z" }
 wheels = [
-    { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.142.0/webbpulse-0.142.0-py3-none-any.whl", hash = "sha512:87fcf0945c392af3e3c2b40427acdb7cacbe752fe4aeac221de4b95bfbf75cacb6ca40ed5814e28dc7e1ecfd2582356ba9cc7d88384e793b61bcc7a3b5c69782", size = 948678, upload-time = "2026-12-11T04:49:49.203Z" },
+    { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.145.3/webbpulse-0.145.3-py3-none-any.whl", hash = "sha512:084652cc5028562a405c3acbbbdcab234275ddaa2117e02ea26338032f7c33eb7682bc29da4bfffc44c1810848367b9e2a82a58fb8158df8867eff5c904106fd", size = 965426, upload-time = "2026-12-11T06:01:05.281Z" },
 ]
 
 [package.optional-dependencies]
