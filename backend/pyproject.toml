@@ -67,7 +67,7 @@ convention = "google"
 known-first-party = ["app"]
 
 [tool.pyright]
-include = ["app", "tests", "e2e"]
+include = ["app", "tests", "e2e", "scripts"]
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.13"
