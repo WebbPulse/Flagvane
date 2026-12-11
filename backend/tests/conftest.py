@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from webbpulse.dynamodb import Repository
+from webbpulse.identity import create_identity_tables
 from webbpulse.identity.api_keys import API_KEY_TABLE, DynamoApiKeyStore
 from webbpulse.identity.claims import AuthorizerClaims
 from webbpulse.tenancy.core import OrgId, OrgRole
@@ -24,6 +25,9 @@ DIRECTORY_TABLE = "flagvane-test-directory"
 SDK_KEYS_TABLE = "flagvane-test-sdk-keys"
 OWNER = "user-owner"
 OUTSIDER = "user-outsider"
+IDENTITY_PREFIX = "flagvane-test"
+ISSUER = "http://testserver/api/auth"
+SIGNING_KEY = "arn:aws:kms:us-west-2:111122223333:key/aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa"
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,3 +158,32 @@ def client_for(application: FastAPI) -> Iterator[Callable[[str], TestClient]]:
     application.dependency_overrides.clear()
     for client in clients:
         client.close()
+
+
+@pytest.fixture
+def identity_client(
+    monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy, dynamodb_resource: object
+) -> Iterator[TestClient]:
+    """A client for the application with the identity routes switched on over moto tables.
+
+    Args:
+        monkeypatch: Sets the identity environment.
+        tenancy: The flags, directory and SDK keys tables.
+        dynamodb_resource: The moto DynamoDB resource.
+
+    Yields:
+        The client.
+    """
+    monkeypatch.setenv("IDENTITY_ENABLED", "true")
+    monkeypatch.setenv("IDENTITY_TABLE_PREFIX", IDENTITY_PREFIX)
+    monkeypatch.setenv("IDENTITY_ENVIRONMENT", "test")
+    monkeypatch.setenv("IDENTITY_ISSUER", ISSUER)
+    monkeypatch.setenv("IDENTITY_AUDIENCE", "flagvane-test-api")
+    monkeypatch.setenv("IDENTITY_SIGNING_KEY_ARNS", f'["{SIGNING_KEY}"]')
+    monkeypatch.setenv("IDENTITY_SIGNER", "local")
+    monkeypatch.setenv("IDENTITY_PASSWORD_BREACH_CHECK", "false")
+    get_settings.cache_clear()
+    create_identity_tables(dynamodb_resource.meta.client, IDENTITY_PREFIX)  # type: ignore[attr-defined]
+    application = create_app(store=tenancy.store, directory=tenancy.directory, sdk_keys=tenancy.sdk_keys)
+    with TestClient(application, base_url="https://testserver") as client:
+        yield client
