@@ -10,6 +10,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, Path, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
+from webbpulse.identity import DeviceGrantLiveness, DeviceGrantStore
 from webbpulse.identity.claims import AuthorizerClaims
 from webbpulse.identity.scopes import claims_or_api_key
 from webbpulse.tenancy.core import OrgContext
@@ -50,12 +51,53 @@ STORE_STATE: Final = "flag_store"
 SDK_KEYS_STATE: Final = "sdk_key_service"
 """The `app.state` attribute holding the `SdkKeyService`."""
 
-caller_claims: Callable[[Request], Awaitable[AuthorizerClaims]] = claims_or_api_key()
-"""The caller's verified claims, from the authorizer only; tests override it.
+CLAIMS_STATE: Final = "caller_claims"
+"""The `app.state` attribute holding the dependency `caller_claims` delegates to."""
 
-No key store is passed, so an SDK key presented here is refused with a 401: SDK keys read
-config and never reach the management API.
-"""
+ClaimsDependency = Callable[[Request], Awaitable[AuthorizerClaims]]
+"""A dependency answering a request's verified claims or raising a 401."""
+
+
+def build_claims_dependency(device_grants: DeviceGrantStore | None) -> ClaimsDependency:
+    """Build the dependency verifying a management request's caller.
+
+    No key store is passed, so an SDK key presented here is refused with a 401: SDK keys read
+    config and never reach the management API.
+
+    Args:
+        device_grants: The device grant store behind ``flagvane login`` tokens. With one, a
+            device token is honoured only while its grant is live, so revoking a CLI session
+            takes effect within seconds. ``None`` refuses every device token, which is right
+            while device login is off.
+
+    Returns:
+        The dependency.
+    """
+    dependency: ClaimsDependency = claims_or_api_key(
+        device_grants=DeviceGrantLiveness(device_grants) if device_grants is not None else None
+    )
+    return dependency
+
+
+async def caller_claims(request: Request) -> AuthorizerClaims:
+    """Answer the caller's verified claims, from the authorizer only; tests override it.
+
+    Args:
+        request: The incoming request, whose application holds the dependency `create_app`
+            built for its device login switch.
+
+    Returns:
+        The verified claims.
+
+    Raises:
+        fastapi.HTTPException: A 401 when no authorizer verified the request, or when a device
+            token's grant is revoked, expired or not accepted here.
+    """
+    dependency: ClaimsDependency | None = getattr(request.app.state, CLAIMS_STATE, None)
+    if dependency is None:
+        dependency = build_claims_dependency(None)
+    return await dependency(request)
+
 
 Reader = Annotated[OrgContext, Depends(require_org_permission("data:read"))]
 Writer = Annotated[OrgContext, Depends(require_org_permission("data:write"))]

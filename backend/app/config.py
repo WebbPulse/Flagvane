@@ -17,6 +17,9 @@ class Settings(BaseServiceSettings):
         sdk_keys_table: Name of the DynamoDB table holding SDK key hashes.
         identity_enabled: Whether the API serves the console's sign-in under ``/api/auth``.
             Off until the identity tables, signing keys and ``IDENTITY_*`` variables exist.
+        identity_device_grant_enabled: Whether ``flagvane login`` can sign a person in through the
+            OAuth device grant, and the management API accepts the device tokens it issues. Read from
+            ``IDENTITY_DEVICE_GRANT_ENABLED``, the same switch that mounts the issuer's device routes.
         identity_table_prefix: Prefix of the identity tables, which are named
             ``<prefix>-<logical name>``.
         snapshot_bucket: Name of the S3 bucket config snapshots are published to, or ``None``
@@ -34,6 +37,7 @@ class Settings(BaseServiceSettings):
     directory_table: str = Field(default="flagvane-local-directory")
     sdk_keys_table: str = Field(default="flagvane-local-sdk-keys")
     identity_enabled: bool = Field(default=False)
+    identity_device_grant_enabled: bool = Field(default=False)
     identity_table_prefix: str = Field(default="flagvane-local")
     snapshot_bucket: str | None = Field(default=None)
     identity_frontend_base_url: str | None = Field(default=None)

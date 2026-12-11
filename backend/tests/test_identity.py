@@ -1,13 +1,22 @@
 """The console's sign-in: the identity issuer mounted on the Flagvane API behind its switch."""
 
+import base64
 from collections.abc import Iterator
 from http import HTTPStatus
 
 import pytest
 from fastapi.testclient import TestClient
-from webbpulse.identity import DynamoUsersRepository, User, create_identity_tables
+from webbpulse.identity import (
+    DeviceGrantStores,
+    DynamoUsersRepository,
+    InMemoryDeviceCodeStore,
+    InMemoryDeviceGrantStore,
+    User,
+    create_identity_tables,
+)
 
-from app.config import get_settings
+from app.config import Settings, get_settings
+from app.identity import build_device_grant_stores
 from app.main import create_app
 from tests.conftest import Tenancy
 
@@ -84,3 +93,78 @@ def test_a_verified_user_signs_in_and_refreshes_with_the_cookie(identity_client:
 def test_a_refresh_without_a_cookie_is_refused(identity_client: TestClient) -> None:
     """A first-time visitor has no session to refresh."""
     assert identity_client.post("/api/auth/refresh").status_code == HTTPStatus.UNAUTHORIZED
+
+
+DEVICE_CLIENT_ID = "flagvane-cli"
+DEVICE_MASTER_KEY = base64.b64encode(bytes(range(32))).decode("ascii")
+
+
+@pytest.fixture
+def device_client(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy, dynamodb_resource: object) -> Iterator[TestClient]:
+    """A client for the application with the identity routes and device login switched on.
+
+    Args:
+        monkeypatch: Sets the identity and device grant environment.
+        tenancy: The flags, directory and SDK keys tables.
+        dynamodb_resource: The moto DynamoDB resource.
+
+    Yields:
+        The client.
+    """
+    monkeypatch.setenv("IDENTITY_ENABLED", "true")
+    monkeypatch.setenv("IDENTITY_TABLE_PREFIX", IDENTITY_PREFIX)
+    monkeypatch.setenv("IDENTITY_ENVIRONMENT", "test")
+    monkeypatch.setenv("IDENTITY_ISSUER", ISSUER)
+    monkeypatch.setenv("IDENTITY_AUDIENCE", "flagvane-test-api")
+    monkeypatch.setenv("IDENTITY_SIGNING_KEY_ARNS", f'["{SIGNING_KEY}"]')
+    monkeypatch.setenv("IDENTITY_SIGNER", "local")
+    monkeypatch.setenv("IDENTITY_PASSWORD_BREACH_CHECK", "false")
+    monkeypatch.setenv("IDENTITY_DEVICE_GRANT_ENABLED", "true")
+    monkeypatch.setenv("IDENTITY_DEVICE_CLIENTS", f'{{"{DEVICE_CLIENT_ID}": "Flagvane CLI"}}')
+    monkeypatch.setenv("IDENTITY_DEVICE_SCOPES_SUPPORTED", '["data:read", "data:write"]')
+    monkeypatch.setenv("IDENTITY_TOTP_MASTER_KEY", DEVICE_MASTER_KEY)
+    get_settings.cache_clear()
+    create_identity_tables(dynamodb_resource.meta.client, IDENTITY_PREFIX)  # type: ignore[attr-defined]
+    stores = DeviceGrantStores(codes=InMemoryDeviceCodeStore(), grants=InMemoryDeviceGrantStore())
+    application = create_app(
+        store=tenancy.store, directory=tenancy.directory, sdk_keys=tenancy.sdk_keys, device_grant_stores=stores
+    )
+    with TestClient(application, base_url="https://testserver") as client:
+        yield client
+
+
+def test_the_device_routes_are_off_by_default(identity_client: TestClient) -> None:
+    """Without the device switch the issuer opens no device code endpoint."""
+    response = identity_client.post("/api/auth/device/code", data={"client_id": DEVICE_CLIENT_ID})
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+
+
+def test_the_cli_starts_a_device_login(device_client: TestClient) -> None:
+    """``flagvane login`` gets a device code and a user code to show the person."""
+    response = device_client.post("/api/auth/device/code", data={"client_id": DEVICE_CLIENT_ID})
+
+    assert response.status_code == HTTPStatus.OK, response.text
+    body = response.json()
+    assert body["device_code"]
+    assert body["user_code"]
+    assert body["verification_uri"].startswith(f"{ISSUER}/device")
+
+
+def test_an_unknown_client_cannot_start_a_device_login(device_client: TestClient) -> None:
+    """Only the Flagvane CLI's client id may start a device login."""
+    response = device_client.post("/api/auth/device/code", data={"client_id": "someone-else"})
+
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
+    assert response.json()["error"] == "invalid_client"
+
+
+def test_device_login_reads_its_stores_from_the_identity_tables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With identity and device login on, the stores default to the identity tables; otherwise none."""
+    monkeypatch.setenv("IDENTITY_ENABLED", "true")
+    monkeypatch.setenv("IDENTITY_TABLE_PREFIX", IDENTITY_PREFIX)
+    monkeypatch.setenv("IDENTITY_DEVICE_GRANT_ENABLED", "false")
+    assert build_device_grant_stores(Settings()) is None
+
+    monkeypatch.setenv("IDENTITY_DEVICE_GRANT_ENABLED", "true")
+    assert build_device_grant_stores(Settings()) is not None
