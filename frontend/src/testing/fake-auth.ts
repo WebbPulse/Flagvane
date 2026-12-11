@@ -14,6 +14,27 @@ export const FAKE_EMAIL = 'ada@example.com';
 /** The password of {@link FAKE_EMAIL}. */
 export const FAKE_PASSWORD = 'correct horse battery staple';
 
+/** The verification token the fake accepts, once. */
+export const FAKE_VERIFICATION_TOKEN = 'verification-token';
+
+/** The message the fake refuses a verification link with, as the identity routes word it. */
+export const FAKE_INVALID_LINK_MESSAGE = 'This link is no longer valid. Request a new one.';
+
+/** The message the fake refuses a password with, as the identity routes word it. */
+export const FAKE_PASSWORD_REJECTED_MESSAGE = 'Use a password of at least 12 characters.';
+
+/** The message the fake refuses a registration with when registration is closed. */
+export const FAKE_REGISTRATION_CLOSED_MESSAGE = 'Registration is not open.';
+
+/**
+ * How the fake answers `POST /api/auth/register` for a new address:
+ * `verify` refuses it until the address is verified, as a deployment with
+ * verification required does; `sign-in` issues a session; `reject-password`
+ * fails the password policy; `closed` has registration switched off; and
+ * `unreachable` fails the request before it reaches the routes.
+ */
+export type FakeRegistration = 'verify' | 'sign-in' | 'reject-password' | 'closed' | 'unreachable';
+
 /** The lifetime of every token the fake issues, in seconds. */
 const TOKEN_LIFETIME_SECONDS = 900;
 
@@ -29,6 +50,39 @@ function json(status: number, body: unknown): Response {
     status,
     headers: { 'content-type': 'application/json' },
   });
+}
+
+/**
+ * Builds a refusal in the identity routes' error envelope.
+ *
+ * @param status - The HTTP status.
+ * @param errorCode - The envelope's error code.
+ * @param message - The envelope's message.
+ * @returns The response.
+ */
+function refusal(status: number, errorCode: string, message: string): Response {
+  return json(status, {
+    success: false,
+    status,
+    message,
+    request_id: 'fake-request',
+    error_code: errorCode,
+  });
+}
+
+/**
+ * Reads one string field of a parsed JSON body.
+ *
+ * @param body - The parsed body.
+ * @param field - The field's name.
+ * @returns The field's value, or null when it is missing or not a string.
+ */
+function readString(body: unknown, field: string): string | null {
+  if (typeof body !== 'object' || body === null || !(field in body)) {
+    return null;
+  }
+  const value: unknown = Reflect.get(body, field);
+  return typeof value === 'string' ? value : null;
 }
 
 /**
@@ -63,6 +117,14 @@ function isFakeAccount(body: unknown): boolean {
 export class FakeIdentity {
   /** Whether the refresh cookie is live. */
   hasSession: boolean;
+  /** How a registration for a new address is answered. */
+  registration: FakeRegistration = 'verify';
+  /** Whether {@link FAKE_VERIFICATION_TOKEN} has been spent. */
+  verificationSpent = false;
+  /** Whether verification confirmations fail before reaching the routes. */
+  verificationUnreachable = false;
+  /** How many verification confirmations the fake has received. */
+  verificationAttempts = 0;
   /** The auth client under test, built over this fake. */
   readonly client: AuthClient<never>;
   /** How many tokens the fake has issued, for unique token values. */
@@ -98,6 +160,55 @@ export class FakeIdentity {
   }
 
   /**
+   * Answers a registration the way the identity router does: a taken address
+   * gets the same neutral 200 whatever the mode.
+   *
+   * @param body - The parsed registration body.
+   * @returns The response.
+   */
+  private register(body: unknown): Promise<Response> {
+    if (this.registration === 'unreachable') {
+      return Promise.reject(new TypeError('Failed to fetch'));
+    }
+    if (this.registration === 'closed') {
+      return Promise.resolve(
+        refusal(403, 'REGISTRATION_DISABLED', FAKE_REGISTRATION_CLOSED_MESSAGE),
+      );
+    }
+    if (this.registration === 'reject-password') {
+      return Promise.resolve(refusal(422, 'PASSWORD_TOO_SHORT', FAKE_PASSWORD_REJECTED_MESSAGE));
+    }
+    if (readString(body, 'email') === FAKE_EMAIL) {
+      return Promise.resolve(json(200, { registered: true }));
+    }
+    if (this.registration === 'sign-in') {
+      return Promise.resolve(this.issue());
+    }
+    return Promise.resolve(
+      refusal(
+        403,
+        'EMAIL_VERIFICATION_REQUIRED',
+        'Check your email to confirm your address before signing in.',
+      ),
+    );
+  }
+
+  /**
+   * Answers a verification link confirmation, accepting the known token once.
+   *
+   * @param body - The parsed confirmation body.
+   * @returns The response.
+   */
+  private confirmVerification(body: unknown): Response {
+    this.verificationAttempts += 1;
+    if (readString(body, 'token') !== FAKE_VERIFICATION_TOKEN || this.verificationSpent) {
+      return refusal(400, 'INVALID_LINK', FAKE_INVALID_LINK_MESSAGE);
+    }
+    this.verificationSpent = true;
+    return json(200, { verified: true, user_id: 'user-1' });
+  }
+
+  /**
    * Answers one request the way the identity router does.
    *
    * @param input - The request URL.
@@ -117,6 +228,12 @@ export class FakeIdentity {
             ? this.issue()
             : json(401, { error_code: 'INVALID_CREDENTIALS' }),
         );
+      case '/api/auth/register':
+        return this.register(readBody(init?.body));
+      case '/api/auth/verify-email/confirm':
+        return this.verificationUnreachable
+          ? Promise.reject(new TypeError('Failed to fetch'))
+          : Promise.resolve(this.confirmVerification(readBody(init?.body)));
       case '/api/auth/logout':
         this.hasSession = false;
         return Promise.resolve(new Response(null, { status: 204 }));
