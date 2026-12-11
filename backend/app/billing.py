@@ -68,6 +68,9 @@ FREE_EVALUATIONS_PER_MONTH: Final = 1_000_000
 PRO_INCLUDED_EVALUATIONS: Final = 10_000_000
 """Evaluations Pro includes a month, matching ``stripe_pricing.pro_included_evaluations``."""
 
+PRO_MAX_QUANTITY: Final = 1
+"""Pro is priced per org, so one Checkout buys exactly one."""
+
 CATALOGUE: Final = PlanCatalogue(
     product=PRODUCT,
     plans=(
@@ -86,6 +89,7 @@ CATALOGUE: Final = PlanCatalogue(
             trial_days=0,
             limits=(Limit(meter=EVALUATIONS_METER, kind="overage", included=PRO_INCLUDED_EVALUATIONS),),
             metered_lookup_keys=(PRO_EVALUATIONS_LOOKUP_KEY,),
+            max_quantity=PRO_MAX_QUANTITY,
         ),
     ),
     free_plan=FREE_LOOKUP_KEY,

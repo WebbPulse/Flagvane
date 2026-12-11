@@ -488,3 +488,15 @@ def test_checkout_without_a_console_creates_no_stripe_customer(
     assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
     assert gateway.customer_creates == 0
     assert gateway.checkout_sessions == []
+
+
+def test_more_than_one_pro_is_refused_before_stripe(routes: Routes) -> None:
+    """Pro is priced per org, so a Checkout for two is a 422 and touches no Stripe customer."""
+    response = routes.client_for(OWNER).post(
+        f"{routes.base}/checkout-session", json={"lookup_key": PRO_LOOKUP_KEY, "quantity": 2}
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["error_code"] == "invalid_plan"
+    assert routes.gateway.customer_creates == 0
+    assert routes.gateway.checkout_sessions == []
