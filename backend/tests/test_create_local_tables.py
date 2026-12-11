@@ -29,7 +29,7 @@ def settings() -> Settings:
 
 
 def test_bootstrap_creates_every_table_with_its_keys_indexes_and_ttl(
-    dynamodb_resource: Any,  # noqa: ANN401
+    dynamodb_resource: Any,
     settings: Settings,
 ) -> None:
     """The flags, directory and SDK keys tables come out shaped as Terraform declares them."""
@@ -53,7 +53,7 @@ def test_bootstrap_creates_every_table_with_its_keys_indexes_and_ttl(
 
 
 def test_bootstrap_rerun_leaves_existing_tables_alone(
-    dynamodb_resource: Any,  # noqa: ANN401
+    dynamodb_resource: Any,
     settings: Settings,
 ) -> None:
     """A second run creates nothing, so the bootstrap is safe to repeat."""
@@ -64,7 +64,7 @@ def test_bootstrap_rerun_leaves_existing_tables_alone(
 
 
 def test_bootstrap_refuses_a_real_aws_endpoint(
-    dynamodb_resource: Any,  # noqa: ANN401
+    dynamodb_resource: Any,
     settings: Settings,
 ) -> None:
     """Without allow_aws the script will not create tables against AWS itself."""
