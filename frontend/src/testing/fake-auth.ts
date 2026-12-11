@@ -35,6 +35,15 @@ export const FAKE_REGISTRATION_CLOSED_MESSAGE = 'Registration is not open.';
  */
 export type FakeRegistration = 'verify' | 'sign-in' | 'reject-password' | 'closed' | 'unreachable';
 
+/**
+ * How the fake answers `POST /api/auth/verify-email`: `sent` gives the neutral
+ * 200 the identity router answers for every address, `rate-limited` a 429,
+ * `unavailable` the refusal of a deployment with no sender, `broken` a 500 the
+ * client does not model, and `unreachable` fails before reaching the routes.
+ */
+export type FakeVerificationRequest =
+  'sent' | 'rate-limited' | 'unavailable' | 'broken' | 'unreachable';
+
 /** The lifetime of every token the fake issues, in seconds. */
 const TOKEN_LIFETIME_SECONDS = 900;
 
@@ -125,6 +134,10 @@ export class FakeIdentity {
   verificationUnreachable = false;
   /** How many verification confirmations the fake has received. */
   verificationAttempts = 0;
+  /** How a request for a new verification link is answered. */
+  verificationRequest: FakeVerificationRequest = 'sent';
+  /** The addresses new verification links were requested for, in order. */
+  readonly verificationRequests: string[] = [];
   /** The auth client under test, built over this fake. */
   readonly client: AuthClient<never>;
   /** How many tokens the fake has issued, for unique token values. */
@@ -209,6 +222,29 @@ export class FakeIdentity {
   }
 
   /**
+   * Answers a request for a new verification link. Every address gets the same
+   * answer, as the identity router gives.
+   *
+   * @param body - The parsed request body.
+   * @returns The response.
+   */
+  private requestVerification(body: unknown): Promise<Response> {
+    this.verificationRequests.push(readString(body, 'email') ?? '');
+    switch (this.verificationRequest) {
+      case 'sent':
+        return Promise.resolve(json(200, { sent: true }));
+      case 'rate-limited':
+        return Promise.resolve(refusal(429, 'RATE_LIMITED', 'Too many requests.'));
+      case 'unavailable':
+        return Promise.resolve(refusal(503, 'EMAIL_NOT_CONFIGURED', 'Email is not configured.'));
+      case 'broken':
+        return Promise.resolve(refusal(500, 'INTERNAL_ERROR', 'Internal server error.'));
+      case 'unreachable':
+        return Promise.reject(new TypeError('Failed to fetch'));
+    }
+  }
+
+  /**
    * Answers one request the way the identity router does.
    *
    * @param input - The request URL.
@@ -230,6 +266,8 @@ export class FakeIdentity {
         );
       case '/api/auth/register':
         return this.register(readBody(init?.body));
+      case '/api/auth/verify-email':
+        return this.requestVerification(readBody(init?.body));
       case '/api/auth/verify-email/confirm':
         return this.verificationUnreachable
           ? Promise.reject(new TypeError('Failed to fetch'))
