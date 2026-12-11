@@ -5,6 +5,16 @@ locals {
 
   identity_registrable_domain = regex("^https://([^/]+)", local.identity_issuer)[0]
 
+  identity_device_audience = "${local.identity_issuer}/device"
+
+  identity_device_environment = var.device_login_enabled ? {
+    IDENTITY_DEVICE_GRANT_ENABLED    = "true"
+    IDENTITY_DEVICE_CLIENTS          = jsonencode({ "flagvane-cli" = "Flagvane CLI" })
+    IDENTITY_DEVICE_SCOPES_SUPPORTED = jsonencode(["data:read", "data:write"])
+    IDENTITY_DEVICE_LOGIN_URL        = "${module.console.frontend_url}/login"
+    APP_SECRETS_ARN                  = module.app_secrets.arns["app"]
+  } : {}
+
   users_table_arn       = module.dynamodb.table_arns["users"]
   rate_limits_table_arn = module.dynamodb.table_arns["rate-limits"]
 
@@ -30,6 +40,7 @@ locals {
 
       IDENTITY_COOKIE_SAMESITE = "none"
     },
+    local.identity_device_environment,
   )
 
   lambda_api_identity_policy_json = jsonencode({
@@ -63,8 +74,15 @@ locals {
           module.ses.configuration_set_arn,
         ]
       },
+      module.app_secrets.read_policy_statement,
     ]
   })
+}
+
+variable "device_login_enabled" {
+  description = "Whether `flagvane login` can sign a person in through the OAuth device grant, and the management API accepts the device tokens it issues. On in every environment."
+  type        = bool
+  default     = true
 }
 
 module "identity" {
@@ -81,12 +99,36 @@ module "identity" {
 
   enable_mfa_encryption_key = false
 
+  device_grant_enabled = var.device_login_enabled
+
   attach_role_policies = true
 
   point_in_time_recovery = true
   deletion_protection    = local.is_production
 
   name_tag = true
+}
+
+module "app_secrets" {
+  source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/app-secrets"
+  version = "2.64.0"
+
+  name_prefix = local.prefix
+
+  secrets = {
+    "app" = {
+      description = "JSON map of runtime secrets the Flagvane API reads at cold start"
+      version     = 1
+
+      json_preserve_unmanaged = true
+      json_generate = {
+        mfa_master_key = {
+          format = "bytes32-base64"
+          keep   = true
+        }
+      }
+    }
+  }
 }
 
 module "ses" {

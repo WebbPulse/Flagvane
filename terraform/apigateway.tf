@@ -19,15 +19,27 @@ module "api" {
 
   default_integration = "api"
 
-  routes = {
-    "ANY /v1/orgs"          = local.management_route
-    "ANY /v1/orgs/{proxy+}" = local.management_route
-    "ANY /me/{proxy+}"      = local.management_route
-  }
+  routes = merge(
+    {
+      "ANY /v1/orgs"          = local.management_route
+      "ANY /v1/orgs/{proxy+}" = local.management_route
+      "ANY /me/{proxy+}"      = local.management_route
+    },
+    var.device_login_enabled ? {
+      "POST /api/auth/device/code"                = { integration = "api" }
+      "POST /api/auth/device/token"               = { integration = "api" }
+      "POST /api/auth/device/revoke"              = { integration = "api" }
+      "GET /api/auth/device"                      = { integration = "api" }
+      "POST /api/auth/device/approve"             = { integration = "api" }
+      "GET /api/auth/device/grants"               = { integration = "api" }
+      "DELETE /api/auth/device/grants/{grant_id}" = { integration = "api" }
+    } : {},
+  )
 
   identity_jwt = var.identity_jwt_enabled ? {
-    issuer   = local.identity_issuer
-    audience = local.identity_audience
+    issuer    = local.identity_issuer
+    audience  = local.identity_audience
+    audiences = var.device_login_enabled ? [local.identity_audience, local.identity_device_audience] : null
   } : null
 
   identity_jwt_depends_on = [module.lambda_api.alias_arn, module.lambda_api.version, module.identity, aws_iam_role_policy.lambda_api_identity]
