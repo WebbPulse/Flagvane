@@ -66,6 +66,14 @@ locals {
       "${prefix}:ref:refs/heads/${local.github_deploy_branch}",
     ]
   ])
+
+  github_ci_subjects = flatten([
+    for prefix in local.github_subject_prefixes : [
+      "${prefix}:pull_request",
+      "${prefix}:ref:refs/heads/staging",
+      "${prefix}:ref:refs/heads/main",
+    ]
+  ])
 }
 
 module "github_actions_role" {
@@ -108,11 +116,7 @@ module "github_actions_ci_role" {
   create_oidc_provider = false
   oidc_provider_arn    = module.github_actions_role.oidc_provider_arn
 
-  subjects = [
-    "repo:WebbPulse/Flagvane:pull_request",
-    "repo:WebbPulse/Flagvane:ref:refs/heads/staging",
-    "repo:WebbPulse/Flagvane:ref:refs/heads/main",
-  ]
+  subjects = local.github_ci_subjects
 
   inline_policy_name = "codeartifact-read"
 
