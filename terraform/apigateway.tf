@@ -30,7 +30,7 @@ module "api" {
     audience = local.identity_audience
   } : null
 
-  identity_jwt_depends_on = [module.lambda_api, module.identity, aws_iam_role_policy.lambda_api_identity]
+  identity_jwt_depends_on = [module.lambda_api.alias_arn, module.lambda_api.version, module.identity, aws_iam_role_policy.lambda_api_identity]
 
   access_log_retention_days = var.log_retention_days
 
