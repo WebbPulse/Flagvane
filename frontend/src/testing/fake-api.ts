@@ -54,6 +54,21 @@ function conflict(): ApiError {
   });
 }
 
+/**
+ * Builds the API error the real API answers for an org slug already held.
+ *
+ * @returns The error.
+ */
+function slugTaken(): ApiError {
+  return new ApiError({
+    status: 409,
+    statusText: 'Conflict',
+    body: { detail: 'That slug is already taken.', error_code: 'slug_unavailable' },
+    url: '/v1/orgs',
+    method: 'POST',
+  });
+}
+
 /** The org id component tests open, a well-formed ULID. */
 export const FAKE_ORG_ID = '01JH0000000000000000000000';
 
@@ -237,6 +252,22 @@ export class FakeFlagvaneApi implements FlagvaneApi {
 
   /** {@inheritDoc FlagvaneApi.listMyOrgs} */
   listMyOrgs: FlagvaneApi['listMyOrgs'] = () => Promise.resolve([...this.orgs]);
+
+  /** {@inheritDoc FlagvaneApi.createOrg} */
+  createOrg: FlagvaneApi['createOrg'] = ({ name, slug }) => {
+    if (this.orgs.some((org) => org.slug === slug)) {
+      return Promise.reject(slugTaken());
+    }
+    const created: OrgSummary = {
+      orgId: parseOrgId(`01JK${String(this.orgs.length + 1).padStart(22, '0')}`),
+      slug,
+      name,
+      status: 'pending',
+      role: 'owner',
+    };
+    this.orgs.push(created);
+    return Promise.resolve(created);
+  };
 
   /** {@inheritDoc FlagvaneApi.listProjects} */
   listProjects: FlagvaneApi['listProjects'] = (_org, options) =>

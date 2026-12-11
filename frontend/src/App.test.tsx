@@ -93,7 +93,11 @@ describe('App', () => {
   it('says when the user belongs to no org', async () => {
     renderConsole(new FakeFlagvaneApi(), '/');
 
-    expect(await screen.findByText('You are not a member of any organization yet.')).toBeTruthy();
+    expect(
+      await screen.findByText(
+        'You are not a member of any organization yet. Create one to get started.',
+      ),
+    ).toBeTruthy();
   });
 
   it('says an org is not found when its id is malformed', async () => {

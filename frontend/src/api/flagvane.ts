@@ -5,7 +5,7 @@
  */
 
 import type { ApiClient, QueryParams } from '@webbpulse/api-client';
-import { fetchMyOrgs, type OrgSummary } from '@webbpulse/tenancy';
+import { fetchMyOrgs, parseOrgSummary, type OrgSummary } from '@webbpulse/tenancy';
 import type { z } from 'zod';
 
 import {
@@ -22,6 +22,7 @@ import {
   type FlagEnvironment,
   type FlagEnvironmentUpdate,
   type FlagUpdate,
+  type OrgCreate,
   type Page,
   type Project,
   type ResourceCreate,
@@ -50,6 +51,8 @@ export interface ReadOptions {
 export interface FlagvaneApi {
   /** Lists the orgs the signed-in user belongs to, with their role in each. */
   listMyOrgs(options?: ReadOptions): Promise<OrgSummary[]>;
+  /** Creates an org; the signed-in user becomes its owner. */
+  createOrg(body: OrgCreate): Promise<OrgSummary>;
   /** Lists one page of an org's projects. */
   listProjects(org: string, options?: ListOptions): Promise<Page<Project>>;
   /** Reads a project. */
@@ -138,6 +141,9 @@ export class ApiResponseShapeError extends Error {
   }
 }
 
+/** The org collection: `POST` creates an org. */
+const ORGS_PATH = '/v1/orgs';
+
 /**
  * Encodes each segment and joins them under an org's management prefix.
  *
@@ -146,7 +152,7 @@ export class ApiResponseShapeError extends Error {
  * @returns The request path.
  */
 function orgPath(org: string, ...segments: string[]): string {
-  return ['/v1/orgs', org, ...segments]
+  return [ORGS_PATH, org, ...segments]
     .map((segment) => (segment.startsWith('/') ? segment : encodeURIComponent(segment)))
     .join('/');
 }
@@ -225,6 +231,10 @@ export function createFlagvaneApi(client: ApiClient): FlagvaneApi {
   return {
     listMyOrgs: (options) =>
       fetchMyOrgs(client, options?.signal === undefined ? {} : { signal: options.signal }),
+    createOrg: async (body) => {
+      const response = await client.post<unknown>(ORGS_PATH, body);
+      return parseOrgSummary(response.data);
+    },
     listProjects: (org, options) => list(projectPageSchema, orgPath(org, 'projects'), options),
     getProject: (org, project, options) =>
       read(projectSchema, orgPath(org, 'projects', project), { signal: options?.signal }),

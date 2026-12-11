@@ -40,7 +40,7 @@ class OrgSummary(BaseModel):
     role: OrgRole
 
 
-def _summary(org: Org, membership: Membership) -> OrgSummary:
+def org_summary(org: Org, membership: Membership) -> OrgSummary:
     """Combine an org and the caller's membership into the wire summary.
 
     Args:
@@ -53,21 +53,14 @@ def _summary(org: Org, membership: Membership) -> OrgSummary:
     return OrgSummary(org_id=org.org_id, slug=org.slug, name=org.name, status=org.status, role=membership.role)
 
 
-@me_router.get("/orgs", responses={status.HTTP_401_UNAUTHORIZED: {"description": "No verified session."}})
-async def list_my_orgs(
-    claims: Annotated[AuthorizerClaims, Depends(caller_claims)],
-    directory: Annotated[OrgDirectory, Depends(org_directory)],
-) -> list[OrgSummary]:
-    """List the orgs the caller belongs to, oldest membership first.
-
-    An org that was deleted out from under a membership is left out rather than failing the list.
+def caller_subject(claims: Annotated[AuthorizerClaims, Depends(caller_claims)]) -> str:
+    """Read the signed-in user's id from their verified claims.
 
     Args:
         claims: The caller's verified claims.
-        directory: The org directory.
 
     Returns:
-        One summary per org the caller belongs to.
+        The ``sub`` claim.
 
     Raises:
         HTTPException: 401 when the claims name no subject.
@@ -75,10 +68,29 @@ async def list_my_orgs(
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No verified session.")
+    return subject
+
+
+@me_router.get("/orgs", responses={status.HTTP_401_UNAUTHORIZED: {"description": "No verified session."}})
+async def list_my_orgs(
+    subject: Annotated[str, Depends(caller_subject)],
+    directory: Annotated[OrgDirectory, Depends(org_directory)],
+) -> list[OrgSummary]:
+    """List the orgs the caller belongs to, oldest membership first.
+
+    An org that was deleted out from under a membership is left out rather than failing the list.
+
+    Args:
+        subject: The caller's user id.
+        directory: The org directory.
+
+    Returns:
+        One summary per org the caller belongs to.
+    """
     memberships = sorted(await directory.orgs_for_user(subject), key=lambda membership: membership.created_at)
     orgs = await asyncio.gather(*(directory.get_org(membership.org_id) for membership in memberships))
     return [
-        _summary(org, membership)
+        org_summary(org, membership)
         for org, membership in zip(orgs, memberships, strict=True)
         if org is not None and org.status != "deleted"
     ]
