@@ -11,10 +11,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from webbpulse.billing.core import BillingState, SubscriptionStatus
+from webbpulse.billing.fastapi import BILLING_LAPSED_ERROR_CODE
 from webbpulse.tenancy.core import OrgId, OrgRole, SuspensionCause
 
 from app.billing import PRO_LOOKUP_KEY
-from app.write_guard import BILLING_LAPSED_ERROR_CODE
 from tests.conftest import OUTSIDER, OWNER, Tenancy
 from tests.test_api import BOOLEAN_FLAG
 
@@ -339,6 +339,18 @@ def test_a_billing_suspended_org_gets_the_billing_error(
     assert response.status_code == HTTPStatus.PAYMENT_REQUIRED
     _assert_billing_lapsed(response.json())
     assert evaluated.status_code == HTTPStatus.OK
+
+
+def test_a_billing_suspension_answers_billing_lapsed_whatever_the_entitlement(
+    billing: OrgBilling, owner: TestClient, project: str
+) -> None:
+    """A billing suspension answers 402 ``billing_lapsed``, not 403 ``org_suspended``, before billing reads lapsed."""
+    billing.suspend("billing")
+
+    response = owner.post(f"{project}/flags", json={**BOOLEAN_FLAG, "key": "other"})
+
+    assert response.status_code == HTTPStatus.PAYMENT_REQUIRED
+    _assert_billing_lapsed(response.json())
 
 
 def test_a_suspension_for_another_cause_keeps_its_own_error(

@@ -10,6 +10,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, Path, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
+from webbpulse.billing.fastapi import BILLING_LAPSED_RESPONSES
 from webbpulse.identity import DeviceGrantLiveness, DeviceGrantStore
 from webbpulse.identity.claims import AuthorizerClaims
 from webbpulse.identity.scopes import claims_or_api_key
@@ -41,7 +42,6 @@ from app.models import (
 )
 from app.sdk_keys import SdkKeyService
 from app.store import FlagStore, InvalidChangeError
-from app.write_guard import BILLING_LAPSED_RESPONSES
 
 PREFIX: Final = "/v1/orgs/{org_id}"
 """The path every management route lives under."""
@@ -665,7 +665,7 @@ async def revoke_sdk_key(
     """Revoke an SDK key at once. Revoking a revoked key changes nothing.
 
     A suspended or lapsed org can still revoke: revoking a leaked key is a security action, so
-    neither the suspension nor the billing write guard refuses it. The role must still grant
+    neither the suspension nor `require_writable` refuses it. The role must still grant
     ``data:write``.
 
     Args:
