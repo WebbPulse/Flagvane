@@ -6,22 +6,27 @@ import { errorMessage } from '@webbpulse/api-client';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { Button, Spinner, Table, type TableColumn } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
+import { z } from 'zod';
 
 import { useFlagvaneApi } from '../api/context';
 import { listAll, type FlagvaneApi } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
-import type { Environment, Flag } from '../api/schemas';
+import { environmentSchema, flagSchema, type Environment, type Flag } from '../api/schemas';
 import { flagPath, newFlagPath, orgPath, useRouteParam } from '../routes';
 import { ErrorList } from './ErrorList';
 import { FlagToggle } from './FlagToggle';
 
+/**
+ * What the flag list reads in one query: the project's live environments, the
+ * list's columns, and its live flags, the list's rows.
+ */
+const flagListSchema = z.object({
+  environments: z.array(environmentSchema),
+  flags: z.array(flagSchema),
+});
+
 /** What the flag list reads in one query. */
-interface FlagListData {
-  /** The project's live environments, the list's columns. */
-  environments: Environment[];
-  /** The project's live flags, the list's rows. */
-  flags: Flag[];
-}
+type FlagListData = z.infer<typeof flagListSchema>;
 
 /**
  * Builds the table's columns: the flag, its kind, then one switch per
@@ -98,6 +103,7 @@ export function FlagList() {
   const project = useRouteParam('project');
   const list = usePolledQuery(({ signal }) => loadFlagList(api, org, project, signal), {
     queryKey: queryKeys.flags(org, project),
+    parse: flagListSchema,
   });
 
   return (

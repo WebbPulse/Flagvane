@@ -6,10 +6,12 @@ import { errorMessage } from '@webbpulse/api-client';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { Spinner } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
+import { z } from 'zod';
 
 import { useFlagvaneApi } from '../api/context';
 import { listAll } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
+import { projectSchema } from '../api/schemas';
 import { billingPath, projectPath, useRouteParam } from '../routes';
 import { ErrorList } from './ErrorList';
 
@@ -27,7 +29,7 @@ export function ProjectPicker() {
       listAll((cursor) =>
         api.listProjects(org, cursor === undefined ? { signal } : { cursor, signal }),
       ),
-    { queryKey: queryKeys.projects(org) },
+    { queryKey: queryKeys.projects(org), parse: z.array(projectSchema) },
   );
 
   return (

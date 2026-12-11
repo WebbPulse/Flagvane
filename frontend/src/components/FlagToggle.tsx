@@ -8,7 +8,7 @@ import { Switch } from '@webbpulse/ui';
 
 import { useFlagvaneApi } from '../api/context';
 import { queryKeys } from '../api/query-keys';
-import type { FlagEnvironment } from '../api/schemas';
+import { flagEnvironmentSchema, type FlagEnvironment } from '../api/schemas';
 
 /** How often a switch re-reads its configuration, in milliseconds. */
 const TOGGLE_POLL_MS = 60_000;
@@ -51,6 +51,7 @@ export function FlagToggle({
     {
       queryKey: key,
       intervalMs: TOGGLE_POLL_MS,
+      parse: flagEnvironmentSchema,
     },
   );
   const change = useMutationWithRefetch(

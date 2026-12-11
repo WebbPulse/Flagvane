@@ -20,7 +20,7 @@ if (container === null) {
 }
 
 const config = loadConsoleConfig(import.meta.env);
-const auth = createAuthClient<never>({ baseUrl: config.apiBaseUrl });
+const auth = createAuthClient({ baseUrl: config.apiBaseUrl });
 const api = createFlagvaneApi(
   createApiClient({
     baseUrl: config.apiBaseUrl,

@@ -124,22 +124,6 @@ describe('createFlagvaneApi', () => {
     });
   });
 
-  it('lists the signed-in user’s orgs from /me/orgs with the bearer token', async () => {
-    const { api, seen } = apiAnswering([
-      { org_id: FAKE_ORG_ID, slug: 'acme', name: 'Acme', status: 'active', role: 'owner' },
-    ]);
-
-    expect(await api.listMyOrgs()).toEqual([fakeOrg(FAKE_ORG_ID, 'Acme')]);
-    expect(seen).toEqual([
-      {
-        method: 'GET',
-        url: 'https://api.test/me/orgs',
-        body: undefined,
-        authorization: 'Bearer token-1',
-      },
-    ]);
-  });
-
   it('creates an org with POST /v1/orgs and returns its summary', async () => {
     const { api, seen } = apiAnswering(
       { org_id: FAKE_ORG_ID, slug: 'acme', name: 'Acme', status: 'pending', role: 'owner' },
@@ -166,80 +150,10 @@ describe('createFlagvaneApi', () => {
     await expect(api.createOrg({ name: 'Acme', slug: 'acme' })).rejects.toThrow();
   });
 
-  it('refuses an org list that breaks the tenancy contract', async () => {
-    const { api } = apiAnswering([{ org_id: 'not-a-ulid' }]);
-
-    await expect(api.listMyOrgs()).rejects.toThrow();
-  });
-
   it('refuses a response that does not match the schema', async () => {
     const { api } = apiAnswering({ items: [{ key: 'web' }], cursor: null });
 
     await expect(api.listProjects('org-1')).rejects.toBeInstanceOf(ApiResponseShapeError);
-  });
-
-  it('reads an org’s billing from /v1/orgs/{org}/billing in camel case', async () => {
-    const { api, seen } = apiAnswering({
-      state: 'entitled',
-      status: null,
-      plan: {
-        lookup_key: 'flag_free_monthly',
-        name: 'Free',
-        features: [],
-        limits: [{ meter: 'flag.evaluations', kind: 'hard', included: 1000000 }],
-        is_free: true,
-      },
-      quantity: 0,
-      trial_end: null,
-      current_period_end: null,
-      grace_ends_at: null,
-      source: 'stripe',
-      usage: [],
-    });
-
-    const summary = await api.getBilling(FAKE_ORG_ID);
-
-    expect(new URL(seen[0]?.url ?? '').pathname).toBe(`/v1/orgs/${FAKE_ORG_ID}/billing`);
-    expect(summary.plan).toMatchObject({ lookupKey: 'flag_free_monthly', isFree: true });
-    expect(summary.state).toBe('entitled');
-  });
-
-  it('refuses a billing summary that breaks the billing contract', async () => {
-    const { api } = apiAnswering({ state: 'paid' });
-
-    await expect(api.getBilling(FAKE_ORG_ID)).rejects.toThrow();
-  });
-
-  it('starts Checkout for a plan and returns the Stripe URL', async () => {
-    const { api, seen } = apiAnswering({ url: 'https://checkout.stripe.com/c/1' });
-
-    const url = await api.createCheckoutSession(FAKE_ORG_ID, 'flag_pro_monthly');
-
-    expect(url).toBe('https://checkout.stripe.com/c/1');
-    expect(seen[0]?.method).toBe('POST');
-    expect(new URL(seen[0]?.url ?? '').pathname).toBe(
-      `/v1/orgs/${FAKE_ORG_ID}/billing/checkout-session`,
-    );
-    expect(seen[0]?.body).toEqual({ lookup_key: 'flag_pro_monthly' });
-  });
-
-  it('opens the customer portal and returns the Stripe URL', async () => {
-    const { api, seen } = apiAnswering({ url: 'https://billing.stripe.com/p/1' });
-
-    const url = await api.createPortalSession(FAKE_ORG_ID);
-
-    expect(url).toBe('https://billing.stripe.com/p/1');
-    expect(seen[0]?.method).toBe('POST');
-    expect(new URL(seen[0]?.url ?? '').pathname).toBe(
-      `/v1/orgs/${FAKE_ORG_ID}/billing/portal-session`,
-    );
-  });
-
-  it('refuses a session URL that is not https', async () => {
-    const { api } = apiAnswering({ url: 'http://evil.test/' });
-
-    await expect(api.createCheckoutSession(FAKE_ORG_ID, 'flag_pro_monthly')).rejects.toThrow();
-    await expect(api.createPortalSession(FAKE_ORG_ID)).rejects.toThrow();
   });
 
   it('rejects with the API error for a failed request', async () => {

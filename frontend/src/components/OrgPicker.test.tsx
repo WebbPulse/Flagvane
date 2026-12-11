@@ -28,7 +28,7 @@ async function createForm(): Promise<HTMLElement> {
 describe('OrgPicker', () => {
   it('shows only the loading state while the org list is pending', async () => {
     const api = new FakeFlagvaneApi();
-    api.listMyOrgs = () => new Promise<never>(() => undefined);
+    api.orgListPending = true;
     renderConsole(api, '/');
 
     expect(await screen.findByText('Loading organizations')).toBeTruthy();

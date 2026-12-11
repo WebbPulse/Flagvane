@@ -1,12 +1,12 @@
 /**
  * The typed client of the Flagvane management API: the signed-in user's orgs,
- * and the projects, environments, flags, per-environment flag configuration
- * and billing under `/v1/orgs/{org}`.
+ * and the projects, environments, flags and per-environment flag configuration
+ * under `/v1/orgs/{org}`. Billing goes through `@webbpulse/billing` on the
+ * same HTTP client.
  */
 
 import type { ApiClient, QueryParams } from '@webbpulse/api-client';
-import { parseBillingSummary, parseSessionUrl, type BillingSummary } from '@webbpulse/billing';
-import { fetchMyOrgs, parseOrgSummary, type OrgSummary } from '@webbpulse/tenancy';
+import { parseOrgSummary, type OrgSummary } from '@webbpulse/tenancy';
 import type { z } from 'zod';
 
 import {
@@ -50,8 +50,11 @@ export interface ReadOptions {
 
 /** Everything the console reads and writes through the management API. */
 export interface FlagvaneApi {
-  /** Lists the orgs the signed-in user belongs to, with their role in each. */
-  listMyOrgs(options?: ReadOptions): Promise<OrgSummary[]>;
+  /**
+   * The HTTP client the shared tenancy and billing packages call the API
+   * through, including the signed-in user's org list at `/me/orgs`.
+   */
+  readonly http: ApiClient;
   /** Creates an org; the signed-in user becomes its owner. */
   createOrg(body: OrgCreate): Promise<OrgSummary>;
   /** Lists one page of an org's projects. */
@@ -119,12 +122,6 @@ export interface FlagvaneApi {
     environment: string,
     body: FlagEnvironmentUpdate,
   ): Promise<FlagEnvironment>;
-  /** Reads an org's plan, subscription state and usage. */
-  getBilling(org: string, options?: ReadOptions): Promise<BillingSummary>;
-  /** Starts a Stripe Checkout for a plan and returns the URL to send the browser to. */
-  createCheckoutSession(org: string, lookupKey: string): Promise<string>;
-  /** Opens the Stripe customer portal and returns the URL to send the browser to. */
-  createPortalSession(org: string): Promise<string>;
 }
 
 /**
@@ -148,8 +145,11 @@ export class ApiResponseShapeError extends Error {
   }
 }
 
+/** The prefix every versioned management route, billing included, lives under. */
+export const API_PREFIX = '/v1';
+
 /** The org collection: `POST` creates an org. */
-const ORGS_PATH = '/v1/orgs';
+const ORGS_PATH = `${API_PREFIX}/orgs`;
 
 /**
  * Encodes each segment and joins them under an org's management prefix.
@@ -220,7 +220,7 @@ export function createFlagvaneApi(client: ApiClient): FlagvaneApi {
     if (options.signal !== undefined) {
       request.signal = options.signal;
     }
-    const response = await client.get<unknown>(path, request);
+    const response = await client.get(path, request);
     return parse(schema, path, response.data);
   };
   const write = async <T extends z.ZodType>(
@@ -229,17 +229,16 @@ export function createFlagvaneApi(client: ApiClient): FlagvaneApi {
     path: string,
     body: unknown,
   ): Promise<z.infer<T>> => {
-    const response = await client[method]<unknown>(path, body);
+    const response = await client[method](path, body);
     return parse(schema, path, response.data);
   };
   const list = <T extends z.ZodType>(schema: T, path: string, options: ListOptions = {}) =>
     read(schema, path, { query: listQuery(options), signal: options.signal });
 
   return {
-    listMyOrgs: (options) =>
-      fetchMyOrgs(client, options?.signal === undefined ? {} : { signal: options.signal }),
+    http: client,
     createOrg: async (body) => {
-      const response = await client.post<unknown>(ORGS_PATH, body);
+      const response = await client.post(ORGS_PATH, body);
       return parseOrgSummary(response.data);
     },
     listProjects: (org, options) => list(projectPageSchema, orgPath(org, 'projects'), options),
@@ -310,24 +309,6 @@ export function createFlagvaneApi(client: ApiClient): FlagvaneApi {
         orgPath(org, 'projects', project, 'flags', flag, 'environments', environment),
         body,
       ),
-    getBilling: async (org, options) => {
-      const path = orgPath(org, 'billing');
-      const response = await client.get<unknown>(
-        path,
-        options?.signal === undefined ? {} : { signal: options.signal },
-      );
-      return parseBillingSummary(response.data);
-    },
-    createCheckoutSession: async (org, lookupKey) => {
-      const response = await client.post<unknown>(orgPath(org, 'billing', 'checkout-session'), {
-        lookup_key: lookupKey,
-      });
-      return parseSessionUrl(response.data);
-    },
-    createPortalSession: async (org) => {
-      const response = await client.post<unknown>(orgPath(org, 'billing', 'portal-session'));
-      return parseSessionUrl(response.data);
-    },
   };
 }
 

@@ -10,7 +10,7 @@ import { Link, useNavigate } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
 import { queryKeys } from '../api/query-keys';
-import { flagUpdateSchema, type Flag, type FlagUpdate } from '../api/schemas';
+import { flagSchema, flagUpdateSchema, type Flag, type FlagUpdate } from '../api/schemas';
 import { projectPath, useRouteParam } from '../routes';
 import { ErrorList } from './ErrorList';
 import { flagFieldValues, issueMessages, parseTags, type FlagFieldValues } from './flag-fields';
@@ -132,6 +132,7 @@ export function FlagEditPage() {
   const flagKey = useRouteParam('flag');
   const flag = usePolledQuery(({ signal }) => api.getFlag(org, project, flagKey, { signal }), {
     queryKey: queryKeys.flag(org, project, flagKey),
+    parse: flagSchema,
   });
 
   return (

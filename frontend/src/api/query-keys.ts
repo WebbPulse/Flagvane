@@ -53,11 +53,4 @@ export const queryKeys = {
     flag,
     environment,
   ],
-  /**
-   * An org's billing summary.
-   *
-   * @param org - The org id.
-   * @returns The key.
-   */
-  billing: (org: string): QueryKey => ['billing', org],
 };

@@ -4,6 +4,7 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { usePolledQuery } from '@webbpulse/api-client/react';
+import { MY_ORGS_PATH, parseOrgSummaries } from '@webbpulse/tenancy';
 import { Spinner } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
@@ -21,9 +22,13 @@ import { OrgCreateForm } from './OrgCreateForm';
  */
 export function OrgPicker() {
   const api = useFlagvaneApi();
-  const orgs = usePolledQuery(({ signal }) => api.listMyOrgs({ signal }), {
-    queryKey: queryKeys.myOrgs(),
-  });
+  const orgs = usePolledQuery(
+    async ({ signal }) => (await api.http.get(MY_ORGS_PATH, { signal })).data,
+    {
+      queryKey: queryKeys.myOrgs(),
+      parse: parseOrgSummaries,
+    },
+  );
 
   return (
     <section>

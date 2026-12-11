@@ -139,7 +139,7 @@ export class FakeIdentity {
   /** The addresses new verification links were requested for, in order. */
   readonly verificationRequests: string[] = [];
   /** The auth client under test, built over this fake. */
-  readonly client: AuthClient<never>;
+  readonly client: AuthClient;
   /** How many tokens the fake has issued, for unique token values. */
   private issued = 0;
 
@@ -150,7 +150,7 @@ export class FakeIdentity {
    */
   constructor(signedIn: boolean) {
     this.hasSession = signedIn;
-    this.client = createAuthClient<never>({
+    this.client = createAuthClient({
       baseUrl: FAKE_API_BASE_URL,
       disableProactiveRefresh: true,
       clientOptions: { fetch: this.fetch, retries: 0 },
