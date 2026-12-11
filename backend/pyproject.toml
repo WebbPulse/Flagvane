@@ -5,7 +5,7 @@ description = "Flagvane management and evaluation API, served by FastAPI on AWS 
 requires-python = ">=3.13"
 dependencies = [
   "boto3>=1.44.19",
-  "webbpulse[dynamodb,fastapi,identity,stripe,tenancy]==0.145.3",
+  "webbpulse[dynamodb,fastapi,identity,stripe,tenancy]==0.148.0",
   "fastapi>=0.115",
   "pydantic>=2.9,<3",
   "pydantic-settings>=2.6,<3",
@@ -22,7 +22,7 @@ dev = [
   "pyright>=1.1.400",
   "bandit>=1.8",
   "pip-audit>=2.9",
-  "webbpulse[testing]==0.145.3",
+  "webbpulse[testing]==0.148.0",
   "hypothesis>=6.120",
   "jsonschema>=4.23",
 ]

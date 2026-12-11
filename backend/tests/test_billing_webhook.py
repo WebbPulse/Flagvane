@@ -15,7 +15,7 @@ from httpx2 import Response
 from webbpulse.billing.core import BillingState
 from webbpulse.billing.stripe import BillingService
 from webbpulse.dynamodb import Repository
-from webbpulse.integrations.stripe import StripeNotConfigured
+from webbpulse.integrations.stripe import BillingGateway, StripeNotConfigured
 from webbpulse.tenancy.core import OrgId
 from webbpulse.tenancy.store import DynamoWebhookEventStore
 from webbpulse.testing import FakeStripeGateway, sign_stripe_payload
@@ -26,8 +26,9 @@ from app.billing import (
     PRO_LOOKUP_KEY,
     PRODUCT,
     WEBHOOK_PATH,
-    LazyBillingService,
+    LazyStripeGateway,
     build_billing_service,
+    build_stripe_gateway,
 )
 from app.config import get_settings
 from app.main import create_app
@@ -224,7 +225,7 @@ def billing(tenancy: Tenancy) -> Iterator[Billing]:
         store=tenancy.store,
         directory=tenancy.directory,
         sdk_keys=tenancy.sdk_keys,
-        billing=LazyBillingService(lambda: service),
+        billing=service,
     )
     with TestClient(application) as client:
         yield Billing(client, service, gateway, audit, tenancy.create_org("acme"))
@@ -402,7 +403,7 @@ def test_an_unhandled_event_type_is_acknowledged(billing: Billing) -> None:
 def test_unconfigured_billing_answers_503_but_still_refuses_unsigned_deliveries(tenancy: Tenancy) -> None:
     """Before the Stripe parameters exist a signed delivery is a 503, and an unsigned one is still a 400."""
 
-    def unconfigured() -> BillingService:
+    def unconfigured() -> BillingGateway:
         """Fail as the builder does before the parameters exist.
 
         Raises:
@@ -415,7 +416,7 @@ def test_unconfigured_billing_answers_503_but_still_refuses_unsigned_deliveries(
         store=tenancy.store,
         directory=tenancy.directory,
         sdk_keys=tenancy.sdk_keys,
-        billing=LazyBillingService(unconfigured),
+        billing=_service(tenancy, LazyStripeGateway(unconfigured)),
     )
     payload = json.dumps(_event("evt_early", "invoice.payment_failed", {"id": "in_1"})).encode()
     with TestClient(application) as client:
@@ -430,8 +431,7 @@ def test_unconfigured_billing_answers_503_but_still_refuses_unsigned_deliveries(
 
 
 def test_the_deployed_builder_reads_the_secrets_from_ssm(tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The builder reads both SecureStrings and the service verifies with the stored signing secret."""
-    del tenancy
+    """The builder reads both SecureStrings on first use and the service verifies with the stored signing secret."""
     ssm = boto3.client("ssm", region_name="us-west-2")
     ssm.put_parameter(Name="/flag/test/stripe/api-key", Value="rk_test_key", Type="SecureString")
     ssm.put_parameter(Name="/flag/test/stripe/webhook-signing-secret", Value=SECRET, Type="SecureString")
@@ -440,7 +440,7 @@ def test_the_deployed_builder_reads_the_secrets_from_ssm(tenancy: Tenancy, monke
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET_PARAMETER", "/flag/test/stripe/webhook-signing-secret")
     payload = json.dumps(_event("evt_ssm", "customer.created", {"id": CUSTOMER, "object": "customer"})).encode()
 
-    service = build_billing_service(get_settings())
+    service = build_billing_service(get_settings(), tenancy.directory)
     outcome = asyncio.run(service.handle_webhook(payload, sign_stripe_payload(payload, SECRET)))
 
     assert outcome.result == "ignored"
@@ -454,7 +454,7 @@ def test_a_missing_ssm_parameter_is_not_configured(tenancy: Tenancy, monkeypatch
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET_PARAMETER", "/flag/test/stripe/webhook-signing-secret")
 
     with pytest.raises(StripeNotConfigured):
-        build_billing_service(get_settings())
+        build_stripe_gateway()
 
 
 def test_the_webhook_route_is_published(billing: Billing) -> None:
@@ -462,3 +462,59 @@ def test_the_webhook_route_is_published(billing: Billing) -> None:
     paths = billing.client.get("/openapi.json").json()["paths"]
 
     assert "post" in paths[WEBHOOK_PATH]
+
+
+def _service(tenancy: Tenancy, gateway: BillingGateway) -> BillingService:
+    """Build the billing service over a Stripe gateway and the moto directory.
+
+    Args:
+        tenancy: The test tables and stores.
+        gateway: The Stripe gateway.
+
+    Returns:
+        The billing service.
+    """
+    return BillingService(
+        gateway,
+        tenancy.directory,
+        CATALOGUE,
+        events=DynamoWebhookEventStore(Repository(DIRECTORY_TABLE)),
+        audit=RecordingAudit(),
+    )
+
+
+def test_billing_recovers_once_stripe_is_configured(tenancy: Tenancy) -> None:
+    """A delivery that found Stripe unconfigured is a 503, and the next one after setup is applied."""
+    gateway = FakeStripeGateway(webhook_secret=SECRET)
+    builds: list[BillingGateway] = []
+
+    def configured_on_second_try() -> BillingGateway:
+        """Fail the first build, as before the parameters exist, then answer the fake Stripe.
+
+        Returns:
+            The fake gateway.
+
+        Raises:
+            StripeNotConfigured: On the first call.
+        """
+        builds.append(gateway)
+        if len(builds) == 1:
+            msg = "the Stripe configuration is missing STRIPE_API_KEY"
+            raise StripeNotConfigured(msg)
+        return gateway
+
+    application = create_app(
+        store=tenancy.store,
+        directory=tenancy.directory,
+        sdk_keys=tenancy.sdk_keys,
+        billing=_service(tenancy, LazyStripeGateway(configured_on_second_try)),
+    )
+    payload = json.dumps(_event("evt_later", "customer.created", {"id": CUSTOMER, "object": "customer"})).encode()
+    headers = {STRIPE_SIGNATURE: sign_stripe_payload(payload, SECRET)}
+    with TestClient(application) as client:
+        early = client.post(WEBHOOK_PATH, content=payload, headers=headers)
+        later = client.post(WEBHOOK_PATH, content=payload, headers=headers)
+
+    assert early.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+    assert later.status_code == HTTPStatus.OK
+    assert later.json()["result"] == "ignored"

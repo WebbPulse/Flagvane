@@ -1,61 +1,51 @@
-"""Stripe billing for Flagvane orgs: the plan catalogue, the org billing routes and the Stripe webhook.
+"""Stripe billing for Flagvane orgs: the plan catalogue and the shared billing routes.
 
-``GET /v1/orgs/{org_id}/billing`` answers the org's plan as the shared ``BillingSummary``, read
-from the directory table alone, so it works before Stripe is configured. ``POST
-/v1/orgs/{org_id}/billing/checkout-session`` and ``POST /v1/orgs/{org_id}/billing/portal-session``
-answer a Stripe-hosted page to send the browser to. All three sit under ``/v1/orgs``, behind the
-HTTP API's JWT authorizer, and declare ``billing:read`` or ``billing:manage``. Checkout and the
-portal answer 503 ``billing_unavailable`` until both the Stripe parameters and an https console URL
-are configured.
+The routes are the shared ``webbpulse.billing.fastapi.billing_router``, built with
+``org_prefix="/v1"``. ``GET /v1/orgs/{org_id}/billing`` answers the org's plan as the shared
+``BillingSummary``, read from the directory table alone, so it works before Stripe is configured.
+``POST /v1/orgs/{org_id}/billing/checkout-session`` and ``POST
+/v1/orgs/{org_id}/billing/portal-session`` answer a Stripe-hosted page to send the browser to. All
+three sit under ``/v1/orgs``, behind the HTTP API's JWT authorizer, and declare ``billing:read`` or
+``billing:manage``. Checkout and the portal answer 503 ``billing_unavailable`` until both the Stripe
+parameters and an https console URL are configured.
 
-The webhook is the shared ``webbpulse.billing.stripe.BillingService``: it verifies the
-``Stripe-Signature`` header against the endpoint's signing secret, claims the event id in the
-directory table so a redelivery is applied once, re-fetches the subscription from Stripe and
-writes the org's billing state. The route is public on the HTTP API, since Stripe sends no
-identity token; the signature is its only credential.
+``POST /billing/stripe/webhook`` stays outside ``/v1``, where the stripe-billing module registers
+it. It verifies the ``Stripe-Signature`` header against the endpoint's signing secret, claims the
+event id in the directory table so a redelivery is applied once, re-fetches the subscription from
+Stripe and writes the org's billing state. The route is public on the HTTP API, since Stripe sends
+no identity token; the signature is its only credential.
 
 The Stripe API key and the signing secret are read from the SSM SecureString parameters named by
-``STRIPE_API_KEY_PARAMETER`` and ``STRIPE_WEBHOOK_SECRET_PARAMETER``, on the first delivery rather
-than at import, so the API starts before billing is configured and answers 503 until it is.
+``STRIPE_API_KEY_PARAMETER`` and ``STRIPE_WEBHOOK_SECRET_PARAMETER``, on the first Stripe call
+rather than at import, so the API starts before billing is configured and answers 503 until it is.
 """
 
-import asyncio
-from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
-from typing import Annotated, Final
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, Final, override
 
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import APIRouter, Depends, Header, Request, status
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from webbpulse.billing.core import (
-    BillingState,
-    BillingSummary,
-    Limit,
-    Plan,
-    PlanCatalogue,
-    UnknownPlan,
-    billing_summary,
-)
-from webbpulse.billing.fastapi import BillingUrls, SessionUrl
-from webbpulse.billing.stripe import (
-    AlreadySubscribed,
-    BillingService,
-    FreePlanCheckout,
-    NoStripeCustomer,
-    PriceUnavailable,
-    WebhookOutcome,
-    load_billing_stripe_settings,
-)
+from fastapi import APIRouter
+from pydantic import ValidationError
+from webbpulse.billing.core import Limit, Plan, PlanCatalogue
+from webbpulse.billing.fastapi import BillingUrls, billing_router
+from webbpulse.billing.stripe import BillingDirectory, BillingService, load_billing_stripe_settings
 from webbpulse.dynamodb import Repository
-from webbpulse.http import ErrorSpec, ExceptionMap
-from webbpulse.integrations.stripe import StripeGateway, StripeNotConfigured, StripeSignatureError
+from webbpulse.integrations.stripe import (
+    BillingGateway,
+    CheckoutLineItem,
+    PaymentMethodCollection,
+    StripeEvent,
+    StripeGateway,
+    StripeNotConfigured,
+    StripeSignatureError,
+)
 from webbpulse.logging import get_logger
-from webbpulse.tenancy.core import OrgContext, OrgId
-from webbpulse.tenancy.fastapi import require_org_permission
-from webbpulse.tenancy.store import DynamoOrgDirectory, DynamoWebhookEventStore, OrgDirectory
+from webbpulse.tenancy.core import OrgId
+from webbpulse.tenancy.store import DynamoWebhookEventStore
 
-from app.config import Settings, get_settings
-from app.sdk_routes import org_directory
+from app.config import Settings
+from app.routes import caller_claims
 
 PRODUCT: Final = "flag"
 """The product key Stripe objects carry in ``metadata.product``, as the stripe-billing module tags them."""
@@ -78,6 +68,9 @@ FREE_EVALUATIONS_PER_MONTH: Final = 1_000_000
 PRO_INCLUDED_EVALUATIONS: Final = 10_000_000
 """Evaluations Pro includes a month, matching ``stripe_pricing.pro_included_evaluations``."""
 
+PRO_MAX_QUANTITY: Final = 1
+"""Pro is priced per org, so one Checkout buys exactly one."""
+
 CATALOGUE: Final = PlanCatalogue(
     product=PRODUCT,
     plans=(
@@ -96,48 +89,27 @@ CATALOGUE: Final = PlanCatalogue(
             trial_days=0,
             limits=(Limit(meter=EVALUATIONS_METER, kind="overage", included=PRO_INCLUDED_EVALUATIONS),),
             metered_lookup_keys=(PRO_EVALUATIONS_LOOKUP_KEY,),
+            max_quantity=PRO_MAX_QUANTITY,
         ),
     ),
     free_plan=FREE_LOOKUP_KEY,
 )
 """Flagvane's plans, keyed by the lookup keys ``terraform/stripe.tf`` gives the Stripe prices."""
 
-BILLING_STATE: Final = "billing"
-"""The ``app.state`` attribute holding the `LazyBillingService`."""
-
 WEBHOOK_PATH: Final = "/billing/stripe/webhook"
 """The shared route the stripe-billing module registers the webhook endpoint at."""
 
-ORG_BILLING_PREFIX: Final = "/v1/orgs/{org_id}/billing"
-"""The path the org billing routes live under, inside the JWT-authorized ``/v1/orgs`` tree."""
+ORG_PREFIX: Final = "/v1"
+"""The prefix the org billing routes take, putting them inside the JWT-authorized ``/v1/orgs`` tree."""
 
 CONSOLE_BILLING_PATH: Final = "/orgs/{org_id}/billing"
-"""The console page Checkout and the portal send the customer back to."""
+"""The console page Checkout and the portal send the customer back to; the shared router fills in ``{org_id}``."""
 
 CHECKOUT_PARAM: Final = "checkout"
 """The query parameter telling the console's billing page how Checkout ended."""
 
-PRO_QUANTITY: Final = 1
-"""Pro is priced per org, so every Checkout buys exactly one."""
-
-BILLING_EXCEPTIONS: ExceptionMap = {
-    StripeSignatureError: ErrorSpec(
-        400, message="The webhook signature did not verify.", error_code="invalid_signature"
-    ),
-    StripeNotConfigured: ErrorSpec(503, message="Billing is not configured.", error_code="billing_unavailable"),
-    PriceUnavailable: ErrorSpec(503, message="Billing is not configured.", error_code="billing_unavailable"),
-    UnknownPlan: ErrorSpec(422, message="That plan cannot be bought.", error_code="invalid_plan"),
-    FreePlanCheckout: ErrorSpec(422, message="That plan cannot be bought.", error_code="invalid_plan"),
-    AlreadySubscribed: ErrorSpec(
-        409,
-        message="The organization already has a subscription; change it in the billing portal.",
-        error_code="billing_conflict",
-    ),
-    NoStripeCustomer: ErrorSpec(
-        409, message="The organization has no billing account yet.", error_code="billing_conflict"
-    ),
-}
-"""How the billing refusals render: no message carries a secret, a header, a body or a Stripe id."""
+UNCONFIGURED_CONSOLE_URL: Final = "https://console.invalid"
+"""The console URL the routes are built with while none is configured; `ConsoleGatedGateway` keeps it from Stripe."""
 
 _log = get_logger(__name__)
 
@@ -173,40 +145,363 @@ class LoggedAuditSink:
         )
 
 
-class LazyBillingService:
-    """Builds the `BillingService` on first use and keeps it, retrying after a configuration failure."""
+class LazyStripeGateway(BillingGateway):
+    """A `BillingGateway` that builds the real gateway on its first Stripe call and keeps it.
 
-    def __init__(self, build: Callable[[], BillingService]) -> None:
+    A failed build is retried on the next call, so the API recovers once the Stripe parameters
+    exist without a restart. A webhook delivery with no signature is refused before anything is
+    built, so that refusal is the same on every stage.
+    """
+
+    def __init__(self, build: Callable[[], BillingGateway]) -> None:
         """Hold the builder.
 
         Args:
-            build: Builds the service, raising `StripeNotConfigured` while Stripe is not set up.
+            build: Builds the gateway, raising `StripeNotConfigured` while Stripe is not set up.
         """
         self._build = build
-        self._service: BillingService | None = None
+        self._gateway: BillingGateway | None = None
+        self._lock = threading.Lock()
 
-    def get(self) -> BillingService:
-        """Return the service, building it the first time.
+    def __repr__(self) -> str:
+        """Name the class only, since the built gateway's settings carry the keys.
 
         Returns:
-            The billing service.
+            ``LazyStripeGateway()``.
+        """
+        return "LazyStripeGateway()"
+
+    def _get(self) -> BillingGateway:
+        """Return the gateway, building it the first time.
+
+        Returns:
+            The built gateway.
 
         Raises:
             StripeNotConfigured: When the Stripe parameters are missing, unreadable or invalid.
         """
-        if self._service is None:
-            self._service = self._build()
-        return self._service
+        with self._lock:
+            if self._gateway is None:
+                self._gateway = self._build()
+            return self._gateway
+
+    @override
+    def find_price_id(self, lookup_key: str) -> str | None:
+        """Return the id of the active price carrying ``lookup_key``.
+
+        Args:
+            lookup_key: The price's lookup key.
+
+        Returns:
+            The price id, or None when Stripe has no active price for it.
+        """
+        return self._get().find_price_id(lookup_key)
+
+    @override
+    def find_customer_ids(self, owner_key: str, owner_id: str) -> list[str]:
+        """Return the owner's customer ids by metadata, oldest first.
+
+        Args:
+            owner_key: The metadata key naming the owner.
+            owner_id: The owner's id.
+
+        Returns:
+            The customer ids.
+        """
+        return self._get().find_customer_ids(owner_key, owner_id)
+
+    @override
+    def ensure_customer(
+        self,
+        *,
+        owner_key: str,
+        owner_id: str,
+        email: str | None = None,
+        name: str | None = None,
+        metadata: Mapping[str, str] | None = None,
+        customer_id: str | None = None,
+    ) -> str:
+        """Return the owner's one customer id, creating it at most once.
+
+        Args:
+            owner_key: The metadata key naming the owner.
+            owner_id: The owner's id.
+            email: The customer's email.
+            name: The customer's name.
+            metadata: Extra metadata for a new customer.
+            customer_id: A customer id already known for the owner.
+
+        Returns:
+            The customer id.
+        """
+        return self._get().ensure_customer(
+            owner_key=owner_key,
+            owner_id=owner_id,
+            email=email,
+            name=name,
+            metadata=metadata,
+            customer_id=customer_id,
+        )
+
+    @override
+    def create_checkout_session(
+        self,
+        *,
+        customer_id: str,
+        price_id: str | None = None,
+        reference_id: str,
+        success_url: str,
+        cancel_url: str,
+        quantity: int = 1,
+        metadata: Mapping[str, str] | None = None,
+        line_items: Sequence[CheckoutLineItem] | None = None,
+        trial_period_days: int | None = None,
+        payment_method_collection: PaymentMethodCollection | None = None,
+    ) -> str:
+        """Create a subscription Checkout Session and return its URL.
+
+        Args:
+            customer_id: The customer buying.
+            price_id: The single price bought, when ``line_items`` is not given.
+            reference_id: The session's client reference id.
+            success_url: Where Stripe sends the customer after paying.
+            cancel_url: Where Stripe sends the customer on cancel.
+            quantity: The quantity of ``price_id``.
+            metadata: Metadata for the session and subscription.
+            line_items: The prices bought, instead of ``price_id``.
+            trial_period_days: The trial length, if any.
+            payment_method_collection: When Checkout collects a payment method.
+
+        Returns:
+            The Checkout Session URL.
+        """
+        return self._get().create_checkout_session(
+            customer_id=customer_id,
+            price_id=price_id,
+            reference_id=reference_id,
+            success_url=success_url,
+            cancel_url=cancel_url,
+            quantity=quantity,
+            metadata=metadata,
+            line_items=line_items,
+            trial_period_days=trial_period_days,
+            payment_method_collection=payment_method_collection,
+        )
+
+    @override
+    def create_portal_session(self, *, customer_id: str, return_url: str) -> str:
+        """Create a billing portal session and return its URL.
+
+        Args:
+            customer_id: The customer the portal manages.
+            return_url: Where the portal sends the customer back to.
+
+        Returns:
+            The portal session URL.
+        """
+        return self._get().create_portal_session(customer_id=customer_id, return_url=return_url)
+
+    @override
+    def retrieve_subscription(self, subscription_id: str) -> dict[str, Any]:
+        """Return the subscription as a plain dict.
+
+        Args:
+            subscription_id: The subscription.
+
+        Returns:
+            The subscription.
+        """
+        return self._get().retrieve_subscription(subscription_id)
+
+    @override
+    def set_quantity(self, subscription_id: str, item_id: str, quantity: int) -> dict[str, Any]:
+        """Set a subscription item's quantity and return the subscription.
+
+        Args:
+            subscription_id: The subscription.
+            item_id: The subscription item.
+            quantity: The new quantity.
+
+        Returns:
+            The subscription.
+        """
+        return self._get().set_quantity(subscription_id, item_id, quantity)
+
+    @override
+    def cancel_subscriptions(self, customer_id: str) -> list[str]:
+        """Cancel every live subscription of a customer.
+
+        Args:
+            customer_id: The customer.
+
+        Returns:
+            The ids cancelled.
+        """
+        return self._get().cancel_subscriptions(customer_id)
+
+    @override
+    def cancel_owner_subscriptions(self, owner_key: str, owner_id: str) -> list[str]:
+        """Cancel every live subscription of every customer the owner holds.
+
+        Args:
+            owner_key: The metadata key naming the owner.
+            owner_id: The owner's id.
+
+        Returns:
+            The ids cancelled.
+        """
+        return self._get().cancel_owner_subscriptions(owner_key, owner_id)
+
+    @override
+    def verify_webhook(self, payload: bytes, signature_header: str | None) -> StripeEvent:
+        """Verify a delivery against the signing secret and parse its event.
+
+        Args:
+            payload: The raw request body.
+            signature_header: The ``Stripe-Signature`` header.
+
+        Returns:
+            The verified event.
+
+        Raises:
+            StripeSignatureError: When the delivery carries no signature, checked before Stripe
+                is configured, or the signature does not verify.
+        """
+        if not signature_header:
+            msg = "the webhook delivery carries no Stripe-Signature header"
+            raise StripeSignatureError(msg)
+        return self._get().verify_webhook(payload, signature_header)
 
 
-def build_billing_service(settings: Settings) -> BillingService:
-    """Build the billing service over the directory table and the Stripe settings in SSM.
+class ConsoleGatedGateway(LazyStripeGateway):
+    """A gateway refusing the customer-facing calls while no https console URL is configured.
 
-    Args:
-        settings: The API's settings, naming the tables.
+    Stripe can only send a customer back to an https page, so without one Checkout and the portal
+    answer 503 before any Stripe customer or session is created. The webhook's calls pass through,
+    since it never sends anyone to the console.
+    """
+
+    def __init__(self, inner: BillingGateway) -> None:
+        """Wrap a gateway.
+
+        Args:
+            inner: The gateway the webhook's calls go to.
+        """
+        super().__init__(lambda: inner)
+
+    def __repr__(self) -> str:
+        """Name the class only.
+
+        Returns:
+            ``ConsoleGatedGateway()``.
+        """
+        return "ConsoleGatedGateway()"
+
+    @override
+    def find_price_id(self, lookup_key: str) -> str | None:
+        """Refuse, since Checkout cannot return to the console.
+
+        Args:
+            lookup_key: The price's lookup key.
+
+        Raises:
+            StripeNotConfigured: Always.
+        """
+        del lookup_key
+        raise _console_unset()
+
+    @override
+    def ensure_customer(
+        self,
+        *,
+        owner_key: str,
+        owner_id: str,
+        email: str | None = None,
+        name: str | None = None,
+        metadata: Mapping[str, str] | None = None,
+        customer_id: str | None = None,
+    ) -> str:
+        """Refuse, so no Stripe customer is created for a Checkout that cannot finish.
+
+        Args:
+            owner_key: The metadata key naming the owner.
+            owner_id: The owner's id.
+            email: The customer's email.
+            name: The customer's name.
+            metadata: Extra metadata for a new customer.
+            customer_id: A customer id already known for the owner.
+
+        Raises:
+            StripeNotConfigured: Always.
+        """
+        del owner_key, owner_id, email, name, metadata, customer_id
+        raise _console_unset()
+
+    @override
+    def create_checkout_session(
+        self,
+        *,
+        customer_id: str,
+        price_id: str | None = None,
+        reference_id: str,
+        success_url: str,
+        cancel_url: str,
+        quantity: int = 1,
+        metadata: Mapping[str, str] | None = None,
+        line_items: Sequence[CheckoutLineItem] | None = None,
+        trial_period_days: int | None = None,
+        payment_method_collection: PaymentMethodCollection | None = None,
+    ) -> str:
+        """Refuse, since Checkout cannot return to the console.
+
+        Args:
+            customer_id: The customer buying.
+            price_id: The single price bought.
+            reference_id: The session's client reference id.
+            success_url: Where Stripe would send the customer after paying.
+            cancel_url: Where Stripe would send the customer on cancel.
+            quantity: The quantity of ``price_id``.
+            metadata: Metadata for the session and subscription.
+            line_items: The prices bought.
+            trial_period_days: The trial length, if any.
+            payment_method_collection: When Checkout collects a payment method.
+
+        Raises:
+            StripeNotConfigured: Always.
+        """
+        del customer_id, price_id, reference_id, success_url, cancel_url, quantity
+        del metadata, line_items, trial_period_days, payment_method_collection
+        raise _console_unset()
+
+    @override
+    def create_portal_session(self, *, customer_id: str, return_url: str) -> str:
+        """Refuse, since the portal cannot return to the console.
+
+        Args:
+            customer_id: The customer the portal manages.
+            return_url: Where the portal would send the customer back to.
+
+        Raises:
+            StripeNotConfigured: Always.
+        """
+        del customer_id, return_url
+        raise _console_unset()
+
+
+def _console_unset() -> StripeNotConfigured:
+    """Build the refusal for a customer-facing call while the console URL is unset or not https.
 
     Returns:
-        The billing service.
+        The error, rendered as 503 ``billing_unavailable``.
+    """
+    return StripeNotConfigured("the console URL billing returns to is unset or not https")
+
+
+def build_stripe_gateway() -> StripeGateway:
+    """Build the Stripe gateway from the Stripe settings in SSM.
+
+    Returns:
+        The gateway.
 
     Raises:
         StripeNotConfigured: When a Stripe parameter is unset, missing, unreadable or invalid.
@@ -216,223 +511,78 @@ def build_billing_service(settings: Settings) -> BillingService:
     except (BotoCoreError, ClientError) as exc:
         msg = "the Stripe parameters could not be read"
         raise StripeNotConfigured(msg) from exc
-    directory = Repository(settings.directory_table)
+    return StripeGateway(stripe_settings)
+
+
+def build_billing_service(settings: Settings, directory: BillingDirectory) -> BillingService:
+    """Build the billing service the deployed API uses, over a gateway built on first use.
+
+    Args:
+        settings: The API's settings, naming the directory table webhook events are claimed in.
+        directory: The org directory holding billing state.
+
+    Returns:
+        The billing service. Nothing is read from SSM until its first Stripe call.
+    """
     return BillingService(
-        StripeGateway(stripe_settings),
-        DynamoOrgDirectory(directory, Repository(settings.flags_table)),
+        LazyStripeGateway(build_stripe_gateway),
+        directory,
         CATALOGUE,
-        events=DynamoWebhookEventStore(directory),
+        events=DynamoWebhookEventStore(Repository(settings.directory_table)),
         audit=LoggedAuditSink(),
     )
 
 
-def default_billing(settings: Settings) -> LazyBillingService:
-    """The lazily built billing service the deployed API uses.
-
-    Args:
-        settings: The API's settings.
-
-    Returns:
-        A `LazyBillingService` over `build_billing_service`.
-    """
-    return LazyBillingService(lambda: build_billing_service(settings))
-
-
-def billing_service(request: Request) -> LazyBillingService:
-    """Return the application's billing service.
-
-    Args:
-        request: The incoming request.
-
-    Returns:
-        The `LazyBillingService` held on ``app.state``.
-    """
-    service: LazyBillingService = getattr(request.app.state, BILLING_STATE)
-    return service
-
-
-def billing_urls(settings: Settings, org_id: OrgId) -> BillingUrls:
+def console_billing_urls(settings: Settings) -> BillingUrls | None:
     """Build where Stripe sends a customer back to, on the org's console billing page.
 
     Args:
         settings: The API's settings, naming the console's URL.
-        org_id: The org.
 
     Returns:
-        The Checkout success and cancel URLs and the portal return URL.
-
-    Raises:
-        StripeNotConfigured: When the console URL is unset or not https, rendered as 503.
+        The Checkout success and cancel URLs and the portal return URL, each holding ``{org_id}``,
+        or None when the console URL is unset or not https.
     """
-    console_url = (settings.identity_frontend_base_url or "").rstrip("/")
-    page = console_url + CONSOLE_BILLING_PATH.replace("{org_id}", org_id)
+    page = (settings.identity_frontend_base_url or "").rstrip("/") + CONSOLE_BILLING_PATH
     try:
         return BillingUrls(
             success_url=f"{page}?{CHECKOUT_PARAM}=success",
             cancel_url=f"{page}?{CHECKOUT_PARAM}=cancelled",
             return_url=page,
         )
-    except ValidationError as exc:
-        msg = "the console URL billing returns to is unset or not https"
-        raise StripeNotConfigured(msg) from exc
+    except ValidationError:
+        return None
 
 
-class PlanCheckout(BaseModel):
-    """The body of ``POST /v1/orgs/{org_id}/billing/checkout-session``.
+def build_billing_router(service: BillingService, settings: Settings) -> APIRouter:
+    """Build the shared billing routes for Flagvane: the org routes under ``/v1`` and the webhook.
 
-    Attributes:
-        lookup_key: The paid plan's price lookup key, such as ``flag_pro_monthly``.
-    """
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    lookup_key: Annotated[str, Field(min_length=1, max_length=200)]
-
-
-BillingReader = Annotated[OrgContext, Depends(require_org_permission("billing:read"))]
-BillingManager = Annotated[OrgContext, Depends(require_org_permission("billing:manage"))]
-Billing = Annotated[LazyBillingService, Depends(billing_service)]
-ApiSettings = Annotated[Settings, Depends(get_settings)]
-
-org_billing_router = APIRouter(prefix=ORG_BILLING_PREFIX, tags=["billing"])
-"""The org billing routes; mounted behind the org context dependency, like the management routes."""
-
-
-@org_billing_router.get("", responses={status.HTTP_403_FORBIDDEN: {"description": "The role lacks billing:read."}})
-async def get_org_billing(
-    ctx: BillingReader,
-    directory: Annotated[OrgDirectory, Depends(org_directory)],
-) -> BillingSummary:
-    """Answer the org's plan, status and period from its stored billing state.
-
-    An org that never subscribed is on the free plan. Nothing is read from Stripe.
+    While no https console URL is configured the routes run over a copy of ``service`` whose
+    gateway refuses Checkout and the portal, so they answer 503 while the summary and the webhook
+    keep working.
 
     Args:
-        ctx: The org context; the caller holds ``billing:read``.
-        directory: The org directory holding the billing state.
+        service: The billing service.
+        settings: The API's settings, naming the console Stripe sends customers back to.
 
     Returns:
-        The org's billing summary.
+        The router, tagged ``billing``.
     """
-    stored = await directory.get_billing(ctx.org_id)
-    state = BillingState(org_id=ctx.org_id) if stored is None else BillingState.from_item(stored)
-    return billing_summary(state, CATALOGUE, now=datetime.now(UTC))
-
-
-@org_billing_router.post(
-    "/checkout-session",
-    responses={
-        status.HTTP_403_FORBIDDEN: {"description": "The role lacks billing:manage."},
-        status.HTTP_409_CONFLICT: {"description": "The org already has a subscription."},
-        status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": "The plan is unknown or free."},
-        status.HTTP_503_SERVICE_UNAVAILABLE: {"description": "Billing is not configured."},
-    },
-)
-async def create_checkout_session(
-    body: PlanCheckout,
-    ctx: BillingManager,
-    billing: Billing,
-    settings: ApiSettings,
-) -> SessionUrl:
-    """Start a Stripe Checkout for a paid plan and answer its URL.
-
-    The org's Stripe customer is created here, once, at its first Checkout. The plan takes
-    effect when Stripe's ``checkout.session.completed`` webhook arrives, not here.
-
-    Args:
-        body: The plan to buy.
-        ctx: The org context; the caller holds ``billing:manage``.
-        billing: The billing service.
-        settings: The API's settings, naming the console Checkout returns to.
-
-    Returns:
-        The Checkout Session URL.
-
-    Raises:
-        StripeNotConfigured: When Stripe or the console URL is not configured, rendered as 503.
-        PriceUnavailable: When Stripe has no active price for the plan, rendered as 503.
-        UnknownPlan: When the lookup key names no plan, rendered as 422.
-        FreePlanCheckout: When the plan is free, rendered as 422.
-        AlreadySubscribed: When the org already has a live subscription, rendered as 409.
-    """
-    urls = billing_urls(settings, ctx.org_id)
-    service = await asyncio.to_thread(billing.get)
-    url = await service.checkout_session(
-        ctx,
-        lookup_key=body.lookup_key,
-        quantity=PRO_QUANTITY,
-        success_url=urls.success_url,
-        cancel_url=urls.cancel_url,
-    )
-    return SessionUrl(url=url)
-
-
-@org_billing_router.post(
-    "/portal-session",
-    responses={
-        status.HTTP_403_FORBIDDEN: {"description": "The role lacks billing:manage."},
-        status.HTTP_409_CONFLICT: {"description": "The org has never been through Checkout."},
-        status.HTTP_503_SERVICE_UNAVAILABLE: {"description": "Billing is not configured."},
-    },
-)
-async def create_portal_session(ctx: BillingManager, billing: Billing, settings: ApiSettings) -> SessionUrl:
-    """Open the Stripe customer portal for the org and answer its URL.
-
-    Args:
-        ctx: The org context; the caller holds ``billing:manage``.
-        billing: The billing service.
-        settings: The API's settings, naming the console the portal returns to.
-
-    Returns:
-        The portal session URL.
-
-    Raises:
-        StripeNotConfigured: When Stripe or the console URL is not configured, rendered as 503.
-        NoStripeCustomer: When the org has no Stripe customer yet, rendered as 409.
-    """
-    urls = billing_urls(settings, ctx.org_id)
-    service = await asyncio.to_thread(billing.get)
-    url = await service.portal_session(ctx, return_url=urls.return_url)
-    return SessionUrl(url=url)
-
-
-billing_router = APIRouter(tags=["billing"])
-"""The Stripe webhook route."""
-
-
-@billing_router.post(
-    WEBHOOK_PATH,
-    responses={
-        400: {"description": "The signature is missing or did not verify."},
-        503: {"description": "Billing is not configured."},
-    },
-)
-async def stripe_webhook(
-    request: Request,
-    billing: Annotated[LazyBillingService, Depends(billing_service)],
-    stripe_signature: Annotated[str | None, Header(alias="Stripe-Signature")] = None,
-) -> WebhookOutcome:
-    """Verify, claim and apply one Stripe delivery.
-
-    A delivery with no signature is refused before billing is configured, so the refusal is the
-    same on every stage. A duplicate, stale or ignored event is still a 200, so Stripe stops
-    retrying it.
-
-    Args:
-        request: The incoming request, whose raw body is what Stripe signed.
-        billing: The billing service.
-        stripe_signature: The ``Stripe-Signature`` header.
-
-    Returns:
-        What the service did with the delivery.
-
-    Raises:
-        StripeSignatureError: When the signature is missing, wrong or stale, rendered as 400.
-        StripeNotConfigured: When the Stripe parameters are not set up, rendered as 503.
-    """
-    if not stripe_signature:
-        msg = "the webhook delivery carries no Stripe-Signature header"
-        raise StripeSignatureError(msg)
-    payload = await request.body()
-    service = await asyncio.to_thread(billing.get)
-    return await service.handle_webhook(payload, stripe_signature)
+    urls = console_billing_urls(settings)
+    if urls is None:
+        urls = BillingUrls(
+            success_url=UNCONFIGURED_CONSOLE_URL,
+            cancel_url=UNCONFIGURED_CONSOLE_URL,
+            return_url=UNCONFIGURED_CONSOLE_URL,
+        )
+        service = BillingService(
+            ConsoleGatedGateway(service.gateway),
+            service.directory,
+            service.catalogue,
+            events=service.events,
+            audit=service.audit,
+            notifier=service.notifier,
+        )
+    router = APIRouter(tags=["billing"])
+    router.include_router(billing_router(service, urls=urls, claims_dependency=caller_claims, org_prefix=ORG_PREFIX))
+    return router

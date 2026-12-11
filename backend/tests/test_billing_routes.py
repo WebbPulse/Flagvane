@@ -14,7 +14,7 @@ from webbpulse.billing.core import BillingState
 from webbpulse.billing.stripe import BillingService
 from webbpulse.dynamodb import Repository
 from webbpulse.identity.claims import AuthorizerClaims
-from webbpulse.integrations.stripe import StripeNotConfigured
+from webbpulse.integrations.stripe import BillingGateway, StripeNotConfigured
 from webbpulse.tenancy.core import OrgId, OrgRole
 from webbpulse.tenancy.store import DynamoWebhookEventStore
 from webbpulse.testing import FakeStripeGateway
@@ -25,7 +25,7 @@ from app.billing import (
     PRO_EVALUATIONS_LOOKUP_KEY,
     PRO_LOOKUP_KEY,
     PRODUCT,
-    LazyBillingService,
+    LazyStripeGateway,
 )
 from app.config import get_settings
 from app.main import create_app
@@ -102,7 +102,7 @@ def _header_claims(request: Request) -> AuthorizerClaims:
 def _routes(
     monkeypatch: pytest.MonkeyPatch,
     tenancy: Tenancy,
-    billing: LazyBillingService,
+    billing: BillingService,
     gateway: FakeStripeGateway,
     console_url: str | None,
 ) -> Iterator[Routes]:
@@ -150,24 +150,23 @@ def _routes(
         get_settings.cache_clear()
 
 
-def _service(tenancy: Tenancy, gateway: FakeStripeGateway) -> LazyBillingService:
-    """Build the billing service over a fake Stripe and the moto directory.
+def _service(tenancy: Tenancy, gateway: BillingGateway) -> BillingService:
+    """Build the billing service over a Stripe gateway and the moto directory.
 
     Args:
         tenancy: The test tables and stores.
-        gateway: The fake Stripe.
+        gateway: The Stripe gateway, fake or never configured.
 
     Returns:
-        The lazily held service.
+        The billing service.
     """
-    service = BillingService(
+    return BillingService(
         gateway,
         tenancy.directory,
         CATALOGUE,
         events=DynamoWebhookEventStore(Repository(DIRECTORY_TABLE)),
         audit=RecordingAudit(),
     )
-    return LazyBillingService(lambda: service)
 
 
 @pytest.fixture
@@ -186,7 +185,7 @@ def routes(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy) -> Iterator[Routes
         yield built
 
 
-def _unconfigured() -> BillingService:
+def _unconfigured() -> BillingGateway:
     """Stand in for the builder while the Stripe parameters are absent.
 
     Raises:
@@ -207,7 +206,8 @@ def unconfigured(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy) -> Iterator[
     Yields:
         The routes under test.
     """
-    with _routes(monkeypatch, tenancy, LazyBillingService(_unconfigured), FakeStripeGateway(), CONSOLE_URL) as built:
+    unbuilt = _service(tenancy, LazyStripeGateway(_unconfigured))
+    with _routes(monkeypatch, tenancy, unbuilt, FakeStripeGateway(), CONSOLE_URL) as built:
         yield built
 
 
@@ -344,11 +344,11 @@ def test_a_free_or_unknown_plan_is_refused(routes: Routes, lookup_key: str) -> N
     [
         pytest.param({}, id="missing-plan"),
         pytest.param({"lookup_key": ""}, id="blank-plan"),
-        pytest.param({"lookup_key": PRO_LOOKUP_KEY, "quantity": 5}, id="quantity"),
+        pytest.param({"lookup_key": PRO_LOOKUP_KEY, "seats": 5}, id="unknown-field"),
     ],
 )
 def test_a_malformed_checkout_body_is_refused(routes: Routes, body: dict[str, object]) -> None:
-    """The body names one plan and nothing else; Pro is priced per org, so no quantity."""
+    """The body names one plan and nothing it does not know."""
     response = routes.client_for(OWNER).post(f"{routes.base}/checkout-session", json=body)
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
@@ -456,3 +456,47 @@ def test_the_portal_is_unavailable_without_stripe(unconfigured: Routes) -> None:
 
     assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
     assert response.json()["error_code"] == "billing_unavailable"
+
+
+def test_the_org_routes_live_under_v1_and_the_webhook_does_not(routes: Routes) -> None:
+    """The org routes sit inside the JWT-authorized ``/v1/orgs`` tree; Stripe's webhook stays where it posts."""
+    paths = routes.client_for(OWNER).get("/openapi.json").json()["paths"]
+
+    assert "get" in paths["/v1/orgs/{org_id}/billing"]
+    assert "post" in paths["/v1/orgs/{org_id}/billing/checkout-session"]
+    assert "post" in paths["/v1/orgs/{org_id}/billing/portal-session"]
+    assert "/orgs/{org_id}/billing" not in paths
+    assert "post" in paths["/billing/stripe/webhook"]
+    assert "/v1/billing/stripe/webhook" not in paths
+
+
+def test_the_unprefixed_org_route_is_not_served(routes: Routes) -> None:
+    """Only the ``/v1`` path answers, so no billing route escapes the authorizer."""
+    response = routes.client_for(OWNER).get(f"/orgs/{routes.org_id}/billing")
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+
+
+def test_checkout_without_a_console_creates_no_stripe_customer(
+    monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy
+) -> None:
+    """A Checkout refused for want of a console URL leaves Stripe untouched."""
+    gateway = FakeStripeGateway(prices={PRO_LOOKUP_KEY: PRO_PRICE, PRO_EVALUATIONS_LOOKUP_KEY: EVALUATIONS_PRICE})
+    with _routes(monkeypatch, tenancy, _service(tenancy, gateway), gateway, None) as routes:
+        response = routes.client_for(OWNER).post(f"{routes.base}/checkout-session", json={"lookup_key": PRO_LOOKUP_KEY})
+
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+    assert gateway.customer_creates == 0
+    assert gateway.checkout_sessions == []
+
+
+def test_more_than_one_pro_is_refused_before_stripe(routes: Routes) -> None:
+    """Pro is priced per org, so a Checkout for two is a 422 and touches no Stripe customer."""
+    response = routes.client_for(OWNER).post(
+        f"{routes.base}/checkout-session", json={"lookup_key": PRO_LOOKUP_KEY, "quantity": 2}
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["error_code"] == "invalid_plan"
+    assert routes.gateway.customer_creates == 0
+    assert routes.gateway.checkout_sessions == []
