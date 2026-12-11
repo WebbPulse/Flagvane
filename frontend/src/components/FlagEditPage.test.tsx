@@ -6,7 +6,13 @@ import { clearPolledQueryCache } from '@webbpulse/api-client/react';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { FakeFlagvaneApi, fakeEnvironment, fakeFlag, fakeProject } from '../testing/fake-api';
+import {
+  FAKE_ORG_ID,
+  FakeFlagvaneApi,
+  fakeEnvironment,
+  fakeFlag,
+  fakeProject,
+} from '../testing/fake-api';
 import { renderConsole } from '../testing/render';
 
 afterEach(() => {
@@ -30,7 +36,7 @@ function seeded(): FakeFlagvaneApi {
 describe('FlagEditPage', () => {
   it('saves a new name and tags and returns to the list', async () => {
     const api = seeded();
-    renderConsole(api, '/orgs/org-1/projects/web/flags/new-checkout');
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web/flags/new-checkout`);
 
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Checkout v2' } });
     fireEvent.change(screen.getByLabelText('Tags'), { target: { value: 'payments' } });
@@ -46,7 +52,7 @@ describe('FlagEditPage', () => {
 
   it('archives a flag, which drops it from the list', async () => {
     const api = seeded();
-    renderConsole(api, '/orgs/org-1/projects/web/flags/new-checkout');
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web/flags/new-checkout`);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Archive flag' }));
 
@@ -58,7 +64,7 @@ describe('FlagEditPage', () => {
   });
 
   it('shows the API error when the flag does not exist', async () => {
-    renderConsole(seeded(), '/orgs/org-1/projects/web/flags/missing');
+    renderConsole(seeded(), `/orgs/${FAKE_ORG_ID}/projects/web/flags/missing`);
 
     expect((await screen.findByRole('alert')).textContent).toBeTruthy();
   });

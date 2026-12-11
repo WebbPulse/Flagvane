@@ -15,12 +15,18 @@ class Settings(BaseServiceSettings):
         directory_table: Name of the DynamoDB org directory table: orgs, slugs and the
             user-to-org mirror, read by the service role only.
         sdk_keys_table: Name of the DynamoDB table holding SDK key hashes.
+        identity_enabled: Whether the API serves the console's sign-in under ``/api/auth``.
+            Off until the identity tables, signing keys and ``IDENTITY_*`` variables exist.
+        identity_table_prefix: Prefix of the identity tables, which are named
+            ``<prefix>-<logical name>``.
     """
 
     service_name: str = Field(default="flagvane-api")
     flags_table: str = Field(default="flagvane-local-flags")
     directory_table: str = Field(default="flagvane-local-directory")
     sdk_keys_table: str = Field(default="flagvane-local-sdk-keys")
+    identity_enabled: bool = Field(default=False)
+    identity_table_prefix: str = Field(default="flagvane-local")
 
 
 @lru_cache(maxsize=1)

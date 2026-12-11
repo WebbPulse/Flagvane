@@ -1,10 +1,11 @@
 /**
- * An in-memory management API for component tests: it keeps projects,
- * environments, flags and per-environment configuration, and enforces the
- * version checks the real API does.
+ * An in-memory management API for component tests: it keeps the signed-in
+ * user's orgs, projects, environments, flags and per-environment
+ * configuration, and enforces the version checks the real API does.
  */
 
 import { ApiError } from '@webbpulse/api-client';
+import { parseOrgId, type OrgRole, type OrgSummary } from '@webbpulse/tenancy';
 
 import type { FlagvaneApi } from '../api/flagvane';
 import type { Environment, Flag, FlagEnvironment, Page, Project, Targeting } from '../api/schemas';
@@ -51,6 +52,27 @@ function conflict(): ApiError {
     url: 'fake',
     method: 'PUT',
   });
+}
+
+/** The org id component tests open, a well-formed ULID. */
+export const FAKE_ORG_ID = '01JH0000000000000000000000';
+
+/**
+ * Builds an org summary as `GET /me/orgs` answers it.
+ *
+ * @param orgId - The org's ULID.
+ * @param name - The org's display name.
+ * @param role - The signed-in user's role in it.
+ * @returns The summary.
+ */
+export function fakeOrg(orgId: string, name: string, role: OrgRole = 'owner'): OrgSummary {
+  return {
+    orgId: parseOrgId(orgId),
+    slug: name.toLowerCase().replaceAll(' ', '-'),
+    name,
+    status: 'active',
+    role,
+  };
 }
 
 /** Targeting that serves the default on variation to everyone. */
@@ -119,6 +141,8 @@ export function fakeFlag(project: string, key: string, name: string): Flag {
 
 /** The in-memory API; one org, any number of projects. */
 export class FakeFlagvaneApi implements FlagvaneApi {
+  /** The signed-in user's orgs, in the order the API lists them. */
+  readonly orgs: OrgSummary[] = [];
   /** Projects by key. */
   readonly projects = new Map<string, Project>();
   /** Environments by `project/environment`. */
@@ -199,6 +223,20 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     map.set(key, next);
     return next;
   }
+
+  /**
+   * Adds orgs the signed-in user belongs to.
+   *
+   * @param orgs - The orgs, in listing order.
+   * @returns This API, for chaining.
+   */
+  seedOrgs(...orgs: OrgSummary[]): this {
+    this.orgs.push(...orgs);
+    return this;
+  }
+
+  /** {@inheritDoc FlagvaneApi.listMyOrgs} */
+  listMyOrgs: FlagvaneApi['listMyOrgs'] = () => Promise.resolve([...this.orgs]);
 
   /** {@inheritDoc FlagvaneApi.listProjects} */
   listProjects: FlagvaneApi['listProjects'] = (_org, options) =>

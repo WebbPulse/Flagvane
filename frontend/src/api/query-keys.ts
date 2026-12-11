@@ -8,6 +8,12 @@ import type { QueryKey } from '@webbpulse/api-client';
 /** The query keys, one builder per resource. */
 export const queryKeys = {
   /**
+   * The signed-in user's orgs.
+   *
+   * @returns The key.
+   */
+  myOrgs: (): QueryKey => ['my-orgs'],
+  /**
    * An org's projects.
    *
    * @param org - The org id.

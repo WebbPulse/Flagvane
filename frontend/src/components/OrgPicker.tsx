@@ -1,51 +1,46 @@
 /**
- * The landing page: choose the org whose projects to manage.
+ * The landing page: choose one of the signed-in user's orgs.
  */
 
-import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { errorMessage } from '@webbpulse/api-client';
+import { usePolledQuery } from '@webbpulse/api-client/react';
+import { Link } from 'react-router-dom';
 
+import { useFlagvaneApi } from '../api/context';
+import { queryKeys } from '../api/query-keys';
 import { orgPath } from '../routes';
+import { ErrorList } from './ErrorList';
 
 /**
- * Renders a form taking an org id and opens that org's projects.
+ * Renders the user's orgs as links to their projects.
  *
  * @returns The page.
  */
 export function OrgPicker() {
-  const navigate = useNavigate();
-  const [org, setOrg] = useState('');
-
-  /**
-   * Opens the entered org.
-   *
-   * @param event - The form submission.
-   */
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const trimmed = org.trim();
-    if (trimmed !== '') {
-      void navigate(orgPath(trimmed));
-    }
-  };
+  const api = useFlagvaneApi();
+  const orgs = usePolledQuery(({ signal }) => api.listMyOrgs({ signal }), {
+    queryKey: queryKeys.myOrgs(),
+  });
 
   return (
     <section>
       <h2>Choose an organization</h2>
-      <form onSubmit={submit}>
-        <label>
-          Organization ID
-          <input
-            name="org"
-            required
-            value={org}
-            onChange={(event) => {
-              setOrg(event.target.value);
-            }}
-          />
-        </label>
-        <button type="submit">Open</button>
-      </form>
+      <ErrorList
+        messages={
+          orgs.error === null
+            ? []
+            : [errorMessage(orgs.error, 'Your organizations could not be loaded.')]
+        }
+      />
+      {orgs.isLoading ? <p>Loading organizations…</p> : null}
+      {orgs.data?.length === 0 ? <p>You are not a member of any organization yet.</p> : null}
+      <ul>
+        {orgs.data?.map((org) => (
+          <li key={org.orgId}>
+            <Link to={orgPath(org.orgId)}>{org.name}</Link>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

@@ -1,16 +1,16 @@
 /**
- * Browser entry point: builds the API client and mounts the console into the
- * root element.
+ * Browser entry point: builds the session and API clients and mounts the
+ * console into the root element.
  */
 
 import { createApiClient } from '@webbpulse/api-client';
+import { createAuthClient } from '@webbpulse/auth';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 
 import { createFlagvaneApi } from './api/flagvane';
 import { App } from './App';
-import { createStaticTokenProvider } from './auth/token-provider';
 import { loadConsoleConfig } from './config';
 
 const container = document.getElementById('root');
@@ -19,10 +19,11 @@ if (container === null) {
 }
 
 const config = loadConsoleConfig(import.meta.env);
+const auth = createAuthClient<never>({ baseUrl: config.apiBaseUrl });
 const api = createFlagvaneApi(
   createApiClient({
     baseUrl: config.apiBaseUrl,
-    auth: createStaticTokenProvider(),
+    auth,
     probePath: '/health',
   }),
 );
@@ -30,7 +31,7 @@ const api = createFlagvaneApi(
 createRoot(container).render(
   <StrictMode>
     <BrowserRouter>
-      <App api={api} />
+      <App api={api} auth={auth} />
     </BrowserRouter>
   </StrictMode>,
 );
