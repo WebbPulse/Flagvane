@@ -19,6 +19,8 @@ class Settings(BaseServiceSettings):
             Off until the identity tables, signing keys and ``IDENTITY_*`` variables exist.
         identity_table_prefix: Prefix of the identity tables, which are named
             ``<prefix>-<logical name>``.
+        snapshot_bucket: Name of the S3 bucket config snapshots are published to, or ``None``
+            to skip publishing until the bucket exists.
     """
 
     service_name: str = Field(default="flagvane-api")
@@ -27,6 +29,7 @@ class Settings(BaseServiceSettings):
     sdk_keys_table: str = Field(default="flagvane-local-sdk-keys")
     identity_enabled: bool = Field(default=False)
     identity_table_prefix: str = Field(default="flagvane-local")
+    snapshot_bucket: str | None = Field(default=None)
 
 
 @lru_cache(maxsize=1)
