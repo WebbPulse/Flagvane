@@ -4,6 +4,7 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { useMutationWithRefetch, usePolledQuery } from '@webbpulse/api-client/react';
+import { Switch } from '@webbpulse/ui';
 
 import { useFlagvaneApi } from '../api/context';
 import { queryKeys } from '../api/query-keys';
@@ -65,15 +66,13 @@ export function FlagToggle({
 
   return (
     <>
-      <input
-        type="checkbox"
-        role="switch"
+      <Switch
         aria-label={`${flagName} in ${environmentName}`}
         checked={config.data?.on ?? false}
         disabled={config.data === null || change.isMutating}
-        onChange={(event) => {
+        onCheckedChange={(on) => {
           if (config.data !== null) {
-            change.mutate(config.data, event.target.checked).catch(() => undefined);
+            change.mutate(config.data, on).catch(() => undefined);
           }
         }}
       />

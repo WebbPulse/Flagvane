@@ -38,13 +38,23 @@ function seeded(): FakeFlagvaneApi {
 }
 
 /**
+ * Reads whether a switch is on.
+ *
+ * @param toggle - The switch.
+ * @returns Whether it is checked.
+ */
+function isOn(toggle: HTMLElement): boolean {
+  return toggle.getAttribute('aria-checked') === 'true';
+}
+
+/**
  * Finds a switch by its accessible name once it has loaded.
  *
  * @param name - The switch's label.
  * @returns The switch.
  */
-async function loadedSwitch(name: string): Promise<HTMLInputElement> {
-  const toggle = await screen.findByRole<HTMLInputElement>('switch', { name });
+async function loadedSwitch(name: string): Promise<HTMLButtonElement> {
+  const toggle = await screen.findByRole<HTMLButtonElement>('switch', { name });
   await waitFor(() => {
     expect(toggle.disabled).toBe(false);
   });
@@ -57,8 +67,8 @@ describe('FlagList', () => {
 
     expect(await screen.findByRole('columnheader', { name: 'Staging' })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Production' })).toBeTruthy();
-    expect((await loadedSwitch('New checkout in Staging')).checked).toBe(false);
-    expect((await loadedSwitch('New checkout in Production')).checked).toBe(false);
+    expect(isOn(await loadedSwitch('New checkout in Staging'))).toBe(false);
+    expect(isOn(await loadedSwitch('New checkout in Production'))).toBe(false);
   });
 
   it('turns a flag on in one environment and keeps its targeting', async () => {
@@ -69,19 +79,14 @@ describe('FlagList', () => {
     fireEvent.click(await loadedSwitch('New checkout in Production'));
 
     await waitFor(() => {
-      expect(
-        screen.getByRole<HTMLInputElement>('switch', { name: 'New checkout in Production' })
-          .checked,
-      ).toBe(true);
+      expect(isOn(screen.getByRole('switch', { name: 'New checkout in Production' }))).toBe(true);
     });
     expect(put).toHaveBeenCalledWith(FAKE_ORG_ID, 'web', 'new-checkout', 'production', {
       version: 0,
       on: true,
       targeting: DEFAULT_TARGETING,
     });
-    expect(
-      screen.getByRole<HTMLInputElement>('switch', { name: 'New checkout in Staging' }).checked,
-    ).toBe(false);
+    expect(isOn(screen.getByRole('switch', { name: 'New checkout in Staging' }))).toBe(false);
   });
 
   it('turns an on flag off', async () => {
@@ -94,7 +99,7 @@ describe('FlagList', () => {
     renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
 
     const toggle = await loadedSwitch('New checkout in Staging');
-    expect(toggle.checked).toBe(true);
+    expect(isOn(toggle)).toBe(true);
     fireEvent.click(toggle);
 
     await waitFor(() => {
@@ -112,9 +117,7 @@ describe('FlagList', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(
       'New checkout could not be changed in Staging.',
     );
-    expect(
-      screen.getByRole<HTMLInputElement>('switch', { name: 'New checkout in Staging' }).checked,
-    ).toBe(false);
+    expect(isOn(screen.getByRole('switch', { name: 'New checkout in Staging' }))).toBe(false);
   });
 
   it('says when the project has no flags', async () => {

@@ -31,7 +31,7 @@ describe('OrgPicker', () => {
     api.listMyOrgs = () => new Promise<never>(() => undefined);
     renderConsole(api, '/');
 
-    expect(await screen.findByText('Loading organizations…')).toBeTruthy();
+    expect(await screen.findByText('Loading organizations')).toBeTruthy();
     expect(screen.queryByRole('form', { name: 'Create organization' })).toBeNull();
     expect(screen.queryByText(/not a member of any organization/)).toBeNull();
   });

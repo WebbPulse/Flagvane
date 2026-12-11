@@ -4,6 +4,7 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { useMutationWithRefetch, usePolledQuery } from '@webbpulse/api-client/react';
+import { Button, Spinner } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -96,17 +97,24 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
         </p>
         <FlagFields values={fields} onChange={setFields} />
         <ErrorList messages={failures} />
-        <button type="submit" disabled={busy}>
+        <Button type="submit" disabled={busy} loading={save.isMutating}>
           Save changes
-        </button>
-        <Link to={projectPath(org, project)}>Cancel</Link>
+        </Button>
+        <Button asChild variant="ghost">
+          <Link to={projectPath(org, project)}>Cancel</Link>
+        </Button>
       </form>
       {flag.archived ? (
         <p>This flag is archived.</p>
       ) : (
-        <button type="button" onClick={archiveFlag} disabled={busy}>
+        <Button
+          variant="destructive-outline"
+          onClick={archiveFlag}
+          disabled={busy}
+          loading={archive.isMutating}
+        >
           Archive flag
-        </button>
+        </Button>
       )}
     </>
   );
@@ -134,7 +142,7 @@ export function FlagEditPage() {
           flag.error === null ? [] : [errorMessage(flag.error, 'The flag could not be loaded.')]
         }
       />
-      {flag.isLoading ? <p>Loading flag…</p> : null}
+      {flag.isLoading ? <Spinner label="Loading flag" /> : null}
       {flag.data === null ? null : (
         <FlagEditForm key={flag.data.version} org={org} project={project} flag={flag.data} />
       )}

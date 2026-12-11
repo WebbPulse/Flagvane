@@ -4,6 +4,7 @@
  */
 
 import { useAuth } from '@webbpulse/auth/react';
+import { Button, Field, Input } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
@@ -60,35 +61,39 @@ export function SignInPage() {
       {justVerified ? <p role="status">{EMAIL_VERIFIED}</p> : null}
       <ErrorList messages={problem === null ? [] : [problem]} />
       <form onSubmit={submit}>
-        <label>
-          Email
-          <input
-            name="email"
-            type="email"
-            autoComplete="username"
-            required
-            value={email}
-            onChange={(event) => {
-              setEmail(event.target.value);
-            }}
-          />
-        </label>
-        <label>
-          Password
-          <input
-            name="password"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(event) => {
-              setPassword(event.target.value);
-            }}
-          />
-        </label>
-        <button type="submit" disabled={isBusy}>
+        <Field label="Email">
+          {(control) => (
+            <Input
+              {...control}
+              name="email"
+              type="email"
+              autoComplete="username"
+              required
+              value={email}
+              onChange={(event) => {
+                setEmail(event.target.value);
+              }}
+            />
+          )}
+        </Field>
+        <Field label="Password">
+          {(control) => (
+            <Input
+              {...control}
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(event) => {
+                setPassword(event.target.value);
+              }}
+            />
+          )}
+        </Field>
+        <Button type="submit" loading={isBusy}>
           Sign in
-        </button>
+        </Button>
       </form>
       <p>
         New to Flagvane? <Link to={REGISTER_PATH}>Create an account</Link>

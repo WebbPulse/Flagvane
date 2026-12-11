@@ -4,6 +4,7 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { useMutationWithRefetch } from '@webbpulse/api-client/react';
+import { Button, Field, Input } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -61,36 +62,40 @@ export function OrgCreateForm() {
   return (
     <form onSubmit={submit} noValidate aria-label="Create organization">
       <h3>Create organization</h3>
-      <label>
-        Name
-        <input
-          name="name"
-          required
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-            if (!slugEdited) {
-              setSlug(slugFromName(event.target.value));
-            }
-          }}
-        />
-      </label>
-      <label>
-        Slug
-        <input
-          name="slug"
-          required
-          value={slug}
-          onChange={(event) => {
-            setSlug(event.target.value);
-            setSlugEdited(true);
-          }}
-        />
-      </label>
+      <Field label="Name">
+        {(control) => (
+          <Input
+            {...control}
+            name="name"
+            required
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value);
+              if (!slugEdited) {
+                setSlug(slugFromName(event.target.value));
+              }
+            }}
+          />
+        )}
+      </Field>
+      <Field label="Slug">
+        {(control) => (
+          <Input
+            {...control}
+            name="slug"
+            required
+            value={slug}
+            onChange={(event) => {
+              setSlug(event.target.value);
+              setSlugEdited(true);
+            }}
+          />
+        )}
+      </Field>
       <ErrorList messages={failures} />
-      <button type="submit" disabled={create.isMutating}>
+      <Button type="submit" loading={create.isMutating}>
         Create organization
-      </button>
+      </Button>
     </form>
   );
 }

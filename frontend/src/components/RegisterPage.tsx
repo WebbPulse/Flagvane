@@ -5,6 +5,7 @@
 
 import { ApiError, getWebbPulseError } from '@webbpulse/api-client';
 import { useAuth, useAuthClient } from '@webbpulse/auth/react';
+import { Button, Field, Input } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -102,35 +103,39 @@ export function RegisterPage() {
       <h2>Create an account</h2>
       <ErrorList messages={problem === null ? [] : [problem]} />
       <form onSubmit={submit}>
-        <label>
-          Email
-          <input
-            name="email"
-            type="email"
-            autoComplete="email"
-            required
-            value={email}
-            onChange={(event) => {
-              setEmail(event.target.value);
-            }}
-          />
-        </label>
-        <label>
-          Password
-          <input
-            name="password"
-            type="password"
-            autoComplete="new-password"
-            required
-            value={password}
-            onChange={(event) => {
-              setPassword(event.target.value);
-            }}
-          />
-        </label>
-        <button type="submit" disabled={isBusy || submitting}>
+        <Field label="Email">
+          {(control) => (
+            <Input
+              {...control}
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(event) => {
+                setEmail(event.target.value);
+              }}
+            />
+          )}
+        </Field>
+        <Field label="Password">
+          {(control) => (
+            <Input
+              {...control}
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              required
+              value={password}
+              onChange={(event) => {
+                setPassword(event.target.value);
+              }}
+            />
+          )}
+        </Field>
+        <Button type="submit" loading={isBusy || submitting}>
           Create account
-        </button>
+        </Button>
       </form>
       <p>
         Already have an account? <Link to={SIGN_IN_PATH}>Sign in</Link>

@@ -4,6 +4,7 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { usePolledQuery } from '@webbpulse/api-client/react';
+import { Spinner } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
@@ -42,7 +43,7 @@ export function ProjectPicker() {
             : [errorMessage(projects.error, 'The projects could not be loaded.')]
         }
       />
-      {projects.isLoading ? <p>Loading projects…</p> : null}
+      {projects.isLoading ? <Spinner label="Loading projects" /> : null}
       {projects.data?.length === 0 ? <p>This organization has no projects yet.</p> : null}
       <ul>
         {projects.data?.map((project) => (

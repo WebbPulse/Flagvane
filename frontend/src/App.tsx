@@ -5,6 +5,7 @@
 
 import { RequireAuth, RequireGuest } from '@webbpulse/auth/react-router';
 import { AuthProvider, type AnyAuthClient } from '@webbpulse/auth/react';
+import { Spinner } from '@webbpulse/ui';
 import { Route, Routes } from 'react-router-dom';
 
 import { FlagvaneApiContext } from './api/context';
@@ -42,7 +43,7 @@ function assignLocation(url: string): void {
 }
 
 /** Shown while the session settles. */
-const SESSION_LOADING = <p>Loading…</p>;
+const SESSION_LOADING = <Spinner label="Loading" />;
 
 /**
  * Renders the console's routes inside the shell. Every page but sign-in,
