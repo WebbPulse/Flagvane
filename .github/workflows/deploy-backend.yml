@@ -48,7 +48,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@df9096f9248b2274743485f03e247f76565e09ca # main
     with:
       environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
       artifact-name: flagvane-api
@@ -56,7 +56,7 @@ jobs:
         backend/app
         backend/run.sh
       handler: run.sh
-      import-target: app.main
+      import-targets: app.entrypoint
       lockfile: backend/uv.lock
       seed-bootstrap-key: lambda/flagvane-api/bootstrap.zip
       aws-region: us-west-2
@@ -126,7 +126,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@df9096f9248b2274743485f03e247f76565e09ca # main
     with:
       environment: ${{ needs.lambda-api-gate.outputs.environment }}
       s3-bucket: ${{ needs.zip.outputs.s3-bucket }}
@@ -134,62 +134,6 @@ jobs:
       s3-object-version: ${{ needs.zip.outputs.s3-object-version }}
       source-code-hash: ${{ needs.zip.outputs.source-code-hash }}
       deploy-targets: ${{ needs.lambda-api-gate.outputs.deploy-targets }}
+      smoke-invoke-function: ${{ needs.lambda-api-gate.outputs.api-function }}
+      smoke-invoke-path: /health
       aws-region: us-west-2
-
-  lambda-api-smoke:
-    name: Smoke the API live alias with GET /health
-    needs: [lambda-api-gate, lambda-api-deploy]
-    if: contains(fromJSON(needs.lambda-api-deploy.outputs.deployed-functions || '[]'), needs.lambda-api-gate.outputs.api-function)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    environment: ${{ needs.lambda-api-gate.outputs.environment }}
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Configure AWS credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: us-west-2
-
-      - name: Invoke the live alias with GET /health
-        env:
-          FUNCTION_NAME: ${{ needs.lambda-api-gate.outputs.api-function }}
-          ALIAS: live
-          SMOKE_USER_AGENT: flagvane-deploy-smoke
-        run: |
-          set -euo pipefail
-          WORK_DIR=$(mktemp -d)
-          jq -n --arg agent "$SMOKE_USER_AGENT" '{
-            version: "2.0", routeKey: "$default", rawPath: "/health", rawQueryString: "",
-            headers: {accept: "application/json", host: "smoke.invoke.local", "user-agent": $agent},
-            requestContext: {
-              accountId: "anonymous", apiId: "smoke", domainName: "smoke.invoke.local",
-              http: {method: "GET", path: "/health", protocol: "HTTP/1.1", sourceIp: "127.0.0.1", userAgent: $agent},
-              requestId: "smoke", routeKey: "$default", stage: "$default",
-              time: "01/Jan/2026:00:00:00 +0000", timeEpoch: 1767225600000
-            },
-            isBase64Encoded: false
-          }' > "$WORK_DIR/event.json"
-          INVOKE_ERR="$WORK_DIR/invoke.err"
-          STATUS=""
-          for ATTEMPT in 1 2 3; do
-            if aws lambda invoke --function-name "$FUNCTION_NAME" --qualifier "$ALIAS" \
-                --cli-binary-format raw-in-base64-out --payload "file://$WORK_DIR/event.json" \
-                --cli-read-timeout 60 "$WORK_DIR/response.json" > /dev/null 2> "$INVOKE_ERR"; then
-              STATUS=$(jq -r '.statusCode // "missing"' "$WORK_DIR/response.json" 2> /dev/null || echo unparseable)
-              if [ "$STATUS" = "200" ]; then
-                echo "${FUNCTION_NAME}:${ALIAS} answered GET /health with 200 on attempt ${ATTEMPT}."
-                exit 0
-              fi
-            else
-              STATUS="invoke failed: $(tail -n 1 "$INVOKE_ERR")"
-            fi
-            echo "${FUNCTION_NAME}:${ALIAS} answered '${STATUS}' on attempt ${ATTEMPT} of 3."
-            if [ "$ATTEMPT" -lt 3 ]; then
-              sleep 5
-            fi
-          done
-          echo "::error::${FUNCTION_NAME}:${ALIAS} did not answer GET /health with 200. The alias has already moved; the lambda-api-deploy job summary has the rollback commands."
-          exit 1
