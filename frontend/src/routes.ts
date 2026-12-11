@@ -2,10 +2,26 @@
  * The console's URL scheme and the hook reading its parameters.
  */
 
+import { VERIFY_EMAIL_PATH } from '@webbpulse/auth';
 import { useParams } from 'react-router-dom';
 
 /** The sign-in page's path. */
 export const SIGN_IN_PATH = '/login';
+
+/** The registration page's path. */
+export const REGISTER_PATH = '/register';
+
+/** The query parameter the sign-in page reads to say an address was just verified. */
+export const VERIFIED_PARAM = 'verified';
+
+/** The sign-in page's path, saying the visitor's email address was just verified. */
+export const SIGN_IN_AFTER_VERIFY_PATH = `${SIGN_IN_PATH}?${VERIFIED_PARAM}=1`;
+
+/**
+ * The path a verification email links to, as the identity routes build it from
+ * the console's base URL.
+ */
+export { VERIFY_EMAIL_PATH };
 
 /**
  * The path of an org's project picker.

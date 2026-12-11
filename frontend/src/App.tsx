@@ -16,8 +16,10 @@ import { Layout } from './components/Layout';
 import { OrgPicker } from './components/OrgPicker';
 import { OrgRoute } from './components/OrgRoute';
 import { ProjectPicker } from './components/ProjectPicker';
+import { RegisterPage } from './components/RegisterPage';
 import { SignInPage } from './components/SignInPage';
-import { SIGN_IN_PATH } from './routes';
+import { VerifyEmailPage } from './components/VerifyEmailPage';
+import { REGISTER_PATH, SIGN_IN_PATH, VERIFY_EMAIL_PATH } from './routes';
 
 /** Props of {@link App}. */
 export interface AppProps {
@@ -31,8 +33,8 @@ export interface AppProps {
 const SESSION_LOADING = <p>Loading…</p>;
 
 /**
- * Renders the console's routes inside the shell. Every page but sign-in needs
- * a session; a visitor without one, or whose session ends, is sent to sign-in
+ * Renders the console's routes inside the shell. Every page but sign-in,
+ * registration and email verification needs a session; a visitor without one, or whose session ends, is sent to sign-in
  * and returned afterwards. The caller supplies the router.
  *
  * @param props - The API and session clients.
@@ -57,6 +59,20 @@ export function App({ api, auth }: AppProps) {
                 </RequireGuest>
               }
             />
+            <Route
+              path={REGISTER_PATH}
+              element={
+                <RequireGuest
+                  home="/"
+                  signInPath={SIGN_IN_PATH}
+                  identityOrigin=""
+                  fallback={SESSION_LOADING}
+                >
+                  <RegisterPage />
+                </RequireGuest>
+              }
+            />
+            <Route path={VERIFY_EMAIL_PATH} element={<VerifyEmailPage />} />
             <Route element={<RequireAuth signInPath={SIGN_IN_PATH} fallback={SESSION_LOADING} />}>
               <Route index element={<OrgPicker />} />
               <Route path="orgs/:org" element={<OrgRoute />}>

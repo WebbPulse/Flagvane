@@ -5,7 +5,9 @@
 
 import { useAuth } from '@webbpulse/auth/react';
 import { useState, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 
+import { REGISTER_PATH, VERIFIED_PARAM } from '../routes';
 import { ErrorList } from './ErrorList';
 
 /** Shown for any refused sign-in, so the page never says which field was wrong. */
@@ -14,6 +16,9 @@ export const SIGN_IN_FAILED = 'Sign-in failed. Check your email and password and
 /** Shown when the account needs a second factor, which the console cannot collect yet. */
 export const SECOND_FACTOR_UNSUPPORTED =
   'This account needs a second sign-in step, which the console does not support yet.';
+
+/** Shown when the visitor arrives from a verification link that went through. */
+export const EMAIL_VERIFIED = 'Your email address is verified. Sign in to continue.';
 
 /**
  * Renders the sign-in form. A successful sign-in leaves the page through the
@@ -26,6 +31,8 @@ export function SignInPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const justVerified = searchParams.has(VERIFIED_PARAM);
 
   /**
    * Signs in with the entered credentials.
@@ -50,6 +57,7 @@ export function SignInPage() {
   return (
     <section>
       <h2>Sign in</h2>
+      {justVerified ? <p role="status">{EMAIL_VERIFIED}</p> : null}
       <ErrorList messages={problem === null ? [] : [problem]} />
       <form onSubmit={submit}>
         <label>
@@ -82,6 +90,9 @@ export function SignInPage() {
           Sign in
         </button>
       </form>
+      <p>
+        New to Flagvane? <Link to={REGISTER_PATH}>Create an account</Link>
+      </p>
     </section>
   );
 }
