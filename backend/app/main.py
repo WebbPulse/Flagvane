@@ -14,6 +14,7 @@ from webbpulse.tenancy.store import DynamoOrgDirectory, OrgDirectory, OrgScopedR
 
 from app.billing import BILLING_EXCEPTIONS, BILLING_STATE, LazyBillingService, billing_router, default_billing
 from app.config import get_settings
+from app.evaluate_routes import evaluate_router
 from app.evaluation import FlagEvaluator
 from app.identity import build_identity_router
 from app.me_routes import me_router
@@ -111,6 +112,10 @@ def create_app(
 
     application.include_router(
         router,
+        dependencies=[Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))],
+    )
+    application.include_router(
+        evaluate_router,
         dependencies=[Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))],
     )
     application.include_router(sdk_router)
