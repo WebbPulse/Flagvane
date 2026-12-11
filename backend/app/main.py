@@ -4,6 +4,7 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel
+from webbpulse.billing.fastapi import require_writable
 from webbpulse.billing.stripe import BillingDirectory, BillingService
 from webbpulse.dynamodb import InvalidStartKey, Repository
 from webbpulse.http import ErrorSpec, ExceptionMap
@@ -34,7 +35,6 @@ from app.routes import CLAIMS_STATE, SDK_KEYS_STATE, STORE_STATE, build_claims_d
 from app.sdk_keys import SdkKeyService
 from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
 from app.store import AlreadyExistsError, ArchivedError, FlagStore, NotFoundError, VersionConflictError
-from app.write_guard import management_context_dependency
 
 API_VERSION = "1.0.0"
 
@@ -141,11 +141,10 @@ def create_app(  # noqa: PLR0913, PLR0917
         return Health(status="ok", service=settings.service_name, environment=settings.environment)
 
     resolved_billing = billing or build_billing_service(settings, resolved_directory)
-    org_context = Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))
-    management_context = Depends(
-        management_context_dependency(resolved_directory, resolved_billing, claims_dependency=caller_claims)
-    )
-    application.include_router(router, dependencies=[management_context])
+    shared_context = org_context_dependency(resolved_directory, claims_dependency=caller_claims)
+    org_context = Depends(shared_context)
+    writable_context = Depends(require_writable(resolved_billing, context_dependency=shared_context))
+    application.include_router(router, dependencies=[writable_context])
     application.include_router(build_billing_router(resolved_billing, settings))
     application.include_router(evaluate_router, dependencies=[org_context])
     if resolved_keyring is not None:
