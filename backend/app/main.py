@@ -1,5 +1,6 @@
 """The Flagvane FastAPI application: health, sign-in, org creation, billing, the management API and the SDK routes."""
 
+from functools import cache
 from typing import Literal
 
 from fastapi import Depends, FastAPI
@@ -159,4 +160,31 @@ def create_app(  # noqa: PLR0913, PLR0917
     return application
 
 
-app = create_app()
+@cache
+def default_app() -> FastAPI:
+    """Build the process's application once, on first use rather than at import.
+
+    Returns:
+        The application ``create_app`` builds from the environment.
+    """
+    return create_app()
+
+
+def __getattr__(name: str) -> FastAPI:
+    """Answer ``app`` with the default application, so ``uvicorn app.main:app`` still serves it.
+
+    Importing this module builds nothing; the Lambda entrypoint builds its application once.
+
+    Args:
+        name: The module attribute asked for.
+
+    Returns:
+        The default application when ``name`` is ``app``.
+
+    Raises:
+        AttributeError: For any other name.
+    """
+    if name == "app":
+        return default_app()
+    msg = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(msg)
