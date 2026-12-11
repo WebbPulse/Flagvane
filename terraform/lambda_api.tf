@@ -85,8 +85,9 @@ module "lambda_api" {
     DIRECTORY_TABLE = module.dynamodb.table_names["directory"]
     SDK_KEYS_TABLE  = module.dynamodb.table_names["sdk_keys"]
 
-    SNAPSHOT_BUCKET  = module.snapshots_bucket.bucket
-    SNAPSHOT_CDN_URL = "https://${aws_cloudfront_distribution.snapshots.domain_name}"
+    SNAPSHOT_BUCKET          = module.snapshots_bucket.bucket
+    SNAPSHOT_CDN_URL         = "https://${aws_cloudfront_distribution.snapshots.domain_name}"
+    SNAPSHOT_DISTRIBUTION_ID = aws_cloudfront_distribution.snapshots.id
 
     STRIPE_API_KEY_PARAMETER        = local.stripe_api_key_parameter_name
     STRIPE_WEBHOOK_SECRET_PARAMETER = local.stripe_webhook_secret_parameter_name
