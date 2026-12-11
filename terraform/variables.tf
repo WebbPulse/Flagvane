@@ -71,7 +71,7 @@ variable "stripe_api_key" {
 }
 
 variable "stripe_webhook_url" {
-  description = "https URL Stripe posts billing events to. Null registers the API's function URL plus the shared /billing/stripe/webhook route, which needs lambda_api_bootstrap_artifact set."
+  description = "https URL Stripe posts billing events to. Null registers the API's HTTP API URL plus the shared /billing/stripe/webhook route, which needs lambda_api_bootstrap_artifact set."
   type        = string
   default     = null
 
@@ -109,5 +109,16 @@ variable "stripe_pricing" {
   validation {
     condition     = var.stripe_pricing.pro_included_evaluations >= 1 && var.stripe_pricing.free_seats >= 1
     error_message = "pro_included_evaluations and free_seats must be at least 1."
+  }
+}
+
+variable "identity_issuer" {
+  description = "Issuer of the access tokens the HTTP API's JWT authorizer verifies on /v1/orgs routes, byte for byte the iss claim, https and without a trailing slash. API Gateway fetches <issuer>/.well-known/openid-configuration when it creates the authorizer, so set this only once that issuer serves discovery. Null creates no authorizer: /v1/orgs routes then reach the app, whose claims dependency refuses every request with 401 because no authorizer verified a token."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.identity_issuer == null || can(regex("^https://[^/]+(/.*[^/])?$", var.identity_issuer))
+    error_message = "identity_issuer must be an https URL without a trailing slash, or null."
   }
 }

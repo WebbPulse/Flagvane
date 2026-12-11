@@ -104,37 +104,6 @@ module "lambda_api" {
   system_log_level      = "INFO"
 }
 
-resource "aws_lambda_function_url" "api" {
-  count = local.lambda_api_count
-
-  function_name      = module.lambda_api[0].function_name
-  qualifier          = module.lambda_api[0].alias_name
-  authorization_type = "NONE"
-  invoke_mode        = "BUFFERED"
-}
-
-resource "aws_lambda_permission" "api_function_url" {
-  count = local.lambda_api_count
-
-  statement_id           = "AllowPublicFunctionUrlInvoke"
-  action                 = "lambda:InvokeFunctionUrl"
-  function_name          = module.lambda_api[0].function_name
-  qualifier              = module.lambda_api[0].alias_name
-  principal              = "*"
-  function_url_auth_type = "NONE"
-}
-
-resource "aws_lambda_permission" "api_function_url_invoke" {
-  count = local.lambda_api_count
-
-  statement_id             = "AllowPublicInvokeThroughFunctionUrl"
-  action                   = "lambda:InvokeFunction"
-  function_name            = module.lambda_api[0].function_name
-  qualifier                = module.lambda_api[0].alias_name
-  principal                = "*"
-  invoked_via_function_url = true
-}
-
 data "aws_iam_policy_document" "lambda_api_deploy" {
   count = local.lambda_api_count
 

@@ -4,7 +4,7 @@ locals {
   stripe_billing_count = var.stripe_billing_enabled ? 1 : 0
 
   stripe_webhook_url = var.stripe_webhook_url != null ? var.stripe_webhook_url : try(
-    "${trimsuffix(aws_lambda_function_url.api[0].function_url, "/")}/billing/stripe/webhook",
+    "${module.api[0].api_url}/billing/stripe/webhook",
     null,
   )
 
