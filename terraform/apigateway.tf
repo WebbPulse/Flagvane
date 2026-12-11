@@ -24,12 +24,15 @@ module "api" {
   routes = {
     "ANY /v1/orgs"          = local.management_route
     "ANY /v1/orgs/{proxy+}" = local.management_route
+    "ANY /me/{proxy+}"      = local.management_route
   }
 
-  identity_jwt = var.identity_issuer == null ? null : {
-    issuer   = var.identity_issuer
+  identity_jwt = var.identity_jwt_enabled ? {
+    issuer   = local.identity_issuer
     audience = local.identity_audience
-  }
+  } : null
+
+  identity_jwt_depends_on = [module.lambda_api, module.identity, aws_iam_role_policy.lambda_api_identity]
 
   access_log_retention_days = var.log_retention_days
 

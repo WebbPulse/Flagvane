@@ -113,12 +113,42 @@ variable "stripe_pricing" {
 }
 
 variable "identity_issuer" {
-  description = "Issuer of the access tokens the HTTP API's JWT authorizer verifies on /v1/orgs routes, byte for byte the iss claim, https and without a trailing slash. API Gateway fetches <issuer>/.well-known/openid-configuration when it creates the authorizer, so set this only once that issuer serves discovery. Null creates no authorizer: /v1/orgs routes then reach the app, whose claims dependency refuses every request with 401 because no authorizer verified a token."
+  description = "Override for the identity issuer, byte for byte the iss claim, https and without a trailing slash. Null, the default, derives it from the HTTP API's own endpoint as https://<api host>/api/auth, where the Flagvane API serves the issuer; set it only once a custom API domain serves /api/auth. The same string is IDENTITY_ISSUER on the function and the JWT authorizer's issuer."
   type        = string
   default     = null
 
   validation {
     condition     = var.identity_issuer == null || can(regex("^https://[^/]+(/.*[^/])?$", var.identity_issuer))
     error_message = "identity_issuer must be an https URL without a trailing slash, or null."
+  }
+}
+
+variable "identity_jwt_enabled" {
+  description = "Whether the HTTP API's JWT authorizer guards /v1/orgs and /me routes. API Gateway fetches <issuer>/.well-known/openid-configuration during CreateAuthorizer, so the authorizer is ordered after the function, identity module and role policy it needs. Set false only to get past an apply whose CreateAuthorizer raced the first deploy, then set it back; while false those routes reach the app, whose claims dependency refuses every request with 401."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "email_from" {
+  description = "Sender address of the identity emails: verification, password reset and change notices. Flagvane has no sending domain yet, so it is verified in SES as a single address identity; SES mails a confirmation link to it on the first apply, and sending fails until that link is opened."
+  type        = string
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.email_from))
+    error_message = "email_from must be a single email address such as flagvane@webbpulse.com."
+  }
+}
+
+variable "ses_verified_recipients" {
+  description = "Addresses verified as SES recipient identities, so the account can mail them while SES is still in the sandbox. Each receives a confirmation link on the first apply. Leave empty once the account has SES production access."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for address in var.ses_verified_recipients : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", address))])
+    error_message = "Every ses_verified_recipients entry must be a single email address."
   }
 }
