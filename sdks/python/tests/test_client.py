@@ -274,15 +274,15 @@ def test_follows_the_named_cdn_copy_without_the_sdk_key(server: ConfigServer) ->
     """After the config service names a CDN URL, polls read it without the key and revalidate to 304."""
     server.cdn_path = CDN_PATH
     with FlagvaneClient(SDK_KEY, base_url=server.base_url, poll_interval=FAST_POLL) as client:
-        wait_for(lambda: len(server.statuses()) >= 4)  # noqa: PLR2004
+        wait_for(lambda: len(server.statuses()) >= 4)
         assert client.bool_value("new-checkout", default=False, context={"targetingKey": "user-in"})
     first, cdn_first, cdn_second = server.requests[0], server.requests[1], server.requests[2]
     assert first.path == "/v1/config"
     assert cdn_first.path == CDN_PATH
     assert "authorization" not in cdn_first.headers
-    assert cdn_first.status == 200  # noqa: PLR2004
+    assert cdn_first.status == 200
     assert cdn_second.headers["if-none-match"].startswith('"cdn-')
-    assert cdn_second.status == 304  # noqa: PLR2004
+    assert cdn_second.status == 304
 
 
 def test_a_failing_cdn_falls_back_to_the_config_service_in_the_same_poll(server: ConfigServer) -> None:
@@ -291,7 +291,7 @@ def test_a_failing_cdn_falls_back_to_the_config_service_in_the_same_poll(server:
     with FlagvaneClient(SDK_KEY, base_url=server.base_url, poll_interval=FAST_POLL) as client:
         wait_for(lambda: CDN_PATH in [request.path for request in server.requests])
         server.cdn_status = 403
-        wait_for(lambda: 403 in server.statuses())  # noqa: PLR2004
+        wait_for(lambda: 403 in server.statuses())
         failed = server.statuses().index(403)
         wait_for(lambda: len(server.requests) > failed + 1)
         fallback = server.requests[failed + 1]
@@ -306,7 +306,7 @@ def test_an_unreachable_cdn_falls_back_to_the_config_service(server: ConfigServe
     server.cdn_base = closed_port_url()
     with FlagvaneClient(SDK_KEY, base_url=server.base_url, poll_interval=FAST_POLL) as client:
         assert client.wait_until_ready(WAIT)
-        wait_for(lambda: len(server.statuses()) >= 3)  # noqa: PLR2004
+        wait_for(lambda: len(server.statuses()) >= 3)
         assert client.ready
     assert {request.path for request in server.requests} == {"/v1/config"}
     assert server.statuses()[1:3] == [304, 304]

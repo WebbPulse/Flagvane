@@ -136,7 +136,7 @@ def test_reads_the_named_cdn_copy_and_falls_back_on_failure(server: ConfigServer
             assert await client.wait_until_ready(WAIT)
             await asyncio.to_thread(wait_for, lambda: CDN_PATH in [request.path for request in server.requests])
             server.cdn_status = 404
-            await asyncio.to_thread(wait_for, lambda: 404 in server.statuses())  # noqa: PLR2004
+            await asyncio.to_thread(wait_for, lambda: 404 in server.statuses())
             failed = server.statuses().index(404)
             await asyncio.to_thread(wait_for, lambda: len(server.requests) > failed + 1)
             assert client.ready
