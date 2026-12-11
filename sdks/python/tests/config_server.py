@@ -56,13 +56,24 @@ class RecordedRequest:
     status: int
 
 
+CDN_PATH: Final = "/snapshots/v1/org/web/production/server/token/latest.json"
+
+
 class ConfigServer:
-    """Serves one snapshot at ``/v1/config`` with a content-addressed ETag and ``304`` on match."""
+    """Serves one snapshot at ``/v1/config`` with a content-addressed ETag and ``304`` on match.
+
+    With ``cdn_path`` set, the config response names that path in ``Flagvane-Snapshot-URL``
+    and the path serves the same snapshot under its own ETag, as CloudFront does, answering
+    ``cdn_status`` instead when that is set. ``cdn_base`` points the named URL at another host.
+    """
 
     def __init__(self) -> None:
         """Create the server on a free local port; it serves nothing until ``publish``."""
         self.requests: list[RecordedRequest] = []
         self.forced_status: int | None = None
+        self.cdn_path: str | None = None
+        self.cdn_base: str | None = None
+        self.cdn_status: int | None = None
         self.gzip = False
         self._body: bytes | None = None
         self._etag: str | None = None
@@ -132,7 +143,11 @@ class ConfigServer:
             The status, response headers and body.
         """
         with self._lock:
+            if self.cdn_path is not None and path == self.cdn_path:
+                return self._answer_cdn(path, headers)
             status, response_headers, body = self.forced_status or 200, {}, b""
+            if self.cdn_path is not None and status in {200, 304}:
+                response_headers["Flagvane-Snapshot-URL"] = f"{self.cdn_base or self.base_url}{self.cdn_path}"
             if self.forced_status is None and (path != "/v1/config" or self._body is None):
                 status = 404
             elif self.forced_status is None and self._etag is not None:
@@ -145,6 +160,28 @@ class ConfigServer:
                     if self.gzip:
                         response_headers["Content-Encoding"] = "gzip"
             self.requests.append(RecordedRequest(path=path, headers=headers, status=status))
+        return status, response_headers, body
+
+    def _answer_cdn(self, path: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
+        """Answer a CDN read and record it; the caller holds the lock.
+
+        Args:
+            path: The request path.
+            headers: The request headers with lower-case names.
+
+        Returns:
+            The status, response headers and body.
+        """
+        status, response_headers, body = self.cdn_status or 200, {}, b""
+        if self.cdn_status is None and self._body is not None:
+            etag = f'"cdn-{hashlib.md5(self._body, usedforsecurity=False).hexdigest()}"'
+            response_headers["ETag"] = etag
+            if headers.get("if-none-match") == etag:
+                status = 304
+            else:
+                body = self._body
+                response_headers["Content-Type"] = "application/json"
+        self.requests.append(RecordedRequest(path=path, headers=headers, status=status))
         return status, response_headers, body
 
     def _handler(self) -> type[BaseHTTPRequestHandler]:

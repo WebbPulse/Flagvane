@@ -122,3 +122,13 @@ output "ses_configuration_set_name" {
   description = "SES configuration set the identity emails are sent through."
   value       = module.ses.configuration_set_name
 }
+
+output "snapshot_bucket_name" {
+  description = "Name of the S3 bucket the API publishes config snapshots to."
+  value       = module.snapshots_bucket.bucket
+}
+
+output "snapshot_cdn_url" {
+  description = "Base URL of the CloudFront distribution serving config snapshots to SDKs, without a trailing slash."
+  value       = "https://${aws_cloudfront_distribution.snapshots.domain_name}"
+}

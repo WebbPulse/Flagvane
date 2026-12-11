@@ -5,7 +5,9 @@ The key alone names the org, project and environment, so no path carries any of 
 - ``GET /v1/config`` serves the key's environment as a config snapshot for local evaluation,
   with a strong content-addressed ETag and ``304 Not Modified`` to a matching
   ``If-None-Match``. A client key gets the client snapshot: client-side flags only, and no
-  segment member lists.
+  segment member lists. When snapshots are published to a CDN, the response names the key's
+  CDN copy in `SNAPSHOT_URL_HEADER`, so the SDK polls that instead and comes back here only
+  when the CDN path stops answering.
 - ``POST /v1/evaluate`` evaluates one flag for one context with a server SDK key. Client keys
   are refused: they are meant for browsers and mobile apps and may read only client-side flags.
 """
@@ -18,11 +20,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from webbpulse.tenancy.core import OrgContext, OrgRole, can_in_org
 from webbpulse.tenancy.store import OrgDirectory
 
+from app.config import get_settings
 from app.evaluation import FlagEvaluator
 from app.models import Evaluation, EvaluationRequest
+from app.publisher import latest_key
 from app.routes import Keys, Store
 from app.sdk_keys import SERVER_KIND, SdkPrincipal
 from app.snapshot import SnapshotVariant, encode_snapshot
+from app.store import FlagStore
 
 EVALUATOR_STATE: Final = "flag_evaluator"
 """The `app.state` attribute holding the `FlagEvaluator`."""
@@ -35,6 +40,9 @@ SDK_ROLE: Final[OrgRole] = "viewer"
 
 CONFIG_CACHE_CONTROL: Final = "private, no-cache"
 """Cache-Control of the config response: per key, and revalidated on every poll."""
+
+SNAPSHOT_URL_HEADER: Final = "Flagvane-Snapshot-URL"
+"""The config response header naming the key's CDN copy of its snapshot."""
 
 bearer = HTTPBearer(auto_error=False, description="An SDK key, sent as `Authorization: Bearer <key>`.")
 """Reads the presented SDK key and documents it in the OpenAPI document."""
@@ -161,6 +169,28 @@ def _etag_matches(if_none_match: str | None, etag: str) -> bool:
     return "*" in candidates or etag in candidates
 
 
+async def _snapshot_url(caller: SdkCaller, store: FlagStore, variant: SnapshotVariant) -> str | None:
+    """The CDN URL of the key's current snapshot, when snapshots are published to a CDN.
+
+    Args:
+        caller: The verified SDK key.
+        store: The flag store.
+        variant: The snapshot variant the key reads.
+
+    Returns:
+        The URL, under the variant's snapshot token, or ``None`` without a CDN or a bucket.
+    """
+    cdn_url = get_settings().snapshot_cdn_url
+    if cdn_url is None or not store.publisher.enabled:
+        return None
+    principal = caller.principal
+    tokens = await store.snapshot_tokens(caller.ctx, principal.project_key, principal.environment_key)
+    key = latest_key(
+        caller.ctx.org_id, principal.project_key, principal.environment_key, variant, tokens.for_variant(variant)
+    )
+    return f"{cdn_url.rstrip('/')}/{key}"
+
+
 Caller = Annotated[SdkCaller, Depends(sdk_caller)]
 Server = Annotated[SdkCaller, Depends(server_caller)]
 Evaluator = Annotated[FlagEvaluator, Depends(flag_evaluator)]
@@ -201,6 +231,9 @@ async def get_config(caller: Caller, store: Store, if_none_match: Annotated[str 
     snapshot = await store.config_snapshot(caller.ctx, principal.project_key, principal.environment_key, variant)
     encoded = encode_snapshot(snapshot)
     headers = {"ETag": encoded.etag, "Cache-Control": CONFIG_CACHE_CONTROL}
+    snapshot_url = await _snapshot_url(caller, store, variant)
+    if snapshot_url is not None:
+        headers[SNAPSHOT_URL_HEADER] = snapshot_url
     if _etag_matches(if_none_match, encoded.etag):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     return Response(content=encoded.body, media_type="application/json", headers=headers)

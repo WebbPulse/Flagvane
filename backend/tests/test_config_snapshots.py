@@ -14,6 +14,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from flagvane import parse_snapshot
+from httpx2 import Response
 from jsonschema import Draft202012Validator
 from webbpulse.tenancy.core import OrgId
 from webbpulse.tenancy.store import OrgScopedRepository
@@ -22,12 +23,15 @@ from app.config import get_settings
 from app.main import create_app
 from app.models import Flag, FlagEnvironment, Serve, Targeting
 from app.publisher import (
+    HISTORY_TAGGING,
     IMMUTABLE_CACHE_CONTROL,
     LATEST_CACHE_CONTROL,
     S3SnapshotWriter,
     SnapshotObject,
     SnapshotPublisher,
+    SnapshotTokens,
 )
+from app.sdk_routes import SNAPSHOT_URL_HEADER
 from app.snapshot import encode_snapshot, environment_snapshot
 from app.store import FlagStore
 from tests.conformance import SPEC
@@ -41,6 +45,8 @@ type Json = dict[str, Any]
 CONFIG: Final = "/v1/config"
 VALIDATOR: Final = Draft202012Validator(json.loads((SPEC / "snapshot" / "schema.json").read_text(encoding="utf-8")))
 TARGETING: Final[Json] = {"off_variation": 1, "fallthrough": {"variation": 0}}
+CDN: Final = "https://d111111abcdef8.cloudfront.net"
+TOKEN_LENGTH: Final = 43
 
 
 class RecordingWriter:
@@ -50,6 +56,7 @@ class RecordingWriter:
         """Start with an empty bucket."""
         self.writes: list[SnapshotObject] = []
         self.objects: dict[str, bytes] = {}
+        self.deletes: list[str] = []
         self.failing = False
 
     async def put(self, snapshot_object: SnapshotObject) -> None:
@@ -68,6 +75,21 @@ class RecordingWriter:
         if snapshot_object.immutable and snapshot_object.key in self.objects:
             return
         self.objects[snapshot_object.key] = snapshot_object.body
+
+    async def delete(self, key: str) -> None:
+        """Drop one object, if present.
+
+        Args:
+            key: The object key.
+
+        Raises:
+            OSError: When the writer is set to fail.
+        """
+        if self.failing:
+            msg = "The bucket is unavailable."
+            raise OSError(msg)
+        self.deletes.append(key)
+        self.objects.pop(key, None)
 
     def written_keys(self) -> set[str]:
         """The keys written so far.
@@ -326,6 +348,38 @@ def test_the_openapi_document_lists_the_config_route(sdk: TestClient) -> None:
     assert CONFIG in sdk.get("/openapi.json").json()["paths"]
 
 
+def _latest_keys(writer: RecordingWriter, org: OrgId, environment: str, variant: str) -> list[str]:
+    """The ``latest.json`` keys present for one environment variant, under any token.
+
+    Args:
+        writer: The in-memory writer.
+        org: The org.
+        environment: The environment.
+        variant: ``server`` or ``client``.
+
+    Returns:
+        The keys.
+    """
+    prefix = f"snapshots/v1/{org}/web/{environment}/{variant}/"
+    return [key for key in writer.objects if key.startswith(prefix) and key.endswith("/latest.json")]
+
+
+def _latest_key(writer: RecordingWriter, org: OrgId, environment: str, variant: str) -> str:
+    """The one current ``latest.json`` key of an environment variant.
+
+    Args:
+        writer: The in-memory writer.
+        org: The org.
+        environment: The environment.
+        variant: ``server`` or ``client``.
+
+    Returns:
+        The key.
+    """
+    [key] = _latest_keys(writer, org, environment, variant)
+    return key
+
+
 def _latest(writer: RecordingWriter, org: OrgId, environment: str, variant: str) -> Json:
     """The current published snapshot of one environment variant.
 
@@ -338,7 +392,7 @@ def _latest(writer: RecordingWriter, org: OrgId, environment: str, variant: str)
     Returns:
         The decoded snapshot.
     """
-    decoded: Json = json.loads(writer.objects[f"snapshots/v1/{org}/web/{environment}/{variant}/latest.json"])
+    decoded: Json = json.loads(writer.objects[_latest_key(writer, org, environment, variant)])
     return decoded
 
 
@@ -352,12 +406,12 @@ def test_a_flag_change_publishes_both_variants_of_every_live_environment(
     project.flag("checkout")
     project.flag("banner", client_side=True)
 
-    prefixes = {key.rsplit("/", 1)[0] for key in writer.written_keys()}
+    prefixes = {key.rsplit("/", 2)[0] for key in writer.written_keys()}
     assert prefixes == {f"snapshots/v1/{project.org}/web/production/{variant}" for variant in ("server", "client")}
     assert sorted(_latest(writer, project.org, "production", "server")["flags"]) == ["banner", "checkout"]
     assert list(_latest(writer, project.org, "production", "client")["flags"]) == ["banner"]
     served = sdk.get(CONFIG, headers=_bearer(project.key()))
-    assert writer.objects[f"snapshots/v1/{project.org}/web/production/server/latest.json"] == served.content
+    assert writer.objects[_latest_key(writer, project.org, "production", "server")] == served.content
 
 
 def test_published_objects_are_content_addressed_with_cache_headers(project: Project, writer: RecordingWriter) -> None:
@@ -391,17 +445,16 @@ def test_a_configuration_change_publishes_only_its_environment_and_keeps_history
 
 
 def test_republishing_an_unchanged_config_writes_the_same_objects(project: Project, writer: RecordingWriter) -> None:
-    """Restoring an environment republishes it; an unchanged config maps to the same object keys."""
+    """Restoring an environment republishes it; an unchanged config maps to the same content digests."""
     project.flag("checkout")
-    first = dict(writer.objects)
+    first = {key.rsplit("/", 1)[1] for key in writer.objects if "/staging/" in key}
     project.owner.post(f"{project.path}/environments/staging/archive", json={"version": 1})
     writer.writes.clear()
 
     restored = project.owner.post(f"{project.path}/environments/staging/restore", json={"version": 2})
 
     assert restored.status_code == HTTPStatus.OK, restored.text
-    assert writer.written_keys() <= set(first)
-    assert {key: writer.objects[key] for key in first} == first
+    assert {key.rsplit("/", 1)[1] for key in writer.written_keys()} == first
 
 
 def test_a_failed_publish_does_not_fail_the_change(
@@ -425,7 +478,7 @@ def test_without_a_bucket_publishing_is_skipped_with_a_log_line(caplog: pytest.L
     publisher = SnapshotPublisher(None)
 
     with caplog.at_level(logging.INFO):
-        asyncio.run(publisher.publish("org", "web", "production", []))
+        asyncio.run(publisher.publish("org", "web", "production", [], SnapshotTokens.generate()))
 
     assert publisher.enabled is False
     assert "No snapshot bucket is configured" in caplog.text
@@ -482,6 +535,215 @@ def test_the_s3_writer_keeps_content_addressed_objects_and_replaces_latest(dynam
     assert kept["ContentType"] == "application/json"
     assert kept["Metadata"] == {"sha256": hashlib.sha256(b"{}").hexdigest()}
     assert s3.get_object(Bucket="snapshots", Key="latest.json")["Body"].read() == b"[]"
+    history_tags = s3.get_object_tagging(Bucket="snapshots", Key="a.json")["TagSet"]
+    assert [f"{tag['Key']}={tag['Value']}" for tag in history_tags] == [HISTORY_TAGGING]
+    assert s3.get_object_tagging(Bucket="snapshots", Key="latest.json")["TagSet"] == []
+
+    asyncio.run(writer.delete("latest.json"))
+    asyncio.run(writer.delete("latest.json"))
+
+    assert "Contents" not in s3.list_objects_v2(Bucket="snapshots", Prefix="latest.json")
+
+
+@pytest.fixture
+def cdn(tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """Serve snapshots through a CDN, as a deployed stack does.
+
+    Args:
+        tenancy: The test tables and stores, whose settings this extends.
+        monkeypatch: Sets the CDN URL.
+
+    Yields:
+        The CDN base URL.
+    """
+    assert tenancy is not None
+    monkeypatch.setenv("SNAPSHOT_CDN_URL", CDN)
+    get_settings.cache_clear()
+    yield CDN
+    get_settings.cache_clear()
+
+
+def _snapshot_key(response: Response) -> str:
+    """The object key named by a config response's snapshot URL header.
+
+    Args:
+        response: The ``GET /v1/config`` response.
+
+    Returns:
+        The key, under the CDN base URL.
+    """
+    url: str = response.headers[SNAPSHOT_URL_HEADER]
+    assert url.startswith(f"{CDN}/")
+    return url.removeprefix(f"{CDN}/")
+
+
+def test_the_config_route_names_the_keys_cdn_snapshot(
+    project: Project, writer: RecordingWriter, sdk: TestClient, cdn: str
+) -> None:
+    """Each key kind is pointed at its own variant's published ``latest.json``, on 200 and on 304."""
+    assert cdn == CDN
+    project.flag("checkout")
+    project.flag("banner", client_side=True)
+
+    server = sdk.get(CONFIG, headers=_bearer(project.key("server")))
+    client = sdk.get(CONFIG, headers=_bearer(project.key("client")))
+    unchanged = sdk.get(CONFIG, headers=_bearer(project.key("server"), if_none_match=server.headers["ETag"]))
+
+    server_key = _snapshot_key(server)
+    client_key = _snapshot_key(client)
+    assert server_key == _latest_key(writer, project.org, "production", "server")
+    assert client_key == _latest_key(writer, project.org, "production", "client")
+    assert writer.objects[server_key] == server.content
+    assert writer.objects[client_key] == client.content
+    assert unchanged.status_code == HTTPStatus.NOT_MODIFIED
+    assert _snapshot_key(unchanged) == server_key
+
+
+def test_snapshot_tokens_are_unguessable_and_separate_per_variant(
+    project: Project, writer: RecordingWriter, sdk: TestClient, cdn: str
+) -> None:
+    """Each path carries a 256-bit random token, and the client path never reveals the server token."""
+    assert cdn == CDN
+    project.flag("checkout")
+    server_token = _snapshot_key(sdk.get(CONFIG, headers=_bearer(project.key("server")))).split("/")[-2]
+    client_token = _snapshot_key(sdk.get(CONFIG, headers=_bearer(project.key("client")))).split("/")[-2]
+
+    assert len(server_token) >= TOKEN_LENGTH
+    assert len(client_token) >= TOKEN_LENGTH
+    assert server_token != client_token
+    assert all(server_token not in key for key in writer.objects if "/client/" in key)
+
+
+def test_without_a_cdn_the_config_route_names_no_snapshot_url(project: Project, sdk: TestClient) -> None:
+    """With no CDN configured, SDKs stay on the API."""
+    project.flag("checkout")
+
+    assert SNAPSHOT_URL_HEADER not in sdk.get(CONFIG, headers=_bearer(project.key())).headers
+
+
+def test_the_first_config_read_of_a_new_environment_publishes_under_its_tokens(
+    project: Project, writer: RecordingWriter, sdk: TestClient, cdn: str
+) -> None:
+    """An environment with no flags yet still has a ``latest.json`` at the URL handed out."""
+    assert cdn == CDN
+    assert _latest_keys(writer, project.org, "production", "server") == []
+
+    served = sdk.get(CONFIG, headers=_bearer(project.key()))
+
+    assert writer.objects[_snapshot_key(served)] == served.content
+
+
+def test_revoking_a_key_rotates_its_variants_token(
+    project: Project, writer: RecordingWriter, sdk: TestClient, cdn: str
+) -> None:
+    """The revoked key's CDN path stops answering; other keys of its kind learn the new path."""
+    assert cdn == CDN
+    project.flag("checkout")
+    revoked = project.owner.post(
+        f"{project.path}/environments/production/sdk-keys", json={"kind": "server", "name": "Old"}
+    ).json()
+    remaining = project.key("server")
+    old_server = _snapshot_key(sdk.get(CONFIG, headers=_bearer(revoked["secret"])))
+    old_client = _latest_key(writer, project.org, "production", "client")
+
+    response = project.owner.post(f"{project.path}/environments/production/sdk-keys/{revoked['id']}/revoke")
+
+    assert response.status_code == HTTPStatus.OK
+    assert old_server in writer.deletes
+    assert old_server not in writer.objects
+    new_server = _snapshot_key(sdk.get(CONFIG, headers=_bearer(remaining)))
+    assert new_server != old_server
+    assert writer.objects[new_server] == sdk.get(CONFIG, headers=_bearer(remaining)).content
+    assert _latest_key(writer, project.org, "production", "client") == old_client
+
+
+def test_revoking_a_revoked_key_rotates_nothing(project: Project, writer: RecordingWriter, cdn: str) -> None:
+    """A second revoke changes no token."""
+    assert cdn == CDN
+    project.flag("checkout")
+    minted = project.owner.post(
+        f"{project.path}/environments/production/sdk-keys", json={"kind": "client", "name": "Web"}
+    ).json()
+    revoke = f"{project.path}/environments/production/sdk-keys/{minted['id']}/revoke"
+    project.owner.post(revoke)
+    deletes = list(writer.deletes)
+
+    project.owner.post(revoke)
+
+    assert writer.deletes == deletes
+
+
+def test_archiving_an_environment_retires_its_cdn_paths(project: Project, writer: RecordingWriter) -> None:
+    """Archive deletes both ``latest.json`` objects and publishes nothing; restore publishes under new tokens."""
+    project.flag("checkout")
+    old = {variant: _latest_key(writer, project.org, "staging", variant) for variant in ("server", "client")}
+    writer.writes.clear()
+
+    project.owner.post(f"{project.path}/environments/staging/archive", json={"version": 1})
+
+    assert set(old.values()) <= set(writer.deletes)
+    assert _latest_keys(writer, project.org, "staging", "server") == []
+    assert _latest_keys(writer, project.org, "staging", "client") == []
+    assert writer.writes == []
+
+    project.owner.post(f"{project.path}/environments/staging/restore", json={"version": 2})
+
+    for variant, key in old.items():
+        assert _latest_key(writer, project.org, "staging", variant) != key
+
+
+def test_archiving_a_project_retires_every_environment_and_restoring_republishes(
+    project: Project, writer: RecordingWriter
+) -> None:
+    """A project archive removes every ``latest.json``; a restore publishes every environment again."""
+    project.flag("checkout")
+    old = set(writer.objects)
+
+    archived = project.owner.post(f"{project.path}/archive", json={"version": 1})
+
+    assert archived.status_code == HTTPStatus.OK, archived.text
+    assert not [key for key in writer.objects if key.endswith("/latest.json")]
+
+    restored = project.owner.post(f"{project.path}/restore", json={"version": 2})
+
+    assert restored.status_code == HTTPStatus.OK, restored.text
+    for environment in ("production", "staging"):
+        for variant in ("server", "client"):
+            assert _latest_key(writer, project.org, environment, variant) not in old
+
+
+def test_a_failed_retire_is_logged_not_raised(caplog: pytest.LogCaptureFixture) -> None:
+    """A bucket outage during rotation does not fail the revoke or archive."""
+    writer = RecordingWriter()
+    writer.failing = True
+
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(SnapshotPublisher(writer).retire("org", "web", "production", "server", "token"))
+
+    assert "Retiring a rotated snapshot path failed" in caplog.text
+
+
+def test_rotating_one_variant_keeps_the_other() -> None:
+    """A rotation draws a new token for one variant only."""
+    tokens = SnapshotTokens.generate()
+
+    rotated = tokens.rotated("client")
+
+    assert rotated.server == tokens.server
+    assert rotated.client != tokens.client
+    assert rotated.for_variant("client") == rotated.client
+
+
+def test_the_cdn_url_must_be_https(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy) -> None:
+    """A plain-HTTP CDN URL is refused at startup."""
+    assert tenancy is not None
+    monkeypatch.setenv("SNAPSHOT_CDN_URL", "http://d111111abcdef8.cloudfront.net")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="snapshot_cdn_url"):
+            get_settings()
+    finally:
+        get_settings.cache_clear()
 
 
 def _stored_flag(key: str, *, client_side: bool, archived: bool = False, version: int = 1) -> Flag:

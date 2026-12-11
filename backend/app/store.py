@@ -8,6 +8,9 @@ leads with the caller's ``org_id`` and a read can never return another org's ite
 - ``<org_id>#FLAG#<project_key>`` / ``<flag_key>``: a flag definition.
 - ``<org_id>#FLAG_CONFIG#<project_key>#<environment_key>`` / ``<flag_key>``: a flag's
   configuration in one environment, so one query reads an environment's whole config.
+- ``<org_id>#SNAPSHOT_TOKENS#<project_key>`` / ``<environment_key>``: the environment's
+  snapshot tokens, the unguessable path segments that authorize CDN reads, as the attributes
+  ``server`` and ``client``. Unlike resources, it is replaced in place when a token rotates.
 
 Each item stores its resource as the JSON attribute ``doc`` and its version as ``version``,
 which every replacing write conditions on. A flag configuration keeps its targeting, the rule
@@ -17,6 +20,8 @@ is sealed under the org's key. Nothing is ever deleted; resources are archived i
 Every change that alters what an environment's SDKs see republishes that environment's config
 snapshots through the store's `SnapshotPublisher`: a flag change republishes every live
 environment of its project, a configuration change or an environment restore just that one.
+Revoking an SDK key rotates its variant's snapshot token, and archiving an environment or a
+project rotates both, so a key that can no longer read the API cannot keep reading the CDN.
 """
 
 import asyncio
@@ -50,13 +55,14 @@ from app.models import (
     Targeting,
     variation_problems,
 )
-from app.publisher import SnapshotPublisher
-from app.snapshot import ConfigSnapshot, SnapshotVariant, environment_snapshot
+from app.publisher import SnapshotPublisher, SnapshotTokens
+from app.snapshot import SNAPSHOT_VARIANTS, ConfigSnapshot, SnapshotVariant, environment_snapshot
 
 PROJECT: Final = "PROJECT"
 ENVIRONMENT: Final = "ENVIRONMENT"
 FLAG: Final = "FLAG"
 FLAG_CONFIG: Final = "FLAG_CONFIG"
+SNAPSHOT_TOKENS: Final = "SNAPSHOT_TOKENS"
 
 DOC: Final = "doc"
 """The attribute holding a resource's JSON."""
@@ -488,7 +494,13 @@ class FlagStore:
         Returns:
             The project.
         """
-        return await self._set_archived(ctx, _PROJECTS, project_key, version, archived=archived)
+        project = await self._set_archived(ctx, _PROJECTS, project_key, version, archived=archived)
+        if archived:
+            environments = await self._all(ctx, _ENVIRONMENTS, project_key)
+            await asyncio.gather(*(self._retire_environment(ctx, project_key, env.key) for env in environments))
+        else:
+            await self._publish_project(ctx, project_key)
+        return project
 
     async def create_environment(self, ctx: OrgContext, project_key: str, body: EnvironmentCreate) -> Environment:
         """Create an environment in a live project.
@@ -588,7 +600,9 @@ class FlagStore:
         environment = await self._set_archived(
             ctx, _ENVIRONMENTS, environment_key, version, project_key, archived=archived
         )
-        if not archived:
+        if archived:
+            await self._retire_environment(ctx, project_key, environment_key)
+        else:
             await self._publish(ctx, project_key, environment_key)
         return environment
 
@@ -912,8 +926,136 @@ class FlagStore:
         flags = await self.environment_flags(ctx, project_key, environment_key)
         return environment_snapshot(project_key, environment_key, flags, variant)
 
+    async def _stored_tokens(self, ctx: OrgContext, project_key: str, environment_key: str) -> SnapshotTokens | None:
+        """Read an environment's snapshot tokens.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+
+        Returns:
+            The tokens, or ``None`` before any have been drawn.
+        """
+        item = await self.table.get(ctx, SNAPSHOT_TOKENS, environment_key, project_key)
+        if item is None:
+            return None
+        return SnapshotTokens(server=str(item["server"]), client=str(item["client"]))
+
+    async def _tokens(self, ctx: OrgContext, project_key: str, environment_key: str) -> tuple[SnapshotTokens, bool]:
+        """Read an environment's snapshot tokens, drawing them on first use.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+
+        Returns:
+            The tokens, and whether this call drew them.
+        """
+        stored = await self._stored_tokens(ctx, project_key, environment_key)
+        if stored is not None:
+            return stored, False
+        drawn = SnapshotTokens.generate()
+        try:
+            await self.table.put(
+                ctx,
+                SNAPSHOT_TOKENS,
+                environment_key,
+                {"server": drawn.server, "client": drawn.client},
+                project_key,
+                condition=self._expecting(0),
+            )
+        except ConditionFailed:
+            raced = await self._stored_tokens(ctx, project_key, environment_key)
+            if raced is not None:
+                return raced, False
+            raise
+        return drawn, True
+
+    async def snapshot_tokens(self, ctx: OrgContext, project_key: str, environment_key: str) -> SnapshotTokens:
+        """Read a live environment's snapshot tokens, drawing and publishing under them on first use.
+
+        An environment whose tokens are drawn here has nothing published under them yet, so it
+        is published at once: the CDN path handed to an SDK always has a ``latest.json``.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+
+        Returns:
+            The tokens.
+        """
+        tokens, drawn = await self._tokens(ctx, project_key, environment_key)
+        if drawn and self.publisher.enabled:
+            flags = await self.environment_flags(ctx, project_key, environment_key)
+            await self.publisher.publish(ctx.org_id, project_key, environment_key, flags, tokens)
+        return tokens
+
+    async def rotate_snapshot_token(
+        self, ctx: OrgContext, project_key: str, environment_key: str, variant: SnapshotVariant
+    ) -> None:
+        """Replace one variant's snapshot token and retire the old CDN path.
+
+        The environment is republished under the new token while it and its project are live,
+        so SDKs still holding a valid key find the new path through the API and carry on.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+            variant: The variant whose token rotates.
+        """
+        current = await self._stored_tokens(ctx, project_key, environment_key)
+        if current is None:
+            return
+        rotated = current.rotated(variant)
+        try:
+            await self.table.put(
+                ctx,
+                SNAPSHOT_TOKENS,
+                environment_key,
+                {"server": rotated.server, "client": rotated.client},
+                project_key,
+                condition=Attr(variant).eq(current.for_variant(variant)),
+            )
+        except ConditionFailed:
+            rotated = await self._stored_tokens(ctx, project_key, environment_key) or rotated
+        await self.publisher.retire(ctx.org_id, project_key, environment_key, variant, current.for_variant(variant))
+        if self.publisher.enabled and await self._is_live(ctx, project_key, environment_key):
+            flags = await self.environment_flags(ctx, project_key, environment_key)
+            await self.publisher.publish(ctx.org_id, project_key, environment_key, flags, rotated)
+
+    async def _is_live(self, ctx: OrgContext, project_key: str, environment_key: str) -> bool:
+        """Whether an environment and its project both exist and are live.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+
+        Returns:
+            True when neither is missing or archived.
+        """
+        project, environment = await asyncio.gather(
+            self._find(ctx, _PROJECTS, project_key), self._find(ctx, _ENVIRONMENTS, environment_key, project_key)
+        )
+        return project is not None and environment is not None and not (project.archived or environment.archived)
+
+    async def _retire_environment(self, ctx: OrgContext, project_key: str, environment_key: str) -> None:
+        """Rotate both of an environment's snapshot tokens, so its CDN paths stop answering.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+        """
+        for variant in SNAPSHOT_VARIANTS:
+            await self.rotate_snapshot_token(ctx, project_key, environment_key, variant)
+
     async def _publish(self, ctx: OrgContext, project_key: str, environment_key: str) -> None:
-        """Publish one environment's config snapshots, when publishing is enabled.
+        """Publish one environment's config snapshots under its tokens, when publishing is enabled.
 
         Args:
             ctx: The request's org context.
@@ -922,8 +1064,10 @@ class FlagStore:
         """
         if not self.publisher.enabled:
             return
-        flags = await self.environment_flags(ctx, project_key, environment_key)
-        await self.publisher.publish(ctx.org_id, project_key, environment_key, flags)
+        flags, (tokens, _) = await asyncio.gather(
+            self.environment_flags(ctx, project_key, environment_key), self._tokens(ctx, project_key, environment_key)
+        )
+        await self.publisher.publish(ctx.org_id, project_key, environment_key, flags, tokens)
 
     async def _publish_project(self, ctx: OrgContext, project_key: str) -> None:
         """Publish the config snapshots of every live environment of a project, when publishing is enabled.

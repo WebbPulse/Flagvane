@@ -27,6 +27,7 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 const HTTP_OK = 200;
 const HTTP_NOT_MODIFIED = 304;
 const AUTH_FAILURES: ReadonlySet<number> = new Set([401, 403]);
+const SNAPSHOT_URL_HEADER = 'flagvane-snapshot-url';
 
 /**
  * The request options the client passes to `fetch`.
@@ -249,6 +250,8 @@ export class FlagvaneClient {
   private readonly firstPoll: Promise<void>;
   private snapshot: Snapshot | null = null;
   private etag: string | null = null;
+  private snapshotUrl: string | null = null;
+  private cdnEtag: string | null = null;
   private offlineReported = false;
   private closed = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -525,48 +528,37 @@ export class FlagvaneClient {
   }
 
   /**
-   * Builds the headers of the next poll, conditional on the held snapshot's ETag.
+   * Builds the headers of the next poll, conditional on the held snapshot's ETag. A CDN read
+   * carries no SDK key: the unguessable URL is its authorization.
    *
+   * @param cdnUrl - The CDN URL being read, or `null` for the config service.
    * @returns The request headers.
    */
-  private headers(): Record<string, string> {
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.sdkKey}`,
-      Accept: 'application/json',
-    };
+  private headers(cdnUrl: string | null): Record<string, string> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (cdnUrl === null) {
+      headers['Authorization'] = `Bearer ${this.sdkKey}`;
+    }
     if (!('document' in globalThis)) {
       headers['User-Agent'] = `flagvane-typescript/${VERSION}`;
     }
-    if (this.etag !== null) {
-      headers['If-None-Match'] = this.etag;
+    const etag = cdnUrl === null ? this.etag : this.cdnEtag;
+    if (etag !== null) {
+      headers['If-None-Match'] = etag;
     }
     return headers;
   }
 
   /**
-   * Fetches the snapshot once, records the outcome and schedules the next poll; never rejects.
+   * Fetches the snapshot once, falling back from the CDN to the config service, records the
+   * outcome and schedules the next poll; never rejects.
    *
    * @returns Resolves when the poll has finished.
    */
   private async poll(): Promise<void> {
-    const controller = new AbortController();
-    this.inFlight = controller;
-    const timeout = backgroundTimer(() => controller.abort(), this.requestTimeoutMs);
-    try {
-      const response = await this.fetch(this.url, {
-        method: 'GET',
-        headers: this.headers(),
-        signal: controller.signal,
-      });
-      const body = await response.text();
-      this.recordResponse(response.status, response.headers.get('etag'), body);
-    } catch (error) {
-      if (!this.closed) {
-        this.offline(`the config service is unreachable: ${describe(error)}`);
-      }
-    } finally {
-      clearTimeout(timeout);
-      this.inFlight = null;
+    let retry = true;
+    while (retry && !this.closed) {
+      retry = await this.fetchOnce();
     }
     if (!this.closed) {
       this.timer = backgroundTimer(() => {
@@ -577,14 +569,121 @@ export class FlagvaneClient {
   }
 
   /**
-   * Applies a poll response: stores a new snapshot, keeps the current one on 304, or notes the
-   * failure.
+   * Makes one request, to the CDN copy when one is known and otherwise to the config service.
+   *
+   * @returns Whether the poll should be repeated at once against the config service, because a
+   *   CDN read failed.
+   */
+  private async fetchOnce(): Promise<boolean> {
+    const cdnUrl = this.snapshotUrl;
+    const controller = new AbortController();
+    this.inFlight = controller;
+    const timeout = backgroundTimer(() => controller.abort(), this.requestTimeoutMs);
+    try {
+      const response = await this.fetch(cdnUrl ?? this.url, {
+        method: 'GET',
+        headers: this.headers(cdnUrl),
+        signal: controller.signal,
+      });
+      const body = await response.text();
+      const etag = response.headers.get('etag');
+      if (cdnUrl !== null) {
+        return this.recordCdnResponse(response.status, etag, body);
+      }
+      this.recordResponse(response.status, etag, body, response.headers.get(SNAPSHOT_URL_HEADER));
+      return false;
+    } catch (error) {
+      if (this.closed) {
+        return false;
+      }
+      if (cdnUrl !== null) {
+        this.leaveCdn(`the snapshot CDN is unreachable: ${describe(error)}`);
+        return true;
+      }
+      this.offline(`the config service is unreachable: ${describe(error)}`);
+      return false;
+    } finally {
+      clearTimeout(timeout);
+      this.inFlight = null;
+    }
+  }
+
+  /**
+   * Applies a CDN response, dropping the CDN on anything but a usable snapshot or 304.
    *
    * @param status - The HTTP status code.
    * @param etag - The response's ETag, if any.
    * @param body - The response body.
+   * @returns Whether the poll should be repeated against the config service.
    */
-  private recordResponse(status: number, etag: string | null, body: string): void {
+  private recordCdnResponse(status: number, etag: string | null, body: string): boolean {
+    if (status === HTTP_NOT_MODIFIED) {
+      this.recovered();
+      return false;
+    }
+    if (status !== HTTP_OK) {
+      this.leaveCdn(`the snapshot CDN answered HTTP ${status}`);
+      return true;
+    }
+    let snapshot: Snapshot;
+    try {
+      snapshot = parseSnapshot(body);
+    } catch (error) {
+      if (!(error instanceof SnapshotError)) {
+        throw error;
+      }
+      this.leaveCdn(`the CDN snapshot is invalid: ${error.message}`);
+      return true;
+    }
+    this.snapshot = snapshot;
+    this.cdnEtag = etag;
+    this.recovered();
+    this.notify();
+    return false;
+  }
+
+  /**
+   * Adopts the CDN URL the config service named, or stops using one it no longer names.
+   *
+   * @param snapshotUrl - The `Flagvane-Snapshot-URL` header, if present.
+   */
+  private follow(snapshotUrl: string | null): void {
+    const usable = snapshotUrl !== null && /^https?:\/\//.test(snapshotUrl) ? snapshotUrl : null;
+    if (usable !== this.snapshotUrl) {
+      this.snapshotUrl = usable;
+      this.cdnEtag = null;
+    }
+  }
+
+  /**
+   * Stops reading the CDN until the config service names it again.
+   *
+   * @param cause - What went wrong.
+   */
+  private leaveCdn(cause: string): void {
+    this.snapshotUrl = null;
+    this.cdnEtag = null;
+    this.logger.debug(`Flagvane is reading the config service because ${cause}`);
+  }
+
+  /**
+   * Applies a config service response: stores a new snapshot, keeps the current one on 304, or
+   * notes the failure.
+   *
+   * @param status - The HTTP status code.
+   * @param etag - The response's ETag, if any.
+   * @param body - The response body.
+   * @param snapshotUrl - The CDN URL the response names, if any.
+   */
+  private recordResponse(
+    status: number,
+    etag: string | null,
+    body: string,
+    snapshotUrl: string | null,
+  ): void {
+    if (status === HTTP_OK || status === HTTP_NOT_MODIFIED) {
+      this.follow(snapshotUrl);
+    }
     if (status === HTTP_NOT_MODIFIED) {
       this.recovered();
       return;
