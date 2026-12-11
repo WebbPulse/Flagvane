@@ -8,7 +8,7 @@ module "console" {
   security_headers = {
     content_security_policy = {
       mode        = "enforce"
-      connect_src = local.lambda_api_count == 0 ? [] : [local.api_connect_src]
+      connect_src = [local.api_connect_src]
     }
   }
 }

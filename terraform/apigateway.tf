@@ -7,8 +7,6 @@ locals {
 }
 
 module "api" {
-  count = local.lambda_api_count
-
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/http-api"
   version = "2.64.0"
 
@@ -16,7 +14,7 @@ module "api" {
   description = "Flagvane ${var.environment} API"
 
   integrations = {
-    api = module.lambda_api[0].http_api_integration
+    api = module.lambda_api.http_api_integration
   }
 
   default_integration = "api"
