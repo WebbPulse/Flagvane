@@ -21,6 +21,7 @@ from app.billing import (
     org_billing_router,
 )
 from app.config import get_settings
+from app.evaluate_routes import evaluate_router
 from app.evaluation import FlagEvaluator
 from app.identity import build_identity_router
 from app.me_routes import me_router
@@ -119,6 +120,7 @@ def create_app(
     org_context = Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))
     application.include_router(router, dependencies=[org_context])
     application.include_router(org_billing_router, dependencies=[org_context])
+    application.include_router(evaluate_router, dependencies=[org_context])
     application.include_router(sdk_router)
     application.include_router(me_router)
     application.include_router(org_router)

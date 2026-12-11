@@ -21,6 +21,7 @@ jobs:
       sdk-python: ${{ steps.filter.outputs.sdk-python }}
       sdk-typescript: ${{ steps.filter.outputs.sdk-typescript }}
       terraform: ${{ steps.filter.outputs.terraform }}
+      cli: ${{ steps.filter.outputs.cli }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,6 +49,9 @@ jobs:
               - '.github/workflows/ci.yml'
             terraform:
               - 'terraform/**'
+              - '.github/workflows/ci.yml'
+            cli:
+              - 'cli/**'
               - '.github/workflows/ci.yml'
 
   backend:
@@ -123,6 +127,32 @@ jobs:
       typecheck-command: pyright
       pytest-workers: ""
       coverage-source: flagvane
+
+  cli:
+    name: CLI and MCP server
+    needs: changes
+    if: needs.changes.outputs.cli == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/.github/.github/workflows/python-ci.yml@v3
+    with:
+      python-version: "3.13"
+      working-directory: cli
+      install-command: uv lock --check && uv sync --frozen --all-groups && uv build
+      ruff-target: "src tests"
+      typecheck-command: pyright
+      security-commands: |
+        bandit -c pyproject.toml -r src -ll
+        uv export --frozen --no-dev --no-emit-project --no-hashes --no-emit-package webbpulse -o /tmp/requirements-audit.txt && pip-audit --no-deps -r /tmp/requirements-audit.txt
+      pytest-workers: ""
+      coverage-source: flagvane_cli
+      codeartifact-domain: webbpulse
+      codeartifact-index: codeartifact
+      aws-region: us-west-2
+    secrets:
+      role-to-assume: ${{ vars.CI_AWS_ROLE_ARN || vars.CODEARTIFACT_READ_ROLE_ARN }}
+      codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
 
   sdk-python-runtime-deps:
     name: Python SDK has no runtime dependencies
@@ -303,6 +333,7 @@ jobs:
       - sdk-python
       - sdk-python-runtime-deps
       - sdk-typescript
+      - cli
       - terraform
       - e2e-local
       - dependency-pins
@@ -322,4 +353,5 @@ jobs:
             sdk-python-runtime-deps: sdk-python
             sdk-typescript: sdk-typescript
             terraform: terraform
+            cli: cli
             e2e-local: backend, frontend
