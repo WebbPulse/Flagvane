@@ -79,3 +79,42 @@ def test_management_route_with_jwt_authorizer_claims_is_served(client: TestClien
     )
 
     assert response.status_code == HTTPStatus.OK
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix"),
+    [
+        pytest.param("GET", "", id="summary"),
+        pytest.param("POST", "/checkout-session", id="checkout"),
+        pytest.param("POST", "/portal-session", id="portal"),
+    ],
+)
+def test_billing_routes_through_default_route_are_unauthorized(
+    client: TestClient, tenancy: Tenancy, method: str, suffix: str
+) -> None:
+    """An org billing request routed through ``$default``, with no authorizer section, is refused with 401."""
+    org_id = tenancy.create_org("acme")
+
+    response = client.request(
+        method,
+        f"/v1/orgs/{org_id}/billing{suffix}",
+        json={"lookup_key": "flag_pro_monthly"} if suffix == "/checkout-session" else None,
+        headers={"x-amzn-request-context": _request_context(None), "authorization": "Bearer forged"},
+    )
+
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+
+def test_billing_summary_with_jwt_authorizer_claims_is_served(client: TestClient, tenancy: Tenancy) -> None:
+    """An org billing request carrying the JWT authorizer's claims for the owner is served."""
+    org_id = tenancy.create_org("acme")
+    authorizer: dict[str, object] = {
+        "jwt": {"claims": {"sub": OWNER, "exp": str(int(time.time()) + 300)}, "scopes": None}
+    }
+
+    response = client.get(
+        f"/v1/orgs/{org_id}/billing",
+        headers={"x-amzn-request-context": _request_context(authorizer)},
+    )
+
+    assert response.status_code == HTTPStatus.OK

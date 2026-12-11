@@ -21,6 +21,9 @@ class Settings(BaseServiceSettings):
             ``<prefix>-<logical name>``.
         snapshot_bucket: Name of the S3 bucket config snapshots are published to, or ``None``
             to skip publishing until the bucket exists.
+        identity_frontend_base_url: The console's https URL, which the identity routes build
+            email links from and Stripe sends customers back to. ``None`` leaves Checkout and
+            the billing portal unavailable.
     """
 
     service_name: str = Field(default="flagvane-api")
@@ -30,6 +33,7 @@ class Settings(BaseServiceSettings):
     identity_enabled: bool = Field(default=False)
     identity_table_prefix: str = Field(default="flagvane-local")
     snapshot_bucket: str | None = Field(default=None)
+    identity_frontend_base_url: str | None = Field(default=None)
 
 
 @lru_cache(maxsize=1)

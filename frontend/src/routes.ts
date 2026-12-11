@@ -33,6 +33,20 @@ export function orgPath(org: string): string {
   return `/orgs/${encodeURIComponent(org)}`;
 }
 
+/** The query parameter Stripe Checkout returns to the billing page with. */
+export const CHECKOUT_PARAM = 'checkout';
+
+/**
+ * The path of an org's billing page. The API builds the same path for Stripe
+ * to return to.
+ *
+ * @param org - The org id.
+ * @returns The path.
+ */
+export function billingPath(org: string): string {
+  return `${orgPath(org)}/billing`;
+}
+
 /**
  * The path of a project's flag list.
  *
