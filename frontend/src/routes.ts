@@ -4,6 +4,9 @@
 
 import { useParams } from 'react-router-dom';
 
+/** The sign-in page's path. */
+export const SIGN_IN_PATH = '/login';
+
 /**
  * The path of an org's project picker.
  *

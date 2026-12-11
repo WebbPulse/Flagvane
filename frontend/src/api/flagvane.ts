@@ -1,9 +1,11 @@
 /**
- * The typed client of the Flagvane management API: projects, environments,
- * flags and per-environment flag configuration under `/v1/orgs/{org}`.
+ * The typed client of the Flagvane management API: the signed-in user's orgs,
+ * and the projects, environments, flags and per-environment flag configuration
+ * under `/v1/orgs/{org}`.
  */
 
 import type { ApiClient, QueryParams } from '@webbpulse/api-client';
+import { fetchMyOrgs, type OrgSummary } from '@webbpulse/tenancy';
 import type { z } from 'zod';
 
 import {
@@ -46,6 +48,8 @@ export interface ReadOptions {
 
 /** Everything the console reads and writes through the management API. */
 export interface FlagvaneApi {
+  /** Lists the orgs the signed-in user belongs to, with their role in each. */
+  listMyOrgs(options?: ReadOptions): Promise<OrgSummary[]>;
   /** Lists one page of an org's projects. */
   listProjects(org: string, options?: ListOptions): Promise<Page<Project>>;
   /** Reads a project. */
@@ -219,6 +223,8 @@ export function createFlagvaneApi(client: ApiClient): FlagvaneApi {
     read(schema, path, { query: listQuery(options), signal: options.signal });
 
   return {
+    listMyOrgs: (options) =>
+      fetchMyOrgs(client, options?.signal === undefined ? {} : { signal: options.signal }),
     listProjects: (org, options) => list(projectPageSchema, orgPath(org, 'projects'), options),
     getProject: (org, project, options) =>
       read(projectSchema, orgPath(org, 'projects', project), { signal: options?.signal }),

@@ -1,4 +1,4 @@
-"""The Flagvane FastAPI application: the health route, the management API and the SDK routes."""
+"""The Flagvane FastAPI application: the health route, the console's sign-in, the management API and the SDK routes."""
 
 from typing import Literal
 
@@ -13,6 +13,8 @@ from webbpulse.tenancy.store import DynamoOrgDirectory, OrgDirectory, OrgScopedR
 
 from app.config import get_settings
 from app.evaluation import FlagEvaluator
+from app.identity import build_identity_router
+from app.me_routes import me_router
 from app.routes import SDK_KEYS_STATE, STORE_STATE, caller_claims, router
 from app.sdk_keys import SdkKeyService
 from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
@@ -58,6 +60,10 @@ def create_app(
 
     Returns:
         The application with every route registered and its OpenAPI document at ``/openapi.json``.
+        The identity routes are registered only when ``identity_enabled`` is set.
+
+    Raises:
+        pydantic.ValidationError: When identity is enabled and the ``IDENTITY_*`` environment is incomplete.
     """
     settings = get_settings()
     flags = Repository(settings.flags_table)
@@ -98,6 +104,9 @@ def create_app(
         dependencies=[Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))],
     )
     application.include_router(sdk_router)
+    application.include_router(me_router)
+    if settings.identity_enabled:
+        application.include_router(build_identity_router(settings))
     return application
 
 

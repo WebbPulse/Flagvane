@@ -7,6 +7,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  FAKE_ORG_ID,
   DEFAULT_TARGETING,
   FakeFlagvaneApi,
   fakeEnvironment,
@@ -52,7 +53,7 @@ async function loadedSwitch(name: string): Promise<HTMLInputElement> {
 
 describe('FlagList', () => {
   it('lists the flags with a switch per environment', async () => {
-    renderConsole(seeded(), '/orgs/org-1/projects/web');
+    renderConsole(seeded(), `/orgs/${FAKE_ORG_ID}/projects/web`);
 
     expect(await screen.findByRole('columnheader', { name: 'Staging' })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Production' })).toBeTruthy();
@@ -63,7 +64,7 @@ describe('FlagList', () => {
   it('turns a flag on in one environment and keeps its targeting', async () => {
     const api = seeded();
     const put = vi.spyOn(api, 'putFlagEnvironment');
-    renderConsole(api, '/orgs/org-1/projects/web');
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
 
     fireEvent.click(await loadedSwitch('New checkout in Production'));
 
@@ -73,7 +74,7 @@ describe('FlagList', () => {
           .checked,
       ).toBe(true);
     });
-    expect(put).toHaveBeenCalledWith('org-1', 'web', 'new-checkout', 'production', {
+    expect(put).toHaveBeenCalledWith(FAKE_ORG_ID, 'web', 'new-checkout', 'production', {
       version: 0,
       on: true,
       targeting: DEFAULT_TARGETING,
@@ -85,12 +86,12 @@ describe('FlagList', () => {
 
   it('turns an on flag off', async () => {
     const api = seeded();
-    await api.putFlagEnvironment('org-1', 'web', 'new-checkout', 'staging', {
+    await api.putFlagEnvironment(FAKE_ORG_ID, 'web', 'new-checkout', 'staging', {
       version: 0,
       on: true,
       targeting: DEFAULT_TARGETING,
     });
-    renderConsole(api, '/orgs/org-1/projects/web');
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
 
     const toggle = await loadedSwitch('New checkout in Staging');
     expect(toggle.checked).toBe(true);
@@ -104,7 +105,7 @@ describe('FlagList', () => {
   it('shows the error and leaves the switch alone when the change is refused', async () => {
     const api = seeded();
     vi.spyOn(api, 'putFlagEnvironment').mockRejectedValue(new Error('boom'));
-    renderConsole(api, '/orgs/org-1/projects/web');
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
 
     fireEvent.click(await loadedSwitch('New checkout in Staging'));
 
@@ -118,7 +119,7 @@ describe('FlagList', () => {
 
   it('says when the project has no flags', async () => {
     const api = new FakeFlagvaneApi().seed(fakeProject('web', 'Web app'), [], []);
-    renderConsole(api, '/orgs/org-1/projects/web');
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
 
     expect(await screen.findByText('This project has no flags yet.')).toBeTruthy();
   });

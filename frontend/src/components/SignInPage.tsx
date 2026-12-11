@@ -1,0 +1,87 @@
+/**
+ * The sign-in page: an email and password form against the Flagvane API's
+ * identity routes.
+ */
+
+import { useAuth } from '@webbpulse/auth/react';
+import { useState, type FormEvent } from 'react';
+
+import { ErrorList } from './ErrorList';
+
+/** Shown for any refused sign-in, so the page never says which field was wrong. */
+export const SIGN_IN_FAILED = 'Sign-in failed. Check your email and password and try again.';
+
+/** Shown when the account needs a second factor, which the console cannot collect yet. */
+export const SECOND_FACTOR_UNSUPPORTED =
+  'This account needs a second sign-in step, which the console does not support yet.';
+
+/**
+ * Renders the sign-in form. A successful sign-in leaves the page through the
+ * guest guard around it.
+ *
+ * @returns The page.
+ */
+export function SignInPage() {
+  const { login, isBusy } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+
+  /**
+   * Signs in with the entered credentials.
+   *
+   * @param event - The form submission.
+   */
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setProblem(null);
+    login({ email: email.trim(), password }).then(
+      (outcome) => {
+        if (outcome.mfaRequired) {
+          setProblem(SECOND_FACTOR_UNSUPPORTED);
+        }
+      },
+      () => {
+        setProblem(SIGN_IN_FAILED);
+      },
+    );
+  };
+
+  return (
+    <section>
+      <h2>Sign in</h2>
+      <ErrorList messages={problem === null ? [] : [problem]} />
+      <form onSubmit={submit}>
+        <label>
+          Email
+          <input
+            name="email"
+            type="email"
+            autoComplete="username"
+            required
+            value={email}
+            onChange={(event) => {
+              setEmail(event.target.value);
+            }}
+          />
+        </label>
+        <label>
+          Password
+          <input
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(event) => {
+              setPassword(event.target.value);
+            }}
+          />
+        </label>
+        <button type="submit" disabled={isBusy}>
+          Sign in
+        </button>
+      </form>
+    </section>
+  );
+}

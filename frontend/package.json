@@ -19,7 +19,9 @@
   },
   "dependencies": {
     "@webbpulse/api-client": "0.26.1",
+    "@webbpulse/auth": "0.35.0",
     "@webbpulse/config": "0.14.1",
+    "@webbpulse/tenancy": "0.2.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "7.18.7",

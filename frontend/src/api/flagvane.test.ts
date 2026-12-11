@@ -5,8 +5,13 @@
 import { createApiClient } from '@webbpulse/api-client';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createStaticTokenProvider } from '../auth/token-provider';
-import { DEFAULT_TARGETING, fakeFlag, fakeProject } from '../testing/fake-api';
+import {
+  DEFAULT_TARGETING,
+  FAKE_ORG_ID,
+  fakeFlag,
+  fakeOrg,
+  fakeProject,
+} from '../testing/fake-api';
 import { ApiResponseShapeError, createFlagvaneApi, listAll } from './flagvane';
 
 /** One request the fake server saw. */
@@ -51,7 +56,7 @@ function apiAnswering(answer: unknown, status = 200) {
     probePath: null,
     retries: 0,
     shareReads: false,
-    auth: createStaticTokenProvider('token-1'),
+    auth: { getAccessToken: () => 'token-1', refresh: () => Promise.resolve('token-1') },
   });
   return { api: createFlagvaneApi(client), seen };
 }
@@ -117,6 +122,28 @@ describe('createFlagvaneApi', () => {
       url: 'https://api.test/v1/orgs/org-1/projects/web/flags/dark/environments/prod',
       body,
     });
+  });
+
+  it('lists the signed-in user’s orgs from /me/orgs with the bearer token', async () => {
+    const { api, seen } = apiAnswering([
+      { org_id: FAKE_ORG_ID, slug: 'acme', name: 'Acme', status: 'active', role: 'owner' },
+    ]);
+
+    expect(await api.listMyOrgs()).toEqual([fakeOrg(FAKE_ORG_ID, 'Acme')]);
+    expect(seen).toEqual([
+      {
+        method: 'GET',
+        url: 'https://api.test/me/orgs',
+        body: undefined,
+        authorization: 'Bearer token-1',
+      },
+    ]);
+  });
+
+  it('refuses an org list that breaks the tenancy contract', async () => {
+    const { api } = apiAnswering([{ org_id: 'not-a-ulid' }]);
+
+    await expect(api.listMyOrgs()).rejects.toThrow();
   });
 
   it('refuses a response that does not match the schema', async () => {
