@@ -63,7 +63,7 @@ module "lambda_api" {
   count = local.lambda_api_count
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-api"
-  version = "2.51.0"
+  version = "2.64.0"
 
   name = local.prefix
 
@@ -79,7 +79,6 @@ module "lambda_api" {
   deploy_artifact_s3_prefix = "lambda/${local.lambda_api_artifact_name}"
 
   description = "Flagvane ${var.environment} API"
-  memory_size = 512
   timeout     = 29
 
   alias_name = local.lambda_api_alias
@@ -98,8 +97,6 @@ module "lambda_api" {
       tables = local.lambda_api_tables_policy_json
     }
   }
-
-  warm_ping = false
 
   log_retention_days    = var.log_retention_days
   log_format            = "JSON"
