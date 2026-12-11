@@ -9,14 +9,15 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from webbpulse.identity.api_keys import mint
-from webbpulse.tenancy.core import OrgId
+from webbpulse.dynamodb import Repository
+from webbpulse.identity.api_keys import ApiKeyRecord, DynamoApiKeyStore, mint
+from webbpulse.tenancy.core import OrgContext, OrgId
 from webbpulse.testing import assert_api_key_store_contract
 
 from app.models import Flag
 from app.routes import SDK_KEYS_STATE
-from app.sdk_keys import SdkKeyService, SdkPrincipal
-from tests.conftest import OUTSIDER, OWNER, Tenancy
+from app.sdk_keys import MAX_LIVE_KEYS_PER_ENVIRONMENT, SdkKeyService, SdkPrincipal
+from tests.conftest import OUTSIDER, OWNER, SDK_KEYS_TABLE, Tenancy
 
 type Json = dict[str, Any]
 
@@ -302,3 +303,143 @@ def test_the_openapi_document_lists_the_sdk_key_routes(owner: TestClient) -> Non
     base = "/v1/orgs/{org_id}/projects/{project_key}/environments/{environment_key}/sdk-keys"
 
     assert {base, base + "/{key_id}/revoke"} <= set(paths)
+
+
+EVALUATE = "/v1/evaluate"
+
+
+class _LaggingIndexStore(DynamoApiKeyStore):
+    """A key store whose tenant index misses a freshly minted key on the first read by id."""
+
+    def __init__(self) -> None:
+        """Bind to the test SDK keys table, with the index not yet caught up."""
+        super().__init__(Repository(SDK_KEYS_TABLE))
+        self.misses = 0
+
+    def get_by_id(self, tenant_id: str, key_id: str) -> ApiKeyRecord | None:
+        """Miss the first read, as a GSI that lags the write does, then read the index.
+
+        Args:
+            tenant_id: The tenant.
+            key_id: The key's id.
+
+        Returns:
+            ``None`` the first time, then the record.
+        """
+        if self.misses == 0:
+            self.misses += 1
+            return None
+        return super().get_by_id(tenant_id, key_id)
+
+
+def _evaluate(application: FastAPI, secret: str) -> int:
+    """Evaluate the seeded ``checkout`` flag with a key and return the status code.
+
+    Args:
+        application: The application under test.
+        secret: The SDK key.
+
+    Returns:
+        The response status code.
+    """
+    with TestClient(application) as sdk:
+        response = sdk.post(
+            EVALUATE, json={"flag_key": "checkout", "context": {}}, headers={"Authorization": f"Bearer {secret}"}
+        )
+    return response.status_code
+
+
+@pytest.mark.parametrize("archived", ["environments/production", ""])
+def test_a_key_is_refused_while_its_environment_or_project_is_archived(
+    application: FastAPI, owner: TestClient, org: OrgId, keys_path: str, archived: str
+) -> None:
+    """Archiving the environment or project refuses its keys at once; restoring brings them back."""
+    project = f"/v1/orgs/{org}/projects/web"
+    assert owner.post(f"{project}/flags", json=_flag("checkout", client_side=False)).status_code == HTTPStatus.CREATED
+    secret = owner.post(keys_path, json={"kind": "server", "name": "Backend"}).json()["secret"]
+    target = f"{project}/{archived}".rstrip("/")
+    assert _evaluate(application, secret) == HTTPStatus.OK
+
+    assert owner.post(f"{target}/archive", json={"version": 1}).status_code == HTTPStatus.OK
+    refused = _evaluate(application, secret)
+    assert owner.post(f"{target}/restore", json={"version": 2}).status_code == HTTPStatus.OK
+
+    assert refused == HTTPStatus.UNAUTHORIZED
+    assert _evaluate(application, secret) == HTTPStatus.OK
+
+
+def test_a_key_whose_environment_is_archived_is_not_live(
+    tenancy: Tenancy, application: FastAPI, owner: TestClient, org: OrgId, keys_path: str
+) -> None:
+    """`is_live` refuses a resolved key once its environment is archived."""
+    secret = owner.post(keys_path, json={"kind": "server", "name": "Backend"}).json()["secret"]
+    project = f"/v1/orgs/{org}/projects/web"
+    principal = _resolve(application, secret)
+    assert principal is not None
+    found = asyncio.run(tenancy.directory.get_org(org))
+    assert found is not None
+    ctx = OrgContext(org=found, user_id=principal.subject, role="viewer")
+    live = asyncio.run(_service(application).is_live(ctx, principal))
+
+    assert owner.post(f"{project}/environments/production/archive", json={"version": 1}).status_code == HTTPStatus.OK
+
+    assert live
+    assert not asyncio.run(_service(application).is_live(ctx, principal))
+
+
+def test_a_key_revokes_immediately_after_minting(
+    tenancy: Tenancy, application: FastAPI, owner: TestClient, keys_path: str
+) -> None:
+    """Revoking a key the tenant index has not caught up with yet still revokes it."""
+    lagging = _LaggingIndexStore()
+    setattr(application.state, SDK_KEYS_STATE, SdkKeyService(lagging, tenancy.store, index_retry_delay=0))
+    minted = owner.post(keys_path, json={"kind": "server", "name": "Backend"}).json()
+
+    revoked = owner.post(f"{keys_path}/{minted['id']}/revoke")
+
+    assert revoked.status_code == HTTPStatus.OK
+    assert revoked.json()["revoked_at"] is not None
+    assert lagging.misses == 1
+    assert _resolve(application, minted["secret"]) is None
+
+
+def test_keys_are_listed_a_page_at_a_time(owner: TestClient, keys_path: str) -> None:
+    """Paging walks the whole oldest-first listing, and the last page carries no cursor."""
+    minted = {owner.post(keys_path, json={"kind": "server", "name": f"Key {n}"}).json()["id"] for n in range(3)}
+    ids = [key["id"] for key in owner.get(keys_path).json()["items"]]
+
+    first = owner.get(keys_path, params={"limit": 2}).json()
+    second = owner.get(keys_path, params={"limit": 2, "cursor": first["cursor"]}).json()
+
+    assert set(ids) == minted
+    assert [key["id"] for key in first["items"]] + [key["id"] for key in second["items"]] == ids
+    assert first["cursor"] == ids[1]
+    assert second["cursor"] is None
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"), [({"cursor": "0" * 32}, 400), ({"cursor": "x"}, 422), ({"limit": 0}, 422)]
+)
+def test_bad_paging_is_refused(owner: TestClient, keys_path: str, params: Json, expected: int) -> None:
+    """A cursor naming no key of the environment is a 400; a malformed cursor or limit a 422."""
+    owner.post(keys_path, json={"kind": "server", "name": "Backend"})
+
+    assert owner.get(keys_path, params=params).status_code == expected
+
+
+def test_minting_past_the_live_key_cap_is_refused(owner: TestClient, keys_path: str) -> None:
+    """An environment holds a capped number of unrevoked keys; revoking one frees a slot."""
+    ids = [
+        owner.post(keys_path, json={"kind": "client", "name": f"Key {n}"}).json()["id"]
+        for n in range(MAX_LIVE_KEYS_PER_ENVIRONMENT)
+    ]
+    staging = keys_path.replace("/production/", "/staging/")
+
+    refused = owner.post(keys_path, json={"kind": "server", "name": "One too many"})
+    elsewhere = owner.post(staging, json={"kind": "server", "name": "Other environment"})
+    owner.post(f"{keys_path}/{ids[0]}/revoke")
+    freed = owner.post(keys_path, json={"kind": "server", "name": "Replacement"})
+
+    assert refused.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert elsewhere.status_code == HTTPStatus.CREATED
+    assert freed.status_code == HTTPStatus.CREATED

@@ -35,7 +35,7 @@ from app.models import (
     ProjectUpdate,
     SdkKey,
     SdkKeyCreate,
-    SdkKeyList,
+    SdkKeyPage,
     VersionedChange,
 )
 from app.sdk_keys import SdkKeyService
@@ -531,13 +531,28 @@ SDK_KEYS_PATH: Final = "/projects/{project_key}/environments/{environment_key}/s
 """The collection of one environment's SDK keys."""
 
 
+class SdkKeyPaging(BaseModel):
+    """The query parameters of the SDK key list route.
+
+    Attributes:
+        cursor: The ``cursor`` of the previous page, or ``None`` for the first page.
+        limit: The most keys to return, 1 to 100.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    cursor: Annotated[str | None, Field(pattern=SDK_KEY_ID_PATTERN)] = None
+    limit: Annotated[int, Field(ge=1, le=100)] = 50
+
+
 @router.post(SDK_KEYS_PATH, status_code=status.HTTP_201_CREATED, tags=["sdk-keys"])
 async def mint_sdk_key(
     ctx: Writer, keys: Keys, project_key: ProjectKey, environment_key: EnvironmentKey, body: SdkKeyCreate
 ) -> MintedSdkKey:
     """Mint a server or client SDK key for a live environment.
 
-    The response is the only place the key's secret ever appears: only its hash is stored.
+    The response is the only place the key's secret ever appears: only its hash is stored. An
+    environment holds a capped number of unrevoked keys; minting past the cap is a 422.
 
     Args:
         ctx: The caller's org context.
@@ -549,25 +564,30 @@ async def mint_sdk_key(
     Returns:
         The minted key with its secret.
     """
-    return await keys.mint_key(ctx, project_key, environment_key, body)
+    return await _checked(keys.mint_key(ctx, project_key, environment_key, body))
 
 
 @router.get(SDK_KEYS_PATH, tags=["sdk-keys"])
 async def list_sdk_keys(
-    ctx: Reader, keys: Keys, project_key: ProjectKey, environment_key: EnvironmentKey
-) -> SdkKeyList:
-    """List an environment's SDK keys, revoked ones included, without their secrets.
+    ctx: Reader,
+    keys: Keys,
+    project_key: ProjectKey,
+    environment_key: EnvironmentKey,
+    paging: Annotated[SdkKeyPaging, Query()],
+) -> SdkKeyPage:
+    """List one page of an environment's SDK keys, revoked ones included, without their secrets.
 
     Args:
         ctx: The caller's org context.
         keys: The SDK key service.
         project_key: The project.
         environment_key: The environment.
+        paging: The cursor and page size.
 
     Returns:
-        The keys, oldest first.
+        The page of keys, oldest first, and the cursor for the next one.
     """
-    return SdkKeyList(items=await keys.list_keys(ctx, project_key, environment_key))
+    return await keys.list_keys(ctx, project_key, environment_key, cursor=paging.cursor, limit=paging.limit)
 
 
 @router.post(SDK_KEYS_PATH + "/{key_id}/revoke", tags=["sdk-keys"])
