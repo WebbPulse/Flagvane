@@ -12,6 +12,7 @@ from webbpulse.tenancy.core import SlugUnavailable
 from webbpulse.tenancy.fastapi import org_context_dependency
 from webbpulse.tenancy.store import DynamoOrgDirectory, OrgDirectory, OrgScopedRepository
 
+from app.billing import BILLING_EXCEPTIONS, BILLING_STATE, LazyBillingService, billing_router, default_billing
 from app.config import get_settings
 from app.evaluation import FlagEvaluator
 from app.identity import build_identity_router
@@ -52,7 +53,10 @@ class Health(BaseModel):
 
 
 def create_app(
-    store: FlagStore | None = None, directory: OrgDirectory | None = None, sdk_keys: ApiKeyStore | None = None
+    store: FlagStore | None = None,
+    directory: OrgDirectory | None = None,
+    sdk_keys: ApiKeyStore | None = None,
+    billing: LazyBillingService | None = None,
 ) -> FastAPI:
     """Build the Flagvane API application.
 
@@ -60,6 +64,8 @@ def create_app(
         store: The flag store, defaulting to one over the configured flags table.
         directory: The org directory, defaulting to one over the configured directory table.
         sdk_keys: The SDK key store, defaulting to one over the configured SDK keys table.
+        billing: The billing service behind the Stripe webhook, defaulting to one built on first use
+            from the configured tables and the Stripe parameters in SSM.
 
     Returns:
         The application with every route registered and its OpenAPI document at ``/openapi.json``.
@@ -83,7 +89,7 @@ def create_app(
         error_codes=True,
         validation_details=True,
         dynamodb_error_handlers=True,
-        exception_map=EXCEPTIONS,
+        exception_map={**EXCEPTIONS, **BILLING_EXCEPTIONS},
         docs_url=None,
         redoc_url=None,
     )
@@ -92,6 +98,7 @@ def create_app(
     setattr(application.state, SDK_KEYS_STATE, SdkKeyService(resolved_keys, resolved_store))
     setattr(application.state, DIRECTORY_STATE, resolved_directory)
     setattr(application.state, EVALUATOR_STATE, FlagEvaluator(resolved_store))
+    setattr(application.state, BILLING_STATE, billing or default_billing(settings))
 
     @application.get("/health", tags=["health"])
     def health() -> Health:
@@ -109,6 +116,7 @@ def create_app(
     application.include_router(sdk_router)
     application.include_router(me_router)
     application.include_router(org_router)
+    application.include_router(billing_router)
     if settings.identity_enabled:
         application.include_router(build_identity_router(settings))
     return application
