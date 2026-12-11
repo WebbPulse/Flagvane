@@ -24,6 +24,9 @@ class Settings(BaseServiceSettings):
         identity_frontend_base_url: The console's https URL, which the identity routes build
             email links from and Stripe sends customers back to. ``None`` leaves Checkout and
             the billing portal unavailable.
+        snapshot_cdn_url: Base URL of the CloudFront distribution serving the snapshot bucket,
+            such as ``https://d111111abcdef8.cloudfront.net``, or ``None`` to keep SDKs on
+            ``GET /v1/config`` alone.
     """
 
     service_name: str = Field(default="flagvane-api")
@@ -34,6 +37,7 @@ class Settings(BaseServiceSettings):
     identity_table_prefix: str = Field(default="flagvane-local")
     snapshot_bucket: str | None = Field(default=None)
     identity_frontend_base_url: str | None = Field(default=None)
+    snapshot_cdn_url: str | None = Field(default=None, pattern=r"^https://[^/\s]+/?$")
 
 
 @lru_cache(maxsize=1)

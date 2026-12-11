@@ -132,10 +132,13 @@ class AsyncFlagvaneClient(Evaluator):
             await asyncio.sleep(self._poll_interval)
 
     async def _poll(self) -> None:
-        """Fetch the snapshot once and record the outcome; raises only on cancellation."""
-        try:
-            response = await self._transport.send(self._state.request())
-        except Exception as error:  # noqa: BLE001
-            self._state.record_failure(error)
-            return
-        self._state.record_response(response)
+        """Fetch the snapshot once, falling back from the CDN to the config service; raises only on cancellation."""
+        retry = True
+        while retry:
+            request = self._state.request()
+            try:
+                response = await self._transport.send(request)
+            except Exception as error:  # noqa: BLE001
+                retry = self._state.record_failure(request, error)
+            else:
+                retry = self._state.record_response(request, response)

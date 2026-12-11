@@ -287,6 +287,10 @@ class SdkKeyService:
     async def revoke_key(self, ctx: OrgContext, project_key: str, environment_key: str, key_id: str) -> SdkKey:
         """Revoke one of an environment's keys. Revoking a revoked key changes nothing.
 
+        Revoking rotates the snapshot token of the key's variant, so the CDN path the key may
+        have learned stops answering; the environment's other keys learn the new path from
+        ``GET /v1/config``.
+
         Args:
             ctx: The request's org context.
             project_key: The project.
@@ -312,6 +316,7 @@ class SdkKeyService:
         if not record.is_revoked:
             await asyncio.to_thread(self._keys.revoke, record.key_hash)
             record = await asyncio.to_thread(self._keys.get, record.key_hash) or record
+            await self._store.rotate_snapshot_token(ctx, project_key, environment_key, binding.kind)
         return _view(record, binding)
 
     async def resolve(self, secret: str) -> SdkPrincipal | None:
