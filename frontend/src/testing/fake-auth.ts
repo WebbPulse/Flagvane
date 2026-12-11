@@ -6,7 +6,7 @@
 import { createAuthClient, type AuthClient } from '@webbpulse/auth';
 
 /** The API origin the fake answers on. */
-const FAKE_API_BASE_URL = 'https://api.test';
+export const FAKE_API_BASE_URL = 'https://api.test';
 
 /** The account the fake accepts. */
 export const FAKE_EMAIL = 'ada@example.com';
