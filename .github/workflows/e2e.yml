@@ -134,5 +134,5 @@ jobs:
       working-directory: backend
       install-command: uv sync --frozen --only-group e2e
       codeartifact-domain: webbpulse
-      terraform-workspaces: Flagvane-production
+      terraform-workspaces: Flagvane
       terraform-timeout-minutes: 45
