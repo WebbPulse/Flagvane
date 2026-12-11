@@ -13,6 +13,10 @@ Each item stores its resource as the JSON attribute ``doc`` and its version as `
 which every replacing write conditions on. A flag configuration keeps its targeting, the rule
 operands and targeting keys, apart in the single attribute ``targeting``, the one payload that
 is sealed under the org's key. Nothing is ever deleted; resources are archived instead.
+
+Every change that alters what an environment's SDKs see republishes that environment's config
+snapshots through the store's `SnapshotPublisher`: a flag change republishes every live
+environment of its project, a configuration change or an environment restore just that one.
 """
 
 import asyncio
@@ -26,7 +30,7 @@ from boto3.dynamodb.conditions import Attr, ConditionBase
 from pydantic import BaseModel
 from webbpulse.dynamodb import ConditionFailed
 from webbpulse.tenancy.core import OrgContext, OrgPage
-from webbpulse.tenancy.store import OrgScopedRepository
+from webbpulse.tenancy.store import MAX_QUERY_LIMIT, OrgScopedRepository
 
 from app.models import (
     Environment,
@@ -46,6 +50,8 @@ from app.models import (
     Targeting,
     variation_problems,
 )
+from app.publisher import SnapshotPublisher
+from app.snapshot import ConfigSnapshot, SnapshotVariant, environment_snapshot
 
 PROJECT: Final = "PROJECT"
 ENVIRONMENT: Final = "ENVIRONMENT"
@@ -133,15 +139,24 @@ _FLAGS: Final = _Kind(FLAG, Flag)
 class FlagStore:
     """Tenant-scoped reads and writes of projects, environments, flags and flag configuration."""
 
-    def __init__(self, table: OrgScopedRepository, *, clock: Callable[[], datetime] = _now) -> None:
+    def __init__(
+        self,
+        table: OrgScopedRepository,
+        *,
+        clock: Callable[[], datetime] = _now,
+        publisher: SnapshotPublisher | None = None,
+    ) -> None:
         """Wrap the flags table.
 
         Args:
             table: The org-scoped flags table.
             clock: Returns the current time, for timestamps.
+            publisher: Publishes an environment's config snapshots after every flag change,
+                defaulting to the one the settings describe.
         """
         self.table = table
         self.clock = clock
+        self.publisher = publisher if publisher is not None else SnapshotPublisher.from_settings()
 
     def _expecting(self, version: int) -> ConditionBase:
         """The condition that a write replaces the stored item at one version.
@@ -570,7 +585,12 @@ class FlagStore:
             The environment.
         """
         await self._live(ctx, _PROJECTS, project_key)
-        return await self._set_archived(ctx, _ENVIRONMENTS, environment_key, version, project_key, archived=archived)
+        environment = await self._set_archived(
+            ctx, _ENVIRONMENTS, environment_key, version, project_key, archived=archived
+        )
+        if not archived:
+            await self._publish(ctx, project_key, environment_key)
+        return environment
 
     async def create_flag(self, ctx: OrgContext, project_key: str, body: FlagCreate) -> Flag:
         """Create a flag in a live project, with a fresh bucketing salt.
@@ -585,7 +605,9 @@ class FlagStore:
         """
         await self._live(ctx, _PROJECTS, project_key)
         fields = {**body.model_dump(mode="json"), "project_key": project_key, "salt": secrets.token_hex(_SALT_BYTES)}
-        return await self._create(ctx, _FLAGS, self._new(_FLAGS, fields), project_key)
+        flag = await self._create(ctx, _FLAGS, self._new(_FLAGS, fields), project_key)
+        await self._publish_project(ctx, project_key)
+        return flag
 
     async def get_flag(self, ctx: OrgContext, project_key: str, flag_key: str) -> Flag:
         """Read a flag.
@@ -652,7 +674,9 @@ class FlagStore:
         if problems:
             raise InvalidChangeError(problems)
         changes = body.model_dump(mode="json", exclude_unset=True, exclude={VERSION})
-        return await self._replace(ctx, _FLAGS, current, changes, project_key)
+        flag = await self._replace(ctx, _FLAGS, current, changes, project_key)
+        await self._publish_project(ctx, project_key)
+        return flag
 
     async def set_flag_archived(
         self, ctx: OrgContext, project_key: str, flag_key: str, version: int, *, archived: bool
@@ -670,7 +694,9 @@ class FlagStore:
             The flag.
         """
         await self._live(ctx, _PROJECTS, project_key)
-        return await self._set_archived(ctx, _FLAGS, flag_key, version, project_key, archived=archived)
+        flag = await self._set_archived(ctx, _FLAGS, flag_key, version, project_key, archived=archived)
+        await self._publish_project(ctx, project_key)
+        return flag
 
     @staticmethod
     def _default_configuration(flag: Flag, environment_key: str) -> FlagEnvironment:
@@ -797,7 +823,125 @@ class FlagStore:
             msg = f"The flag {flag_key!r} changed in {environment_key!r}; re-read it and retry."
 
             raise VersionConflictError(msg) from exc
+        await self._publish(ctx, project_key, environment_key)
         return state.with_targeting(body.targeting)
+
+    async def _all[R: Resource](self, ctx: OrgContext, kind: _Kind[R], *parts: str) -> list[R]:
+        """Read every resource of a kind under one parent, archived ones included.
+
+        Args:
+            ctx: The request's org context.
+            kind: The resource kind.
+            parts: Parent keys in the partition key.
+
+        Returns:
+            The resources, in key order.
+        """
+        resources: list[R] = []
+        cursor: str | None = None
+        while True:
+            page = await self._page(ctx, kind, *parts, cursor=cursor, limit=MAX_QUERY_LIMIT, include_archived=True)
+            resources.extend(page.items)
+            cursor = page.cursor
+            if cursor is None:
+                return resources
+
+    async def _configurations(
+        self, ctx: OrgContext, project_key: str, environment_key: str
+    ) -> dict[str, FlagEnvironment]:
+        """Read every saved flag configuration in one environment.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+
+        Returns:
+            The configurations keyed by flag key; flags never configured here are absent.
+        """
+        configurations: dict[str, FlagEnvironment] = {}
+        cursor: str | None = None
+        while True:
+            page = await self.table.query(
+                ctx, FLAG_CONFIG, parts=(project_key, environment_key), cursor=cursor, limit=MAX_QUERY_LIMIT
+            )
+            for item in page.items:
+                configuration = _StoredConfiguration.model_validate_json(str(item[DOC])).with_targeting(
+                    Targeting.model_validate_json(str(item[TARGETING]))
+                )
+                configurations[configuration.flag_key] = configuration
+            cursor = page.cursor
+            if cursor is None:
+                return configurations
+
+    async def environment_flags(
+        self, ctx: OrgContext, project_key: str, environment_key: str
+    ) -> list[tuple[Flag, FlagEnvironment]]:
+        """Read every flag of a project with its configuration in one environment.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+
+        Returns:
+            Every flag, archived ones included, in key order, each with its stored
+            configuration here or its defaults when it was never saved.
+        """
+        flags, configurations = await asyncio.gather(
+            self._all(ctx, _FLAGS, project_key), self._configurations(ctx, project_key, environment_key)
+        )
+        return [
+            (flag, configurations.get(flag.key) or self._default_configuration(flag, environment_key)) for flag in flags
+        ]
+
+    async def config_snapshot(
+        self, ctx: OrgContext, project_key: str, environment_key: str, variant: SnapshotVariant
+    ) -> ConfigSnapshot:
+        """Assemble an environment's config snapshot for a server or a client key.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+            variant: Which keys the snapshot is for.
+
+        Returns:
+            The snapshot.
+        """
+        flags = await self.environment_flags(ctx, project_key, environment_key)
+        return environment_snapshot(project_key, environment_key, flags, variant)
+
+    async def _publish(self, ctx: OrgContext, project_key: str, environment_key: str) -> None:
+        """Publish one environment's config snapshots, when publishing is enabled.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+        """
+        if not self.publisher.enabled:
+            return
+        flags = await self.environment_flags(ctx, project_key, environment_key)
+        await self.publisher.publish(ctx.org_id, project_key, environment_key, flags)
+
+    async def _publish_project(self, ctx: OrgContext, project_key: str) -> None:
+        """Publish the config snapshots of every live environment of a project, when publishing is enabled.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+        """
+        if not self.publisher.enabled:
+            return
+        environments = await self._all(ctx, _ENVIRONMENTS, project_key)
+        await asyncio.gather(
+            *(
+                self._publish(ctx, project_key, environment.key)
+                for environment in environments
+                if not environment.archived
+            )
+        )
 
 
 class _StoredConfiguration(BaseModel):
