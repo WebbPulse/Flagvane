@@ -97,7 +97,7 @@ module "stripe_billing" {
   live_mode         = local.is_production
 
   stripe_webhook_url                   = local.stripe_webhook_url
-  stripe_webhook_secret_parameter_name = "/flag/${var.environment}/stripe/webhook-signing-secret"
+  stripe_webhook_secret_parameter_name = local.stripe_webhook_secret_parameter_name
 
   products = local.stripe_products
   meters   = local.stripe_meters
