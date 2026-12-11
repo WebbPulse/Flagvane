@@ -9,11 +9,12 @@ import { Link } from 'react-router-dom';
 import { useFlagvaneApi } from '../api/context';
 import { listAll } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
-import { projectPath, useRouteParam } from '../routes';
+import { billingPath, projectPath, useRouteParam } from '../routes';
 import { ErrorList } from './ErrorList';
 
 /**
- * Renders the org's live projects as links to their flag lists.
+ * Renders the org's live projects as links to their flag lists, and a link to
+ * the org's billing.
  *
  * @returns The page.
  */
@@ -31,6 +32,9 @@ export function ProjectPicker() {
   return (
     <section>
       <h2>Projects</h2>
+      <p>
+        <Link to={billingPath(org)}>Billing</Link>
+      </p>
       <ErrorList
         messages={
           projects.error === null

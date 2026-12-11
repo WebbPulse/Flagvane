@@ -1,10 +1,11 @@
 /**
  * An in-memory management API for component tests: it keeps the signed-in
- * user's orgs, projects, environments, flags and per-environment
- * configuration, and enforces the version checks the real API does.
+ * user's orgs, projects, environments, flags, per-environment
+ * configuration and billing, and enforces the version checks the real API does.
  */
 
 import { ApiError } from '@webbpulse/api-client';
+import type { BillingSummary, PlanView } from '@webbpulse/billing';
 import { parseOrgId, type OrgRole, type OrgSummary } from '@webbpulse/tenancy';
 
 import type { FlagvaneApi } from '../api/flagvane';
@@ -68,6 +69,68 @@ function slugTaken(): ApiError {
     method: 'POST',
   });
 }
+
+/**
+ * Builds the API error the real API answers for a billing conflict.
+ *
+ * @param detail - Why the request conflicts.
+ * @returns The error.
+ */
+function billingConflict(detail: string): ApiError {
+  return new ApiError({
+    status: 409,
+    statusText: 'Conflict',
+    body: { detail, error_code: 'billing_conflict' },
+    url: 'billing',
+    method: 'POST',
+  });
+}
+
+/** The Free plan, as the API reports it. */
+export const FREE_PLAN: PlanView = {
+  lookupKey: 'flag_free_monthly',
+  name: 'Free',
+  features: [],
+  limits: [{ meter: 'flag.evaluations', kind: 'hard', included: 1_000_000 }],
+  isFree: true,
+};
+
+/** The Pro plan, as the API reports it. */
+export const PRO_PLAN: PlanView = {
+  lookupKey: 'flag_pro_monthly',
+  name: 'Pro',
+  features: [],
+  limits: [{ meter: 'flag.evaluations', kind: 'overage', included: 10_000_000 }],
+  isFree: false,
+};
+
+/**
+ * Builds the billing summary of an org on a plan.
+ *
+ * @param plan - The plan.
+ * @param change - Fields that differ from an entitled org with no subscription.
+ * @returns The summary.
+ */
+export function fakeBilling(plan: PlanView, change: Partial<BillingSummary> = {}): BillingSummary {
+  return {
+    state: 'entitled',
+    status: null,
+    plan,
+    quantity: 0,
+    trialEnd: null,
+    currentPeriodEnd: null,
+    graceEndsAt: null,
+    source: 'stripe',
+    usage: [],
+    ...change,
+  };
+}
+
+/** The Checkout URL the fake answers with. */
+export const FAKE_CHECKOUT_URL = 'https://checkout.stripe.test/session';
+
+/** The portal URL the fake answers with. */
+export const FAKE_PORTAL_URL = 'https://billing.stripe.test/session';
 
 /** The org id component tests open, a well-formed ULID. */
 export const FAKE_ORG_ID = '01JH0000000000000000000000';
@@ -166,6 +229,14 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   readonly flags = new Map<string, Flag>();
   /** Saved configurations by `project/flag/environment`. */
   readonly configs = new Map<string, FlagEnvironment>();
+  /** The org's billing. */
+  billing: BillingSummary = fakeBilling(FREE_PLAN);
+  /** Whether the org has a Stripe customer the portal can open. */
+  hasCustomer = false;
+  /** The plans Checkout was started for, in order. */
+  readonly checkouts: string[] = [];
+  /** How many times the portal was opened. */
+  portalSessions = 0;
 
   /**
    * Adds a project with its environments and flags.
@@ -413,5 +484,26 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     };
     this.configs.set(`${project}/${flag}/${environment}`, next);
     return next;
+  };
+
+  /** {@inheritDoc FlagvaneApi.getBilling} */
+  getBilling: FlagvaneApi['getBilling'] = () => Promise.resolve(this.billing);
+
+  /** {@inheritDoc FlagvaneApi.createCheckoutSession} */
+  createCheckoutSession: FlagvaneApi['createCheckoutSession'] = (_org, lookupKey) => {
+    if (this.billing.status !== null) {
+      return Promise.reject(billingConflict('The org already has a subscription.'));
+    }
+    this.checkouts.push(lookupKey);
+    return Promise.resolve(FAKE_CHECKOUT_URL);
+  };
+
+  /** {@inheritDoc FlagvaneApi.createPortalSession} */
+  createPortalSession: FlagvaneApi['createPortalSession'] = () => {
+    if (!this.hasCustomer) {
+      return Promise.reject(billingConflict('The org has no billing account yet.'));
+    }
+    this.portalSessions += 1;
+    return Promise.resolve(FAKE_PORTAL_URL);
   };
 }

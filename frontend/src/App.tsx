@@ -9,6 +9,7 @@ import { Route, Routes } from 'react-router-dom';
 
 import { FlagvaneApiContext } from './api/context';
 import type { FlagvaneApi } from './api/flagvane';
+import { BillingPage } from './components/BillingPage';
 import { FlagCreatePage } from './components/FlagCreatePage';
 import { FlagEditPage } from './components/FlagEditPage';
 import { FlagList } from './components/FlagList';
@@ -27,6 +28,17 @@ export interface AppProps {
   api: FlagvaneApi;
   /** The session client the API client takes its access token from. */
   auth: AnyAuthClient;
+  /** Sends the browser to a Stripe page; defaults to a full navigation. */
+  redirect?: (url: string) => void;
+}
+
+/**
+ * Sends the browser to another site.
+ *
+ * @param url - The absolute URL.
+ */
+function assignLocation(url: string): void {
+  window.location.assign(url);
 }
 
 /** Shown while the session settles. */
@@ -37,10 +49,10 @@ const SESSION_LOADING = <p>Loading…</p>;
  * registration and email verification needs a session; a visitor without one, or whose session ends, is sent to sign-in
  * and returned afterwards. The caller supplies the router.
  *
- * @param props - The API and session clients.
+ * @param props - The API and session clients, and the redirect to Stripe.
  * @returns The console.
  */
-export function App({ api, auth }: AppProps) {
+export function App({ api, auth, redirect = assignLocation }: AppProps) {
   return (
     <AuthProvider client={auth}>
       <FlagvaneApiContext value={api}>
@@ -77,6 +89,7 @@ export function App({ api, auth }: AppProps) {
               <Route index element={<OrgPicker />} />
               <Route path="orgs/:org" element={<OrgRoute />}>
                 <Route index element={<ProjectPicker />} />
+                <Route path="billing" element={<BillingPage redirect={redirect} />} />
                 <Route path="projects/:project" element={<FlagList />} />
                 <Route path="projects/:project/flags/new" element={<FlagCreatePage />} />
                 <Route path="projects/:project/flags/:flag" element={<FlagEditPage />} />
