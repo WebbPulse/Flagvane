@@ -8,6 +8,7 @@ import { Link, Navigate, useLocation } from 'react-router-dom';
 
 import { REGISTER_PATH, SIGN_IN_AFTER_VERIFY_PATH, SIGN_IN_PATH } from '../routes';
 import { ErrorList } from './ErrorList';
+import { ResendVerificationForm } from './ResendVerificationForm';
 
 /** Shown while the token is being spent. */
 export const VERIFYING = 'Verifying your email address…';
@@ -61,8 +62,8 @@ interface VerificationRefusedProps {
 }
 
 /**
- * Renders a verification that did not go through, with links to sign in or
- * register again.
+ * Renders a verification that did not go through, with a form to request a
+ * new link and links to sign in or register again.
  *
  * @param props - The reason.
  * @returns The refusal.
@@ -72,6 +73,8 @@ function VerificationRefused({ message }: VerificationRefusedProps) {
     <section>
       <h2>Verify your email</h2>
       <ErrorList messages={[message]} />
+      <h3>Send a new link</h3>
+      <ResendVerificationForm />
       <p>
         <Link to={SIGN_IN_PATH}>Go to sign in</Link> or <Link to={REGISTER_PATH}>register</Link>
       </p>
