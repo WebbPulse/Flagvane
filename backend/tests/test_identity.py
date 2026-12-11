@@ -18,43 +18,11 @@ from webbpulse.identity import (
 from app.config import Settings, get_settings
 from app.identity import build_device_grant_stores
 from app.main import create_app
-from tests.conftest import Tenancy
+from tests.conftest import IDENTITY_PREFIX, ISSUER, SIGNING_KEY, Tenancy
 
-IDENTITY_PREFIX = "flagvane-test"
-ISSUER = "http://testserver/api/auth"
-SIGNING_KEY = "arn:aws:kms:us-west-2:111122223333:key/aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa"
 EMAIL = "owner@example.com"
 PASSWORD = "correct horse battery staple 42"  # noqa: S105
 DISCOVERY = "/api/auth/.well-known/openid-configuration"
-
-
-@pytest.fixture
-def identity_client(
-    monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy, dynamodb_resource: object
-) -> Iterator[TestClient]:
-    """A client for the application with the identity routes switched on over moto tables.
-
-    Args:
-        monkeypatch: Sets the identity environment.
-        tenancy: The flags, directory and SDK keys tables.
-        dynamodb_resource: The moto DynamoDB resource.
-
-    Yields:
-        The client.
-    """
-    monkeypatch.setenv("IDENTITY_ENABLED", "true")
-    monkeypatch.setenv("IDENTITY_TABLE_PREFIX", IDENTITY_PREFIX)
-    monkeypatch.setenv("IDENTITY_ENVIRONMENT", "test")
-    monkeypatch.setenv("IDENTITY_ISSUER", ISSUER)
-    monkeypatch.setenv("IDENTITY_AUDIENCE", "flagvane-test-api")
-    monkeypatch.setenv("IDENTITY_SIGNING_KEY_ARNS", f'["{SIGNING_KEY}"]')
-    monkeypatch.setenv("IDENTITY_SIGNER", "local")
-    monkeypatch.setenv("IDENTITY_PASSWORD_BREACH_CHECK", "false")
-    get_settings.cache_clear()
-    create_identity_tables(dynamodb_resource.meta.client, IDENTITY_PREFIX)  # type: ignore[attr-defined]
-    application = create_app(store=tenancy.store, directory=tenancy.directory, sdk_keys=tenancy.sdk_keys)
-    with TestClient(application, base_url="https://testserver") as client:
-        yield client
 
 
 def test_the_identity_routes_are_off_by_default(tenancy: Tenancy) -> None:
