@@ -5,6 +5,7 @@
 
 import { createApiClient } from '@webbpulse/api-client';
 import { createAuthClient } from '@webbpulse/auth';
+import '@webbpulse/ui/styles.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
@@ -19,7 +20,7 @@ if (container === null) {
 }
 
 const config = loadConsoleConfig(import.meta.env);
-const auth = createAuthClient<never>({ baseUrl: config.apiBaseUrl });
+const auth = createAuthClient({ baseUrl: config.apiBaseUrl });
 const api = createFlagvaneApi(
   createApiClient({
     baseUrl: config.apiBaseUrl,

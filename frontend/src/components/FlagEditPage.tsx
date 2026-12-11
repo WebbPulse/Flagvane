@@ -4,12 +4,13 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { useMutationWithRefetch, usePolledQuery } from '@webbpulse/api-client/react';
+import { Button, Spinner } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
 import { queryKeys } from '../api/query-keys';
-import { flagUpdateSchema, type Flag, type FlagUpdate } from '../api/schemas';
+import { flagSchema, flagUpdateSchema, type Flag, type FlagUpdate } from '../api/schemas';
 import { projectPath, useRouteParam } from '../routes';
 import { ErrorList } from './ErrorList';
 import { flagFieldValues, issueMessages, parseTags, type FlagFieldValues } from './flag-fields';
@@ -96,17 +97,24 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
         </p>
         <FlagFields values={fields} onChange={setFields} />
         <ErrorList messages={failures} />
-        <button type="submit" disabled={busy}>
+        <Button type="submit" disabled={busy} loading={save.isMutating}>
           Save changes
-        </button>
-        <Link to={projectPath(org, project)}>Cancel</Link>
+        </Button>
+        <Button asChild variant="ghost">
+          <Link to={projectPath(org, project)}>Cancel</Link>
+        </Button>
       </form>
       {flag.archived ? (
         <p>This flag is archived.</p>
       ) : (
-        <button type="button" onClick={archiveFlag} disabled={busy}>
+        <Button
+          variant="destructive-outline"
+          onClick={archiveFlag}
+          disabled={busy}
+          loading={archive.isMutating}
+        >
           Archive flag
-        </button>
+        </Button>
       )}
     </>
   );
@@ -124,6 +132,7 @@ export function FlagEditPage() {
   const flagKey = useRouteParam('flag');
   const flag = usePolledQuery(({ signal }) => api.getFlag(org, project, flagKey, { signal }), {
     queryKey: queryKeys.flag(org, project, flagKey),
+    parse: flagSchema,
   });
 
   return (
@@ -134,7 +143,7 @@ export function FlagEditPage() {
           flag.error === null ? [] : [errorMessage(flag.error, 'The flag could not be loaded.')]
         }
       />
-      {flag.isLoading ? <p>Loading flag…</p> : null}
+      {flag.isLoading ? <Spinner label="Loading flag" /> : null}
       {flag.data === null ? null : (
         <FlagEditForm key={flag.data.version} org={org} project={project} flag={flag.data} />
       )}

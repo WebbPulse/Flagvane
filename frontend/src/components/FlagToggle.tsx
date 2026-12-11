@@ -4,10 +4,11 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { useMutationWithRefetch, usePolledQuery } from '@webbpulse/api-client/react';
+import { Switch } from '@webbpulse/ui';
 
 import { useFlagvaneApi } from '../api/context';
 import { queryKeys } from '../api/query-keys';
-import type { FlagEnvironment } from '../api/schemas';
+import { flagEnvironmentSchema, type FlagEnvironment } from '../api/schemas';
 
 /** How often a switch re-reads its configuration, in milliseconds. */
 const TOGGLE_POLL_MS = 60_000;
@@ -50,6 +51,7 @@ export function FlagToggle({
     {
       queryKey: key,
       intervalMs: TOGGLE_POLL_MS,
+      parse: flagEnvironmentSchema,
     },
   );
   const change = useMutationWithRefetch(
@@ -65,15 +67,13 @@ export function FlagToggle({
 
   return (
     <>
-      <input
-        type="checkbox"
-        role="switch"
+      <Switch
         aria-label={`${flagName} in ${environmentName}`}
         checked={config.data?.on ?? false}
         disabled={config.data === null || change.isMutating}
-        onChange={(event) => {
+        onCheckedChange={(on) => {
           if (config.data !== null) {
-            change.mutate(config.data, event.target.checked).catch(() => undefined);
+            change.mutate(config.data, on).catch(() => undefined);
           }
         }}
       />

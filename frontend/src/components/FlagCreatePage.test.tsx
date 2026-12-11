@@ -51,10 +51,10 @@ describe('FlagCreatePage', () => {
     fireEvent.click(screen.getByLabelText('Available to client-side SDKs'));
     fireEvent.click(screen.getByRole('button', { name: 'Create flag' }));
 
-    const toggle = await screen.findByRole<HTMLInputElement>('switch', {
+    const toggle = await screen.findByRole('switch', {
       name: 'Dark mode in Staging',
     });
-    expect(toggle.checked).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect(create).toHaveBeenCalledWith(FAKE_ORG_ID, 'web', {
       key: 'dark-mode',
       name: 'Dark mode',

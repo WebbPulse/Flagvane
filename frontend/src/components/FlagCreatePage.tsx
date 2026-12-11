@@ -4,6 +4,7 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { useMutationWithRefetch } from '@webbpulse/api-client/react';
+import { Button, Field, Input } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -76,23 +77,27 @@ export function FlagCreatePage() {
     <section>
       <h2>New flag</h2>
       <form onSubmit={submit} noValidate>
-        <label>
-          Key
-          <input
-            name="key"
-            required
-            value={key}
-            onChange={(event) => {
-              setKey(event.target.value);
-            }}
-          />
-        </label>
+        <Field label="Key">
+          {(control) => (
+            <Input
+              {...control}
+              name="key"
+              required
+              value={key}
+              onChange={(event) => {
+                setKey(event.target.value);
+              }}
+            />
+          )}
+        </Field>
         <FlagFields values={fields} onChange={setFields} />
         <ErrorList messages={failures} />
-        <button type="submit" disabled={create.isMutating}>
+        <Button type="submit" loading={create.isMutating}>
           Create flag
-        </button>
-        <Link to={projectPath(org, project)}>Cancel</Link>
+        </Button>
+        <Button asChild variant="ghost">
+          <Link to={projectPath(org, project)}>Cancel</Link>
+        </Button>
       </form>
     </section>
   );

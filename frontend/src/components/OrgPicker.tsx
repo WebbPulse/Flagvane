@@ -4,6 +4,8 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { usePolledQuery } from '@webbpulse/api-client/react';
+import { MY_ORGS_PATH, parseOrgSummaries } from '@webbpulse/tenancy';
+import { Spinner } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
@@ -20,9 +22,13 @@ import { OrgCreateForm } from './OrgCreateForm';
  */
 export function OrgPicker() {
   const api = useFlagvaneApi();
-  const orgs = usePolledQuery(({ signal }) => api.listMyOrgs({ signal }), {
-    queryKey: queryKeys.myOrgs(),
-  });
+  const orgs = usePolledQuery(
+    async ({ signal }) => (await api.http.get(MY_ORGS_PATH, { signal })).data,
+    {
+      queryKey: queryKeys.myOrgs(),
+      parse: parseOrgSummaries,
+    },
+  );
 
   return (
     <section>
@@ -34,7 +40,7 @@ export function OrgPicker() {
             : [errorMessage(orgs.error, 'Your organizations could not be loaded.')]
         }
       />
-      {orgs.isLoading ? <p>Loading organizations…</p> : null}
+      {orgs.isLoading ? <Spinner label="Loading organizations" /> : null}
       {orgs.data?.length === 0 ? (
         <p>You are not a member of any organization yet. Create one to get started.</p>
       ) : null}

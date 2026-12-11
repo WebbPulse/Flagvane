@@ -4,6 +4,7 @@
 
 import type { EmailRequestOutcome } from '@webbpulse/auth';
 import { useAuthClient, useEmailVerificationResend } from '@webbpulse/auth/react';
+import { Button, Field, Input } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 
 import { ErrorList } from './ErrorList';
@@ -88,22 +89,24 @@ export function ResendVerificationForm({ initialEmail = '' }: ResendVerification
 
   return (
     <form onSubmit={submit} aria-label="Request a new verification link">
-      <label>
-        Email
-        <input
-          name="email"
-          type="email"
-          autoComplete="email"
-          required
-          value={email}
-          onChange={(event) => {
-            setEmail(event.target.value);
-          }}
-        />
-      </label>
-      <button type="submit" disabled={sending || remaining > 0}>
+      <Field label="Email">
+        {(control) => (
+          <Input
+            {...control}
+            name="email"
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(event) => {
+              setEmail(event.target.value);
+            }}
+          />
+        )}
+      </Field>
+      <Button type="submit" variant="secondary" disabled={remaining > 0} loading={sending}>
         Send a new link
-      </button>
+      </Button>
       {remaining > 0 ? <p>You can request another link in {remaining} seconds.</p> : null}
       {notice?.kind === 'sent' ? <p role="status">{notice.text}</p> : null}
       <ErrorList messages={notice?.kind === 'problem' ? [notice.text] : []} />

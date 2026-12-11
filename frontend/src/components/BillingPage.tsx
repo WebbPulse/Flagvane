@@ -4,15 +4,23 @@
  */
 
 import { errorMessage } from '@webbpulse/api-client';
-import { usePolledQuery } from '@webbpulse/api-client/react';
 import type { BillingSummary, LimitView } from '@webbpulse/billing';
-import { BillingStatusBanner, UsageMeters } from '@webbpulse/billing/react';
-import { canInOrg } from '@webbpulse/tenancy';
+import {
+  BillingProvider,
+  BillingStatusBanner,
+  CheckoutButton,
+  ManageBillingButton,
+  UsageMeters,
+  useBilling,
+} from '@webbpulse/billing/react';
+import { parseOrgId, type OrgId } from '@webbpulse/tenancy';
+import { OrgProvider, usePermission } from '@webbpulse/tenancy/react';
+import { buttonVariants, Spinner } from '@webbpulse/ui';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
-import { queryKeys } from '../api/query-keys';
+import { API_PREFIX } from '../api/flagvane';
 import { CHECKOUT_PARAM, orgPath, useRouteParam } from '../routes';
 import { ErrorList } from './ErrorList';
 
@@ -31,6 +39,13 @@ export interface BillingPageProps {
   redirect: (url: string) => void;
 }
 
+/** Props of {@link BillingPanel}. */
+interface BillingPanelProps {
+  /** The org whose billing the panel shows. */
+  org: OrgId;
+  /** Sends the browser to a Stripe page. */
+  redirect: (url: string) => void;
+}
 /**
  * Describes one plan limit for display.
  *
@@ -60,59 +75,28 @@ function canUpgrade(summary: BillingSummary): boolean {
  * member's role allows. Owners and billing members can upgrade to Pro or open
  * the customer portal; everyone else only reads.
  *
- * @param props - The redirect.
- * @returns The page.
+ * @param props - The org and the redirect.
+ * @returns The panel.
  */
-export function BillingPage({ redirect }: BillingPageProps) {
-  const api = useFlagvaneApi();
-  const org = useRouteParam('org');
+function BillingPanel({ org, redirect }: BillingPanelProps) {
   const [params] = useSearchParams();
-  const billing = usePolledQuery(({ signal }) => api.getBilling(org, { signal }), {
-    queryKey: queryKeys.billing(org),
-  });
-  const orgs = usePolledQuery(({ signal }) => api.listMyOrgs({ signal }), {
-    queryKey: queryKeys.myOrgs(),
-  });
-  const [pending, setPending] = useState(false);
+  const { summary, error } = useBilling(org);
+  const canManage = usePermission('billing:manage', org);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  const membership = orgs.data?.find((candidate) => candidate.orgId === org);
-  const canManage = membership !== undefined && canInOrg(membership, 'billing:manage');
   const outcome = CHECKOUT_OUTCOMES[params.get(CHECKOUT_PARAM) ?? ''];
-  const summary = billing.data;
-
-  /**
-   * Opens a Stripe session and sends the browser to it.
-   *
-   * @param start - Creates the session and resolves to its URL.
-   * @param fallback - The message shown when the API gives none.
-   */
-  const openSession = (start: () => Promise<string>, fallback: string): void => {
-    setPending(true);
-    setActionError(null);
-    start().then(redirect, (error: unknown) => {
-      setActionError(errorMessage(error, fallback));
-      setPending(false);
-    });
-  };
+  const actionClass = buttonVariants();
 
   return (
-    <section>
-      <h2>Billing</h2>
-      <p>
-        <Link to={orgPath(org)}>Back to projects</Link>
-      </p>
+    <>
       {outcome === undefined ? null : <p role="status">{outcome}</p>}
       <ErrorList
         messages={[
-          ...(billing.error === null
-            ? []
-            : [errorMessage(billing.error, 'Billing could not be loaded.')]),
+          ...(error === undefined ? [] : [errorMessage(error, 'Billing could not be loaded.')]),
           ...(actionError === null ? [] : [actionError]),
         ]}
       />
-      {billing.isLoading ? <p>Loading billing…</p> : null}
-      {summary === null ? null : (
+      {summary === undefined && error === undefined ? <Spinner label="Loading billing" /> : null}
+      {summary === undefined ? null : (
         <>
           <BillingStatusBanner summary={summary} />
           <h3>Plan: {summary.plan?.name ?? 'None'}</h3>
@@ -124,39 +108,67 @@ export function BillingPage({ redirect }: BillingPageProps) {
           {summary.usage.length === 0 ? null : (
             <UsageMeters usage={summary.usage} limits={summary.plan?.limits} />
           )}
-          {canManage && canUpgrade(summary) ? (
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => {
-                openSession(
-                  () => api.createCheckoutSession(org, PRO_LOOKUP_KEY),
-                  'Checkout could not be started.',
-                );
+          {canUpgrade(summary) ? (
+            <CheckoutButton
+              orgId={org}
+              lookupKey={PRO_LOOKUP_KEY}
+              className={actionClass}
+              redirect={redirect}
+              onError={(failure) => {
+                setActionError(errorMessage(failure, 'Checkout could not be started.'));
               }}
             >
               Upgrade to Pro
-            </button>
+            </CheckoutButton>
           ) : null}
-          {canManage && summary.status !== null ? (
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => {
-                openSession(
-                  () => api.createPortalSession(org),
-                  'The billing portal could not be opened.',
-                );
+          {summary.status === null ? null : (
+            <ManageBillingButton
+              orgId={org}
+              className={actionClass}
+              redirect={redirect}
+              onError={(failure) => {
+                setActionError(errorMessage(failure, 'The billing portal could not be opened.'));
               }}
-            >
-              Manage billing
-            </button>
-          ) : null}
-          {orgs.data !== null && !canManage ? (
+            />
+          )}
+          {canManage ? null : (
             <p>Only an owner or a billing member can change this organization’s plan.</p>
-          ) : null}
+          )}
         </>
       )}
+    </>
+  );
+}
+
+/**
+ * Renders the billing page of the org named by the route, loading the
+ * signed-in user's orgs for the role checks and reading billing under the
+ * Flagvane API's prefix.
+ *
+ * @param props - The redirect.
+ * @returns The page.
+ */
+export function BillingPage({ redirect }: BillingPageProps) {
+  const { http } = useFlagvaneApi();
+  const org = parseOrgId(useRouteParam('org'));
+
+  return (
+    <section>
+      <h2>Billing</h2>
+      <p>
+        <Link to={orgPath(org)}>Back to projects</Link>
+      </p>
+      <OrgProvider
+        client={http}
+        loading={<Spinner label="Loading billing" />}
+        renderError={(failure) => (
+          <ErrorList messages={[errorMessage(failure, 'Billing could not be loaded.')]} />
+        )}
+      >
+        <BillingProvider basePath={API_PREFIX}>
+          <BillingPanel org={org} redirect={redirect} />
+        </BillingProvider>
+      </OrgProvider>
     </section>
   );
 }

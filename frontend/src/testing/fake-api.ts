@@ -2,9 +2,10 @@
  * An in-memory management API for component tests: it keeps the signed-in
  * user's orgs, projects, environments, flags, per-environment
  * configuration and billing, and enforces the version checks the real API does.
+ * Its HTTP client serves the org list and billing routes the shared packages call.
  */
 
-import { ApiError } from '@webbpulse/api-client';
+import { ApiError, createApiClient, type ApiClient } from '@webbpulse/api-client';
 import type { BillingSummary, PlanView } from '@webbpulse/billing';
 import { parseOrgId, type OrgRole, type OrgSummary } from '@webbpulse/tenancy';
 
@@ -70,20 +71,112 @@ function slugTaken(): ApiError {
   });
 }
 
+/** The origin the fake HTTP client answers on. */
+const FAKE_HTTP_ORIGIN = 'https://api.flagvane.test';
+
 /**
- * Builds the API error the real API answers for a billing conflict.
+ * Builds a JSON response.
+ *
+ * @param body - The body to encode.
+ * @param status - The HTTP status.
+ * @returns The response.
+ */
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+/**
+ * Builds the response the real API answers for a billing conflict.
  *
  * @param detail - Why the request conflicts.
- * @returns The error.
+ * @returns The response.
  */
-function billingConflict(detail: string): ApiError {
-  return new ApiError({
-    status: 409,
-    statusText: 'Conflict',
-    body: { detail, error_code: 'billing_conflict' },
-    url: 'billing',
-    method: 'POST',
-  });
+function billingConflict(detail: string): Response {
+  return jsonResponse({ detail, error_code: 'billing_conflict' }, 409);
+}
+
+/**
+ * Encodes an org summary the way `GET /me/orgs` sends it.
+ *
+ * @param org - The org.
+ * @returns The snake case body.
+ */
+function wireOrg(org: OrgSummary): Record<string, string> {
+  return { org_id: org.orgId, slug: org.slug, name: org.name, status: org.status, role: org.role };
+}
+
+/**
+ * Encodes a plan the way the billing routes send it.
+ *
+ * @param plan - The plan.
+ * @returns The snake case body.
+ */
+function wirePlan(plan: PlanView): Record<string, unknown> {
+  return {
+    lookup_key: plan.lookupKey,
+    name: plan.name,
+    features: plan.features,
+    limits: plan.limits,
+    is_free: plan.isFree,
+  };
+}
+
+/**
+ * Encodes a billing summary the way `GET /v1/orgs/{org}/billing` sends it.
+ *
+ * @param summary - The summary.
+ * @returns The snake case body.
+ */
+function wireBilling(summary: BillingSummary): Record<string, unknown> {
+  return {
+    state: summary.state,
+    status: summary.status,
+    plan: summary.plan === null ? null : wirePlan(summary.plan),
+    quantity: summary.quantity,
+    trial_end: summary.trialEnd,
+    current_period_end: summary.currentPeriodEnd,
+    grace_ends_at: summary.graceEndsAt,
+    source: summary.source,
+    usage: summary.usage.map((line) => ({
+      meter: line.meter,
+      used: line.used,
+      included: line.included,
+      period_end: line.periodEnd,
+    })),
+  };
+}
+
+/**
+ * Resolves a fetch input to its URL.
+ *
+ * @param input - What fetch was called with.
+ * @returns The URL.
+ */
+function urlOf(input: string | URL | Request): URL {
+  if (input instanceof URL) {
+    return input;
+  }
+  return new URL(typeof input === 'string' ? input : input.url);
+}
+
+/**
+ * Reads the `lookup_key` of a Checkout request body.
+ *
+ * @param body - The request body.
+ * @returns The lookup key, or null when the body has none.
+ */
+function lookupKeyOf(body: RequestInit['body']): string | null {
+  if (typeof body !== 'string') {
+    return null;
+  }
+  const parsed: unknown = JSON.parse(body);
+  if (typeof parsed !== 'object' || parsed === null || !('lookup_key' in parsed)) {
+    return null;
+  }
+  return typeof parsed.lookup_key === 'string' ? parsed.lookup_key : null;
 }
 
 /** The Free plan, as the API reports it. */
@@ -237,6 +330,57 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   readonly checkouts: string[] = [];
   /** How many times the portal was opened. */
   portalSessions = 0;
+  /** Whether `GET /me/orgs` never answers, to hold pages in their loading state. */
+  orgListPending = false;
+  /** The HTTP client, answering the org list and billing routes from this fake. */
+  readonly http: ApiClient = createApiClient({
+    baseUrl: FAKE_HTTP_ORIGIN,
+    fetch: (input, init) => {
+      const url = urlOf(input);
+      if (this.orgListPending && url.pathname === '/me/orgs') {
+        return new Promise<never>(() => undefined);
+      }
+      return Promise.resolve(this.serve(url, init));
+    },
+    retries: 0,
+  });
+
+  /**
+   * Answers one HTTP request the shared org and billing packages make.
+   *
+   * @param url - The request URL.
+   * @param init - The request options.
+   * @returns The response.
+   */
+  private serve(url: URL, init: RequestInit | undefined): Response {
+    const method = init?.method ?? 'GET';
+    const billingPrefix = `/v1/orgs/${FAKE_ORG_ID}/billing`;
+    if (method === 'GET' && url.pathname === '/me/orgs') {
+      return jsonResponse(this.orgs.map(wireOrg));
+    }
+    if (method === 'GET' && url.pathname === billingPrefix) {
+      return jsonResponse(wireBilling(this.billing));
+    }
+    if (method === 'POST' && url.pathname === `${billingPrefix}/checkout-session`) {
+      const lookupKey = lookupKeyOf(init?.body);
+      if (lookupKey === null) {
+        return jsonResponse({ detail: 'lookup_key is required.' }, 422);
+      }
+      if (this.billing.status !== null) {
+        return billingConflict('The org already has a subscription.');
+      }
+      this.checkouts.push(lookupKey);
+      return jsonResponse({ url: FAKE_CHECKOUT_URL });
+    }
+    if (method === 'POST' && url.pathname === `${billingPrefix}/portal-session`) {
+      if (!this.hasCustomer) {
+        return billingConflict('The org has no billing account yet.');
+      }
+      this.portalSessions += 1;
+      return jsonResponse({ url: FAKE_PORTAL_URL });
+    }
+    return jsonResponse({ detail: 'Not found.' }, 404);
+  }
 
   /**
    * Adds a project with its environments and flags.
@@ -320,9 +464,6 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     this.orgs.push(...orgs);
     return this;
   }
-
-  /** {@inheritDoc FlagvaneApi.listMyOrgs} */
-  listMyOrgs: FlagvaneApi['listMyOrgs'] = () => Promise.resolve([...this.orgs]);
 
   /** {@inheritDoc FlagvaneApi.createOrg} */
   createOrg: FlagvaneApi['createOrg'] = ({ name, slug }) => {
@@ -484,26 +625,5 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     };
     this.configs.set(`${project}/${flag}/${environment}`, next);
     return next;
-  };
-
-  /** {@inheritDoc FlagvaneApi.getBilling} */
-  getBilling: FlagvaneApi['getBilling'] = () => Promise.resolve(this.billing);
-
-  /** {@inheritDoc FlagvaneApi.createCheckoutSession} */
-  createCheckoutSession: FlagvaneApi['createCheckoutSession'] = (_org, lookupKey) => {
-    if (this.billing.status !== null) {
-      return Promise.reject(billingConflict('The org already has a subscription.'));
-    }
-    this.checkouts.push(lookupKey);
-    return Promise.resolve(FAKE_CHECKOUT_URL);
-  };
-
-  /** {@inheritDoc FlagvaneApi.createPortalSession} */
-  createPortalSession: FlagvaneApi['createPortalSession'] = () => {
-    if (!this.hasCustomer) {
-      return Promise.reject(billingConflict('The org has no billing account yet.'));
-    }
-    this.portalSessions += 1;
-    return Promise.resolve(FAKE_PORTAL_URL);
   };
 }

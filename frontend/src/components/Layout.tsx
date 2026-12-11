@@ -4,6 +4,7 @@
  */
 
 import { useAuth } from '@webbpulse/auth/react';
+import { Button } from '@webbpulse/ui';
 import { Link, Outlet } from 'react-router-dom';
 
 /**
@@ -20,15 +21,16 @@ export function Layout() {
           <Link to="/">Flagvane</Link>
         </h1>
         {isAuthenticated ? (
-          <button
-            type="button"
-            disabled={isBusy}
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={isBusy}
             onClick={() => {
               void logout();
             }}
           >
             Sign out
-          </button>
+          </Button>
         ) : null}
       </header>
       <main>

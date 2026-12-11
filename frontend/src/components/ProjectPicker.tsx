@@ -4,11 +4,14 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { usePolledQuery } from '@webbpulse/api-client/react';
+import { Spinner } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
+import { z } from 'zod';
 
 import { useFlagvaneApi } from '../api/context';
 import { listAll } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
+import { projectSchema } from '../api/schemas';
 import { billingPath, projectPath, useRouteParam } from '../routes';
 import { ErrorList } from './ErrorList';
 
@@ -26,7 +29,7 @@ export function ProjectPicker() {
       listAll((cursor) =>
         api.listProjects(org, cursor === undefined ? { signal } : { cursor, signal }),
       ),
-    { queryKey: queryKeys.projects(org) },
+    { queryKey: queryKeys.projects(org), parse: z.array(projectSchema) },
   );
 
   return (
@@ -42,7 +45,7 @@ export function ProjectPicker() {
             : [errorMessage(projects.error, 'The projects could not be loaded.')]
         }
       />
-      {projects.isLoading ? <p>Loading projects…</p> : null}
+      {projects.isLoading ? <Spinner label="Loading projects" /> : null}
       {projects.data?.length === 0 ? <p>This organization has no projects yet.</p> : null}
       <ul>
         {projects.data?.map((project) => (

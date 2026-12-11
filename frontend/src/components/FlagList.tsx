@@ -4,22 +4,66 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { usePolledQuery } from '@webbpulse/api-client/react';
+import { Button, Spinner, Table, type TableColumn } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
+import { z } from 'zod';
 
 import { useFlagvaneApi } from '../api/context';
 import { listAll, type FlagvaneApi } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
-import type { Environment, Flag } from '../api/schemas';
+import { environmentSchema, flagSchema, type Environment, type Flag } from '../api/schemas';
 import { flagPath, newFlagPath, orgPath, useRouteParam } from '../routes';
 import { ErrorList } from './ErrorList';
 import { FlagToggle } from './FlagToggle';
 
+/**
+ * What the flag list reads in one query: the project's live environments, the
+ * list's columns, and its live flags, the list's rows.
+ */
+const flagListSchema = z.object({
+  environments: z.array(environmentSchema),
+  flags: z.array(flagSchema),
+});
+
 /** What the flag list reads in one query. */
-interface FlagListData {
-  /** The project's live environments, the list's columns. */
-  environments: Environment[];
-  /** The project's live flags, the list's rows. */
-  flags: Flag[];
+type FlagListData = z.infer<typeof flagListSchema>;
+
+/**
+ * Builds the table's columns: the flag, its kind, then one switch per
+ * environment.
+ *
+ * @param org - The org id.
+ * @param project - The project key.
+ * @param environments - The project's live environments.
+ * @returns The columns.
+ */
+function flagColumns(
+  org: string,
+  project: string,
+  environments: readonly Environment[],
+): TableColumn<Flag>[] {
+  return [
+    {
+      key: 'flag',
+      header: 'Flag',
+      cell: (flag) => <Link to={flagPath(org, project, flag.key)}>{flag.name}</Link>,
+    },
+    { key: 'kind', header: 'Kind', cell: (flag) => flag.kind },
+    ...environments.map((environment): TableColumn<Flag> => ({
+      key: `environment:${environment.key}`,
+      header: environment.name,
+      cell: (flag) => (
+        <FlagToggle
+          org={org}
+          project={project}
+          flag={flag.key}
+          flagName={flag.name}
+          environment={environment.key}
+          environmentName={environment.name}
+        />
+      ),
+    })),
+  ];
 }
 
 /**
@@ -59,6 +103,7 @@ export function FlagList() {
   const project = useRouteParam('project');
   const list = usePolledQuery(({ signal }) => loadFlagList(api, org, project, signal), {
     queryKey: queryKeys.flags(org, project),
+    parse: flagListSchema,
   });
 
   return (
@@ -67,52 +112,25 @@ export function FlagList() {
         <Link to={orgPath(org)}>Projects</Link>
       </nav>
       <h2>Flags in {project}</h2>
-      <Link to={newFlagPath(org, project)}>New flag</Link>
+      <Button asChild>
+        <Link to={newFlagPath(org, project)}>New flag</Link>
+      </Button>
       <ErrorList
         messages={
           list.error === null ? [] : [errorMessage(list.error, 'The flags could not be loaded.')]
         }
       />
-      {list.isLoading ? <p>Loading flags…</p> : null}
+      {list.isLoading ? <Spinner label="Loading flags" /> : null}
       {list.data !== null && list.data.flags.length === 0 ? (
         <p>This project has no flags yet.</p>
       ) : null}
       {list.data !== null && list.data.flags.length > 0 ? (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Flag</th>
-              <th scope="col">Kind</th>
-              {list.data.environments.map((environment) => (
-                <th scope="col" key={environment.key}>
-                  {environment.name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {list.data.flags.map((flag) => (
-              <tr key={flag.key}>
-                <th scope="row">
-                  <Link to={flagPath(org, project, flag.key)}>{flag.name}</Link>
-                </th>
-                <td>{flag.kind}</td>
-                {list.data?.environments.map((environment) => (
-                  <td key={environment.key}>
-                    <FlagToggle
-                      org={org}
-                      project={project}
-                      flag={flag.key}
-                      flagName={flag.name}
-                      environment={environment.key}
-                      environmentName={environment.name}
-                    />
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Table
+          label={`Flags in ${project}`}
+          rows={list.data.flags}
+          rowKey={(flag) => flag.key}
+          columns={flagColumns(org, project, list.data.environments)}
+        />
       ) : null}
     </section>
   );
