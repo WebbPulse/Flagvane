@@ -17,6 +17,7 @@ from webbpulse.tenancy.store import DynamoOrgDirectory, OrgScopedRepository
 
 from app.billing import build_billing_router, build_billing_service
 from app.config import get_settings
+from app.cors import RouteCorsMiddleware
 from app.erasure import OrgEraser
 from app.evaluate_routes import evaluate_router
 from app.evaluation import FlagEvaluator
@@ -96,6 +97,8 @@ def create_app(  # noqa: PLR0913, PLR0917
         The application with every route registered and its OpenAPI document at ``/openapi.json``.
         The identity routes are registered only when ``identity_enabled`` is set.
         The org deletion route is registered only when there is a keyring.
+        ``GET /v1/config`` and ``POST /v1/evaluate`` answer CORS from any origin; every other
+        route only from ``cors_allow_origins``.
 
     Raises:
         pydantic.ValidationError: When identity is enabled and the ``IDENTITY_*`` environment is incomplete.
@@ -110,6 +113,7 @@ def create_app(  # noqa: PLR0913, PLR0917
         version=API_VERSION,
         service_name=settings.service_name,
         settings=settings,
+        cors_allow_origins=(),
         include_health=False,
         instrument=False,
         error_codes=True,
@@ -119,6 +123,7 @@ def create_app(  # noqa: PLR0913, PLR0917
         docs_url=None,
         redoc_url=None,
     )
+    application.add_middleware(RouteCorsMiddleware, console_origins=settings.cors_allow_origins)
     setattr(application.state, STORE_STATE, resolved_store)
     resolved_keys = sdk_keys or DynamoApiKeyStore(Repository(settings.sdk_keys_table))
     setattr(application.state, SDK_KEYS_STATE, SdkKeyService(resolved_keys, resolved_store))

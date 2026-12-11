@@ -85,6 +85,8 @@ module "lambda_api" {
     DIRECTORY_TABLE = module.dynamodb.table_names["directory"]
     SDK_KEYS_TABLE  = module.dynamodb.table_names["sdk_keys"]
 
+    CORS_ALLOW_ORIGINS = module.console.frontend_url
+
     SNAPSHOT_BUCKET  = module.snapshots_bucket.bucket
     SNAPSHOT_CDN_URL = "https://${aws_cloudfront_distribution.snapshots.domain_name}"
 
