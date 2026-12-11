@@ -64,3 +64,6 @@ pythonVersion = "3.10"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv]
+required-version = ">=0.13"
