@@ -24,6 +24,7 @@ from app.main import create_app
 from app.org_deletion import PRODUCT, Boto3Kms, default_keyring
 from app.routes import caller_claims
 from tests.conftest import OUTSIDER, OWNER, TEST_USER_HEADER, Tenancy, _test_claims
+from tests.test_write_guard import OrgBilling
 
 KEK_TABLE = "flagvane-test-keks"
 
@@ -151,3 +152,42 @@ def test_the_keyring_is_built_only_when_its_store_and_key_are_configured(monkeyp
     monkeypatch.setenv("TENANT_CMK_ARN", "arn:aws:kms:us-west-2:111111111111:key/test")
     get_settings.cache_clear()
     assert isinstance(default_keyring(get_settings()), TenantKeyring)
+
+
+@pytest.mark.parametrize("suspended", [False, True])
+def test_an_owner_deletes_a_lapsed_org(
+    tenancy: Tenancy, keyring: TenantKeyring, kek_repo: Repository, deleting_app: FastAPI, *, suspended: bool
+) -> None:
+    """An owner deletes an org whose subscription lapsed, suspended or not, though its writes are refused."""
+    org = tenancy.create_org("lapsed")
+    asyncio.run(provision_org_key(org, directory=tenancy.directory, keyring=keyring))
+    billing = OrgBilling(tenancy, org)
+    billing.put("unpaid")
+    if suspended:
+        billing.suspend("billing")
+    owner = _client(deleting_app, OWNER)
+    assert owner.post(f"/v1/orgs/{org}/projects", json={"key": "web", "name": "Web"}).status_code in {
+        HTTPStatus.PAYMENT_REQUIRED,
+        HTTPStatus.FORBIDDEN,
+    }
+
+    response = owner.delete(f"/v1/orgs/{org}")
+
+    assert response.status_code == HTTPStatus.OK
+    assert _kek_sort_keys(kek_repo, org) == ["SHREDDED"]
+    deleted = asyncio.run(tenancy.directory.get_org(org))
+    assert deleted is not None
+    assert deleted.status == "deleted"
+
+
+def test_only_an_owner_may_delete_a_suspended_org(tenancy: Tenancy, deleting_app: FastAPI) -> None:
+    """Lifting the suspension refusal for deletion still refuses an admin with 403 and a stranger with 404."""
+    org = tenancy.create_org("lapsed")
+    tenancy.add_member(org, OUTSIDER, "admin")
+    OrgBilling(tenancy, org).suspend("billing")
+
+    assert _client(deleting_app, OUTSIDER).delete(f"/v1/orgs/{org}").status_code == HTTPStatus.FORBIDDEN
+    assert _client(deleting_app, "user-stranger").delete(f"/v1/orgs/{org}").status_code == HTTPStatus.NOT_FOUND
+    kept = asyncio.run(tenancy.directory.get_org(org))
+    assert kept is not None
+    assert kept.status == "suspended"

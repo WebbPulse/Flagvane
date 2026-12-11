@@ -22,7 +22,13 @@ from app.evaluate_routes import evaluate_router
 from app.evaluation import FlagEvaluator
 from app.identity import build_device_grant_stores, build_identity_router
 from app.me_routes import me_router
-from app.org_deletion import ERASER_STATE, KEYRING_STATE, default_keyring, org_deletion_router
+from app.org_deletion import (
+    ERASER_STATE,
+    KEYRING_STATE,
+    default_keyring,
+    deletion_context_dependency,
+    org_deletion_router,
+)
 from app.org_routes import org_router
 from app.routes import CLAIMS_STATE, SDK_KEYS_STATE, STORE_STATE, build_claims_dependency, caller_claims, router
 from app.sdk_keys import SdkKeyService
@@ -143,7 +149,8 @@ def create_app(  # noqa: PLR0913, PLR0917
     application.include_router(build_billing_router(resolved_billing, settings))
     application.include_router(evaluate_router, dependencies=[org_context])
     if resolved_keyring is not None:
-        application.include_router(org_deletion_router, dependencies=[org_context])
+        deletion_context = Depends(deletion_context_dependency(resolved_directory, claims_dependency=caller_claims))
+        application.include_router(org_deletion_router, dependencies=[deletion_context])
     application.include_router(sdk_router)
     application.include_router(me_router)
     application.include_router(org_router)

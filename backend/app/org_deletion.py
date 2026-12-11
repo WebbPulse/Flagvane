@@ -7,20 +7,29 @@ the receipt ``parseOrgDeletionReceipt`` validates. The route needs ``org:delete`
 an owner holds.
 
 The route is registered only when the app has a keyring, since there is no shred without one.
+
+It resolves its org context through `deletion_context_dependency`, not the management write
+guard, so an owner can delete an org whose subscription lapsed or that billing suspended.
 """
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from typing import Annotated, Final
 
 import boto3
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from webbpulse.dynamodb import Repository
+from webbpulse.identity.claims import AuthorizerClaims
 from webbpulse.logging import get_logger
-from webbpulse.tenancy.core import OrgContext, OrgId
+from webbpulse.tenancy.core import OrgContext, OrgId, parse_org_id
 from webbpulse.tenancy.crypto import PooledKeyProvider, TenantKeyring
-from webbpulse.tenancy.fastapi import require_org_permission
+from webbpulse.tenancy.fastapi import (
+    ORG_CONTEXT_STATE,
+    ORG_SUSPENDED_ERROR_CODE,
+    org_context_dependency,
+    require_org_permission,
+)
 from webbpulse.tenancy.lifecycle import delete_org
 from webbpulse.tenancy.store import DynamoKekStore, OrgDirectory
 
@@ -98,6 +107,69 @@ class Boto3Kms:
         self.generate_data_key_without_plaintext = client.generate_data_key_without_plaintext
         self.decrypt = client.decrypt
         self.rotate_key_on_demand = client.rotate_key_on_demand
+
+
+def _refused_as_suspended(exc: HTTPException) -> bool:
+    """Whether the shared org context refused the request only because the org is suspended.
+
+    Args:
+        exc: The refusal.
+
+    Returns:
+        True when its detail carries ``org_suspended``.
+    """
+    detail: object = exc.detail
+    return isinstance(detail, dict) and detail.get("error_code") == ORG_SUSPENDED_ERROR_CODE
+
+
+def deletion_context_dependency(
+    directory: OrgDirectory,
+    *,
+    claims_dependency: Callable[..., Awaitable[AuthorizerClaims]],
+) -> Callable[..., Awaitable[OrgContext]]:
+    """Build the org context dependency for deleting an org, which a suspended org does not block.
+
+    It runs the shared `org_context_dependency` unchanged, so every 401 and 404 it gives stays.
+    The shared dependency refuses any write to a suspended org with 403 ``org_suspended``, after
+    it has found the org and the caller's membership; that refusal alone is lifted here, so the
+    org's owner can still delete an org billing suspended. Role checks are left to
+    `require_org_permission`.
+
+    Args:
+        directory: The org directory.
+        claims_dependency: The dependency producing the caller's verified claims.
+
+    Returns:
+        An ``async def`` dependency returning the `OrgContext` and storing it on the request as
+        the shared dependency does.
+    """
+    shared = org_context_dependency(directory, claims_dependency=claims_dependency)
+
+    async def dependency(
+        request: Request,
+        claims: Annotated[AuthorizerClaims, Depends(claims_dependency)],
+    ) -> OrgContext:
+        """Resolve the org context, letting a member through to a suspended org's deletion.
+
+        Raises:
+            HTTPException: Every refusal of the shared dependency except ``org_suspended``.
+        """
+        try:
+            return await shared(request, claims)
+        except HTTPException as exc:
+            if not _refused_as_suspended(exc):
+                raise
+            org_id = parse_org_id(str(request.path_params["org_id"]))
+            org = await directory.get_org(org_id)
+            membership = await directory.get_membership(org_id, str(claims.get("sub", "")))
+            if org is None or org.status != "suspended" or membership is None:
+                raise
+            ctx = OrgContext(org=org, user_id=membership.user_id, role=membership.role)
+            setattr(request.state, ORG_CONTEXT_STATE, ctx)
+            return ctx
+
+    dependency.__name__ = "deletion_org_context"
+    return dependency
 
 
 def default_keyring(settings: Settings) -> TenantKeyring | None:
