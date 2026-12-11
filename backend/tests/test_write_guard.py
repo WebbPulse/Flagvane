@@ -11,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from webbpulse.billing.core import BillingState, SubscriptionStatus
-from webbpulse.tenancy.core import OrgId, SuspensionCause
+from webbpulse.tenancy.core import OrgId, OrgRole, SuspensionCause
 
 from app.billing import PRO_LOOKUP_KEY
 from app.write_guard import BILLING_LAPSED_ERROR_CODE
@@ -21,6 +21,8 @@ from tests.test_api import BOOLEAN_FLAG
 PROJECT: Final = "web"
 ENVIRONMENT: Final = "production"
 FLAG: Final = "new-checkout"
+ADMIN: Final = "user-admin"
+VIEWER: Final = "user-viewer"
 GRACE_EXPIRED: Final = timedelta(days=8)
 """Longer than the catalogue's default seven-day grace period."""
 
@@ -155,6 +157,58 @@ def sdk_key(owner: TestClient, project: str) -> str:
     assert minted.status_code == HTTPStatus.CREATED
     secret: str = minted.json()["secret"]
     return secret
+
+
+@dataclass(frozen=True)
+class MintedKey:
+    """An SDK key minted while the org was entitled.
+
+    Attributes:
+        id: The key's id.
+        secret: The key's secret.
+        revoke_path: The route revoking it.
+    """
+
+    id: str
+    secret: str
+    revoke_path: str
+
+
+@pytest.fixture
+def minted(owner: TestClient, project: str) -> MintedKey:
+    """Mint a server SDK key for the environment while the org is entitled, keeping its id.
+
+    Args:
+        owner: A client authenticated as the org owner.
+        project: The project's path.
+
+    Returns:
+        The key.
+    """
+    keys = f"{project}/environments/{ENVIRONMENT}/sdk-keys"
+    response = owner.post(keys, json={"kind": "server", "name": "Leaked"})
+    assert response.status_code == HTTPStatus.CREATED
+    body = response.json()
+    return MintedKey(id=body["id"], secret=body["secret"], revoke_path=f"{keys}/{body['id']}/revoke")
+
+
+def _member(
+    tenancy: Tenancy, client_for: Callable[[str], TestClient], org: OrgId, user: str, role: OrgRole
+) -> TestClient:
+    """Add a member to the org and return a client authenticated as them.
+
+    Args:
+        tenancy: The test tables and stores.
+        client_for: Builds authenticated clients.
+        org: The org.
+        user: The member's user id.
+        role: The member's role.
+
+    Returns:
+        The client.
+    """
+    tenancy.add_member(org, user, role)
+    return client_for(user)
 
 
 def _create_flag(owner: TestClient, project: str, key: str) -> int:
@@ -324,3 +378,109 @@ def test_the_openapi_document_lists_billing_lapsed_on_writes_only(owner: TestCli
     assert lapsed not in projects["get"]["responses"]
     assert lapsed not in evaluate["post"]["responses"]
     assert lapsed not in paths["/v1/evaluate"]["post"]["responses"]
+
+
+@pytest.mark.parametrize(("user", "role"), [(OWNER, "owner"), (ADMIN, "admin")])
+@pytest.mark.parametrize("cause", ["billing", "operator"])
+def test_a_suspended_org_can_revoke_an_sdk_key(  # noqa: PLR0913, PLR0917
+    tenancy: Tenancy,
+    client_for: Callable[[str], TestClient],
+    billing: OrgBilling,
+    minted: MintedKey,
+    sdk: TestClient,
+    user: str,
+    role: OrgRole,
+    cause: SuspensionCause,
+) -> None:
+    """An owner or admin of a suspended org revokes a leaked SDK key, and the key stops working."""
+    caller = client_for(OWNER) if role == "owner" else _member(tenancy, client_for, billing.org, user, role)
+    if cause == "billing":
+        billing.put("unpaid")
+    billing.suspend(cause)
+
+    response = caller.post(minted.revoke_path)
+    snapshot = sdk.get("/v1/config", headers={"Authorization": f"Bearer {minted.secret}"})
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["revoked_at"] is not None
+    assert snapshot.status_code == HTTPStatus.UNAUTHORIZED
+
+
+@pytest.mark.parametrize("status", ["unpaid", "paused"])
+def test_a_lapsed_org_can_revoke_an_sdk_key(
+    billing: OrgBilling, owner: TestClient, minted: MintedKey, status: SubscriptionStatus
+) -> None:
+    """A lapsed org that was never suspended revokes a key instead of getting ``billing_lapsed``."""
+    billing.put(status)
+
+    response = owner.post(minted.revoke_path)
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["revoked_at"] is not None
+
+
+def test_a_viewer_of_a_suspended_org_still_cannot_revoke(
+    tenancy: Tenancy, client_for: Callable[[str], TestClient], billing: OrgBilling, minted: MintedKey
+) -> None:
+    """The suspension exemption keeps the role check: a viewer's revoke is 403 ``FORBIDDEN``."""
+    viewer = _member(tenancy, client_for, billing.org, VIEWER, "viewer")
+    billing.put("unpaid")
+    billing.suspend("billing")
+
+    response = viewer.post(minted.revoke_path)
+
+    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert response.json()["error_code"] == "FORBIDDEN"
+
+
+@pytest.mark.parametrize("cause", ["billing", "operator"])
+def test_a_suspended_org_member_can_evaluate(
+    billing: OrgBilling, owner: TestClient, project: str, cause: SuspensionCause
+) -> None:
+    """The member evaluate route, a ``POST`` declaring only ``data:read``, answers in a suspended org."""
+    if cause == "billing":
+        billing.put("unpaid")
+    billing.suspend(cause)
+
+    response = owner.post(
+        f"{project}/environments/{ENVIRONMENT}/evaluate",
+        json={"flag_key": FLAG, "context": {"targetingKey": "user-1"}},
+    )
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["value"] is True
+
+
+def test_a_suspended_org_still_cannot_mint_an_sdk_key(billing: OrgBilling, owner: TestClient, project: str) -> None:
+    """Minting stays a management write: a billing-suspended org gets 402 ``billing_lapsed``."""
+    keys = f"{project}/environments/{ENVIRONMENT}/sdk-keys"
+    billing.put("unpaid")
+    billing.suspend("billing")
+
+    lapsed = owner.post(keys, json={"kind": "server", "name": "New"})
+
+    assert lapsed.status_code == HTTPStatus.PAYMENT_REQUIRED
+    _assert_billing_lapsed(lapsed.json())
+
+
+def test_an_operator_suspended_org_still_cannot_mint_an_sdk_key(
+    billing: OrgBilling, owner: TestClient, project: str
+) -> None:
+    """An entitled org an operator suspended gets ``org_suspended`` for a mint, not a billing error."""
+    billing.suspend("operator")
+
+    response = owner.post(f"{project}/environments/{ENVIRONMENT}/sdk-keys", json={"kind": "server", "name": "New"})
+
+    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert response.json()["error_code"] == "org_suspended"
+
+
+def test_the_openapi_document_does_not_list_billing_lapsed_on_revoke(owner: TestClient) -> None:
+    """Revoking never answers ``billing_lapsed``, so its operation does not document the 402."""
+    paths = owner.get("/openapi.json").json()["paths"]
+    revoke = paths["/v1/orgs/{org_id}/projects/{project_key}/environments/{environment_key}/sdk-keys/{key_id}/revoke"]
+    mint = paths["/v1/orgs/{org_id}/projects/{project_key}/environments/{environment_key}/sdk-keys"]
+    lapsed = str(HTTPStatus.PAYMENT_REQUIRED.value)
+
+    assert lapsed not in revoke["post"]["responses"]
+    assert lapsed in mint["post"]["responses"]
