@@ -11,6 +11,7 @@ import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 from webbpulse.billing.core import BillingState
+from webbpulse.billing.metering import UsageBatch
 from webbpulse.billing.stripe import BillingService
 from webbpulse.dynamodb import Repository
 from webbpulse.identity.claims import AuthorizerClaims
@@ -23,13 +24,16 @@ from app.billing import (
     CATALOGUE,
     FREE_LOOKUP_KEY,
     PRO_EVALUATIONS_LOOKUP_KEY,
+    PRO_INCLUDED_EVALUATIONS,
     PRO_LOOKUP_KEY,
     PRODUCT,
     LazyStripeGateway,
+    MeteredBillingService,
 )
 from app.config import get_settings
 from app.main import create_app
 from app.routes import caller_claims
+from app.usage import EVALUATIONS_METER, MonthlyUsage, usage_counter
 from tests.conftest import DIRECTORY_TABLE, OUTSIDER, OWNER, TEST_USER_HEADER, Tenancy
 from tests.test_billing_webhook import RecordingAudit
 
@@ -500,3 +504,111 @@ def test_more_than_one_pro_is_refused_before_stripe(routes: Routes) -> None:
     assert response.json()["error_code"] == "invalid_plan"
     assert routes.gateway.customer_creates == 0
     assert routes.gateway.checkout_sessions == []
+
+
+def _metered_service(tenancy: Tenancy, gateway: BillingGateway) -> MeteredBillingService:
+    """Build the billing service whose summary reads the evaluation counters.
+
+    Args:
+        tenancy: The test tables and stores.
+        gateway: The Stripe gateway, fake or never configured.
+
+    Returns:
+        The billing service.
+    """
+    return MeteredBillingService(
+        gateway,
+        tenancy.directory,
+        CATALOGUE,
+        events=DynamoWebhookEventStore(Repository(DIRECTORY_TABLE)),
+        audit=RecordingAudit(),
+        usage=MonthlyUsage(usage_counter(tenancy.flags)),
+    )
+
+
+def _count(routes: Routes, evaluations: int) -> None:
+    """Count evaluations for the org this hour, as a flush from the evaluate route does.
+
+    Args:
+        routes: The routes under test, naming the org.
+        evaluations: How many evaluations to count.
+    """
+    batch = UsageBatch(
+        org_id=routes.org_id,
+        meter=EVALUATIONS_METER,
+        batch_id="test:1",
+        value=evaluations,
+        event_count=evaluations,
+        window_start=datetime.now(UTC).replace(minute=0, second=0, microsecond=0),
+    )
+    asyncio.run(usage_counter(routes.tenancy.flags).add(batch))
+
+
+def _next_month_start() -> datetime:
+    """Return midnight UTC on the first of next month.
+
+    Returns:
+        The current usage period's end.
+    """
+    now = datetime.now(UTC)
+    return datetime(now.year + now.month // 12, now.month % 12 + 1, 1, tzinfo=UTC)
+
+
+@pytest.fixture
+def metered(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy) -> Iterator[Routes]:
+    """The billing routes with Stripe, the console URL and usage configured.
+
+    Args:
+        monkeypatch: Sets the console URL.
+        tenancy: The test tables and stores.
+
+    Yields:
+        The routes under test.
+    """
+    gateway = FakeStripeGateway(prices={PRO_LOOKUP_KEY: PRO_PRICE, PRO_EVALUATIONS_LOOKUP_KEY: EVALUATIONS_PRICE})
+    with _routes(monkeypatch, tenancy, _metered_service(tenancy, gateway), gateway, CONSOLE_URL) as built:
+        yield built
+
+
+def test_the_summary_shows_this_months_evaluations(metered: Routes) -> None:
+    """A Free org sees its evaluations this month against the 1M allowance, ending at the month's end."""
+    _count(metered, 1234)
+
+    response = metered.client_for(OWNER).get(metered.base)
+
+    assert response.status_code == HTTPStatus.OK
+    (usage,) = response.json()["usage"]
+    assert usage["meter"] == "flag.evaluations"
+    assert usage["used"] == 1234
+    assert usage["included"] == 1_000_000
+    assert datetime.fromisoformat(usage["period_end"]) == _next_month_start()
+
+
+def test_a_pro_org_sees_the_pro_allowance(metered: Routes) -> None:
+    """A Pro org's usage is measured against the 10M evaluations Pro includes."""
+    metered.store_billing(
+        BillingState(
+            org_id=metered.org_id,
+            stripe_customer_id="cus_1",
+            plan_lookup_key=PRO_LOOKUP_KEY,
+            status="active",
+            current_period_end=datetime.now(UTC) + timedelta(days=30),
+        )
+    )
+    _count(metered, 5)
+
+    response = metered.client_for(OWNER).get(metered.base)
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["usage"][0]["included"] == PRO_INCLUDED_EVALUATIONS
+
+
+def test_usage_shows_without_stripe_or_a_console_url(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy) -> None:
+    """Usage reads only DynamoDB, so it shows before Stripe or the console URL are configured."""
+    service = _metered_service(tenancy, LazyStripeGateway(_unconfigured))
+    with _routes(monkeypatch, tenancy, service, FakeStripeGateway(), None) as routes:
+        _count(routes, 9)
+        response = routes.client_for(OWNER).get(routes.base)
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["usage"][0]["used"] == 9

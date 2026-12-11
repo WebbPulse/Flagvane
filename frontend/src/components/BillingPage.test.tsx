@@ -15,6 +15,7 @@ import {
   FakeFlagvaneApi,
   fakeBilling,
   fakeOrg,
+  FREE_PLAN,
   PRO_PLAN,
 } from '../testing/fake-api';
 import { FakeIdentity } from '../testing/fake-auth';
@@ -109,6 +110,25 @@ describe('BillingPage', () => {
     expect(screen.queryByRole('button', { name: 'Manage billing' })).toBeNull();
   });
 
+  it('shows a Free org its evaluations this month against the allowance', async () => {
+    const api = new FakeFlagvaneApi();
+    api.billing = fakeBilling(FREE_PLAN, {
+      usage: [
+        {
+          meter: 'flag.evaluations',
+          used: 120_000,
+          included: 1_000_000,
+          periodEnd: '2027-01-01T00:00:00Z',
+        },
+      ],
+    });
+    renderBilling(api);
+
+    expect(await screen.findByText('Flag evaluations this month')).toBeTruthy();
+    expect(screen.getByText('120,000 of 1,000,000')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('shows a subscribed org on Pro with its usage, and opens the portal', async () => {
     const api = subscribedApi();
     const redirect = renderBilling(api);
@@ -117,7 +137,8 @@ describe('BillingPage', () => {
     expect(
       screen.getByText('10,000,000 evaluations a month included, then billed per extra million.'),
     ).toBeTruthy();
-    expect(screen.getByText('2500000 / 10000000')).toBeTruthy();
+    expect(screen.getByText('Flag evaluations this month')).toBeTruthy();
+    expect(screen.getByText('2,500,000 of 10,000,000')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Upgrade to Pro' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Manage billing' }));

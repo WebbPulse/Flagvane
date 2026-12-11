@@ -2,7 +2,8 @@
 
 The routes are the shared ``webbpulse.billing.fastapi.billing_router``, built with
 ``org_prefix="/v1"``. ``GET /v1/orgs/{org_id}/billing`` answers the org's plan as the shared
-``BillingSummary``, read from the directory table alone, so it works before Stripe is configured.
+``BillingSummary``, read from the directory table, with this UTC month's flag evaluations from the
+counters in the flags table (``app.usage``), so it works before Stripe is configured.
 ``POST /v1/orgs/{org_id}/billing/checkout-session`` and ``POST
 /v1/orgs/{org_id}/billing/portal-session`` answer a Stripe-hosted page to send the browser to. All
 three sit under ``/v1/orgs``, behind the HTTP API's JWT authorizer, and declare ``billing:read`` or
@@ -22,14 +23,20 @@ rather than at import, so the API starts before billing is configured and answer
 
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Final, override
+from datetime import UTC, datetime
+from typing import Any, Final, Protocol, override
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter
 from pydantic import ValidationError
-from webbpulse.billing.core import Limit, Plan, PlanCatalogue
+from webbpulse.billing.core import BillingSummary, Limit, Plan, PlanCatalogue, UsageView, billing_summary, entitlements
 from webbpulse.billing.fastapi import BillingUrls, billing_router
-from webbpulse.billing.stripe import BillingDirectory, BillingService, load_billing_stripe_settings
+from webbpulse.billing.stripe import (
+    BillingDirectory,
+    BillingNotifier,
+    BillingService,
+    load_billing_stripe_settings,
+)
 from webbpulse.dynamodb import Repository
 from webbpulse.integrations.stripe import (
     BillingGateway,
@@ -41,7 +48,7 @@ from webbpulse.integrations.stripe import (
     StripeSignatureError,
 )
 from webbpulse.logging import get_logger
-from webbpulse.tenancy.core import OrgId
+from webbpulse.tenancy.core import AuditSink, OrgContext, OrgId, WebhookEventStore, require_permission
 from webbpulse.tenancy.store import DynamoWebhookEventStore
 
 from app.config import Settings
@@ -497,6 +504,85 @@ def _console_unset() -> StripeNotConfigured:
     return StripeNotConfigured("the console URL billing returns to is unset or not https")
 
 
+def _utcnow() -> datetime:
+    """Return the current UTC time.
+
+    Returns:
+        The time, aware.
+    """
+    return datetime.now(UTC)
+
+
+class UsageReader(Protocol):
+    """Reads an org's usage this period for the billing summary."""
+
+    async def __call__(self, org_id: OrgId, plan: Plan | None) -> tuple[UsageView, ...]:
+        """Return the org's usage per meter this period.
+
+        Args:
+            org_id: The org.
+            plan: The plan the org is entitled to, whose limits are the allowances.
+
+        Returns:
+            One usage line per meter.
+        """
+        ...
+
+
+class MeteredBillingService(BillingService):
+    """The shared billing service, with the summary's usage filled from Flagvane's counters."""
+
+    def __init__(  # noqa: PLR0913
+        self,
+        gateway: BillingGateway,
+        directory: BillingDirectory,
+        catalogue: PlanCatalogue,
+        *,
+        events: WebhookEventStore,
+        audit: AuditSink,
+        usage: UsageReader | None,
+        notifier: BillingNotifier | None = None,
+        clock: Callable[[], datetime] = _utcnow,
+    ) -> None:
+        """Build the service.
+
+        Args:
+            gateway: The Stripe gateway.
+            directory: The org directory holding billing state.
+            catalogue: The product's plans.
+            events: Where webhook event ids are claimed.
+            audit: Where billing changes are recorded.
+            usage: Reads the org's usage for the summary; None leaves the summary without usage.
+            notifier: Told about billing changes.
+            clock: The current UTC time; tests pass a fixed one.
+        """
+        super().__init__(gateway, directory, catalogue, events=events, audit=audit, notifier=notifier, clock=clock)
+        self.usage = usage
+        self._now = clock
+
+    @override
+    async def billing_summary(self, ctx: OrgContext) -> BillingSummary:
+        """The org's billing as the frontend reads it, with this period's usage.
+
+        Args:
+            ctx: The request's org context; the caller needs `billing:read`.
+
+        Returns:
+            The summary.
+
+        Raises:
+            Forbidden: When the caller's role lacks `billing:read`.
+        """
+        if self.usage is None:
+            return await super().billing_summary(ctx)
+        require_permission(ctx, "billing:read")
+        state = await self.state(ctx.org_id)
+        now = self._now()
+        plan = entitlements(state, self.catalogue, now=now).plan
+        usage = await self.usage(ctx.org_id, plan)
+        return billing_summary(state, self.catalogue, now=now, usage=usage)
+
+
 def build_stripe_gateway() -> StripeGateway:
     """Build the Stripe gateway from the Stripe settings in SSM.
 
@@ -514,22 +600,26 @@ def build_stripe_gateway() -> StripeGateway:
     return StripeGateway(stripe_settings)
 
 
-def build_billing_service(settings: Settings, directory: BillingDirectory) -> BillingService:
+def build_billing_service(
+    settings: Settings, directory: BillingDirectory, usage: UsageReader | None = None
+) -> MeteredBillingService:
     """Build the billing service the deployed API uses, over a gateway built on first use.
 
     Args:
         settings: The API's settings, naming the directory table webhook events are claimed in.
         directory: The org directory holding billing state.
+        usage: Reads the org's usage for the summary.
 
     Returns:
         The billing service. Nothing is read from SSM until its first Stripe call.
     """
-    return BillingService(
+    return MeteredBillingService(
         LazyStripeGateway(build_stripe_gateway),
         directory,
         CATALOGUE,
         events=DynamoWebhookEventStore(Repository(settings.directory_table)),
         audit=LoggedAuditSink(),
+        usage=usage,
     )
 
 
@@ -575,12 +665,13 @@ def build_billing_router(service: BillingService, settings: Settings) -> APIRout
             cancel_url=UNCONFIGURED_CONSOLE_URL,
             return_url=UNCONFIGURED_CONSOLE_URL,
         )
-        service = BillingService(
+        service = MeteredBillingService(
             ConsoleGatedGateway(service.gateway),
             service.directory,
             service.catalogue,
             events=service.events,
             audit=service.audit,
+            usage=service.usage if isinstance(service, MeteredBillingService) else None,
             notifier=service.notifier,
         )
     router = APIRouter(tags=["billing"])

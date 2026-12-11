@@ -4,7 +4,7 @@
  */
 
 import { errorMessage } from '@webbpulse/api-client';
-import type { BillingSummary, LimitView } from '@webbpulse/billing';
+import type { BillingSummary, LimitView, UsageView } from '@webbpulse/billing';
 import {
   BillingProvider,
   BillingStatusBanner,
@@ -12,6 +12,7 @@ import {
   ManageBillingButton,
   UsageMeters,
   useBilling,
+  type UsageMetersMessages,
 } from '@webbpulse/billing/react';
 import { parseOrgId, type OrgId } from '@webbpulse/tenancy';
 import { OrgProvider, usePermission } from '@webbpulse/tenancy/react';
@@ -31,6 +32,28 @@ export const PRO_LOOKUP_KEY = 'flag_pro_monthly';
 const CHECKOUT_OUTCOMES: Readonly<Record<string, string>> = {
   success: 'Thanks. Your Pro subscription starts as soon as Stripe confirms the payment.',
   cancelled: 'Checkout was cancelled. Nothing was charged.',
+};
+
+/** What each metered quantity is called on the page. */
+const METER_NAMES: Readonly<Record<string, string>> = {
+  'flag.evaluations': 'Flag evaluations this month',
+};
+
+/**
+ * Formats one usage line's figure: the count, and the allowance when the plan has one.
+ *
+ * @param usage - The usage line.
+ * @returns The figure, such as `2,500,000 of 10,000,000`.
+ */
+function formatUsage(usage: UsageView): string {
+  const used = usage.used.toLocaleString('en-US');
+  return usage.included === null ? used : `${used} of ${usage.included.toLocaleString('en-US')}`;
+}
+
+/** The usage meters' labels, overriding the shared defaults. */
+const USAGE_MESSAGES: Partial<UsageMetersMessages> = {
+  meter: (meter) => METER_NAMES[meter] ?? meter,
+  amount: formatUsage,
 };
 
 /** Props of {@link BillingPage}. */
@@ -106,7 +129,11 @@ function BillingPanel({ org, redirect }: BillingPanelProps) {
             ))}
           </ul>
           {summary.usage.length === 0 ? null : (
-            <UsageMeters usage={summary.usage} limits={summary.plan?.limits} />
+            <UsageMeters
+              usage={summary.usage}
+              limits={summary.plan?.limits}
+              messages={USAGE_MESSAGES}
+            />
           )}
           {canUpgrade(summary) ? (
             <CheckoutButton

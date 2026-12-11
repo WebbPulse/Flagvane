@@ -84,7 +84,8 @@ jobs:
         run: |
           set -euo pipefail
           FUNCTION="flagvane-${ENVIRONMENT}-api"
-          DEPLOY_TARGETS=$(jq -cn --arg fn "$FUNCTION" '{($fn): ["live"]}')
+          REPORTER="flagvane-${ENVIRONMENT}-usage-reporter"
+          DEPLOY_TARGETS=$(jq -cn --arg fn "$FUNCTION" --arg reporter "$REPORTER" '{($fn): ["live"], ($reporter): ["live"]}')
           {
             echo "environment=${ENVIRONMENT}"
             echo "api-function=${FUNCTION}"

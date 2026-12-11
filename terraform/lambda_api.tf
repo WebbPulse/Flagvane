@@ -98,6 +98,8 @@ module "lambda_api" {
     }
   }
 
+  workers = local.lambda_workers
+
   log_retention_days    = var.log_retention_days
   log_format            = "JSON"
   application_log_level = "INFO"
