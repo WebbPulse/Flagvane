@@ -48,7 +48,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@df9096f9248b2274743485f03e247f76565e09ca
+    uses: WebbPulse/.github/.github/workflows/python-lambda-zip.yml@v3
     with:
       environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
       artifact-name: flagvane-api
@@ -126,7 +126,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@df9096f9248b2274743485f03e247f76565e09ca
+    uses: WebbPulse/.github/.github/workflows/lambda-api-deploy.yml@v3
     with:
       environment: ${{ needs.lambda-api-gate.outputs.environment }}
       s3-bucket: ${{ needs.zip.outputs.s3-bucket }}
