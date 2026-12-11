@@ -10,7 +10,7 @@ Feature flags and experiments: a multi-tenant flag service on AWS Lambda with Py
 | `frontend/` | React and Vite console (pnpm, ESLint, Prettier, Vitest). |
 | `sdks/python/` | The `flagvane` Python SDK, no runtime dependencies. |
 | `sdks/typescript/` | The `flagvane` npm SDK, no runtime dependencies. |
-| `terraform/` | DynamoDB table and the API function behind a Lambda Function URL. Workspaces `Flagvane-staging` and `Flagvane` read `env/<environment>.tfvars`. |
+| `terraform/` | DynamoDB tables and the API function behind an API Gateway HTTP API with a JWT authorizer on `/v1/orgs`. Workspaces `Flagvane-staging` and `Flagvane` read `env/<environment>.tfvars`. |
 
 ## Develop
 

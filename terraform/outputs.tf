@@ -19,8 +19,8 @@ output "api_function_name" {
 }
 
 output "api_url" {
-  description = "Function URL of the API's live alias, the base URL the e2e suite and the deploy smoke call. Null until lambda_api_bootstrap_artifact is set."
-  value       = one(aws_lambda_function_url.api[*].function_url)
+  description = "Base URL of the API's HTTP API, without a trailing slash, the E2E_API_BASE_URL Environment variable. Null until lambda_api_bootstrap_artifact is set."
+  value       = one(module.api[*].api_url)
 }
 
 output "github_actions_role_arn" {
@@ -85,10 +85,20 @@ output "cloudfront_distribution_id" {
 
 output "frontend_api_base_url" {
   description = "API base URL the console is built against, without a trailing slash, the VITE_API_BASE_URL Environment variable. Null until lambda_api_bootstrap_artifact is set."
-  value       = local.api_origin
+  value       = one(module.api[*].api_url)
 }
 
 output "frontend_deploy_policy_arn" {
   description = "ARN of the managed policy that lets the deploy role sync the console bucket and invalidate its distribution. This workspace attaches it to the github-actions-deploy role."
   value       = aws_iam_policy.frontend_deploy.arn
+}
+
+output "identity_audience" {
+  description = "The aud claim the HTTP API's JWT authorizer requires on /v1/orgs routes once identity_issuer is set. The issuer must stamp exactly this on the access tokens it mints for Flagvane."
+  value       = local.identity_audience
+}
+
+output "identity_jwt_authorizer_id" {
+  description = "Id of the HTTP API's JWT authorizer, null while identity_issuer or lambda_api_bootstrap_artifact is unset."
+  value       = one(module.api[*].identity_jwt_authorizer_id)
 }

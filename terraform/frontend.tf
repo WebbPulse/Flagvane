@@ -1,7 +1,3 @@
-locals {
-  api_origin = one([for url in aws_lambda_function_url.api[*].function_url : trimsuffix(url, "/")])
-}
-
 module "console" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
   version = "2.64.0"
@@ -12,7 +8,7 @@ module "console" {
   security_headers = {
     content_security_policy = {
       mode        = "enforce"
-      connect_src = compact([local.api_origin])
+      connect_src = local.lambda_api_count == 0 ? [] : [local.api_connect_src]
     }
   }
 }
