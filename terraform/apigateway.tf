@@ -4,6 +4,16 @@ locals {
   api_connect_src = "https://*.execute-api.${var.aws_region}.amazonaws.com"
 
   management_route = { integration = "api", require_identity_jwt = true }
+
+  management_routes = {
+    "ANY /v1/orgs"          = local.management_route
+    "ANY /v1/orgs/{proxy+}" = local.management_route
+    "ANY /me/{proxy+}"      = local.management_route
+  }
+
+  management_preflight_routes = {
+    for key in keys(local.management_routes) : replace(key, "ANY ", "OPTIONS ") => { integration = "api" }
+  }
 }
 
 module "api" {
@@ -20,11 +30,8 @@ module "api" {
   default_integration = "api"
 
   routes = merge(
-    {
-      "ANY /v1/orgs"          = local.management_route
-      "ANY /v1/orgs/{proxy+}" = local.management_route
-      "ANY /me/{proxy+}"      = local.management_route
-    },
+    local.management_routes,
+    local.management_preflight_routes,
     var.device_login_enabled ? {
       "POST /api/auth/device/code"                = { integration = "api" }
       "POST /api/auth/device/token"               = { integration = "api" }
@@ -45,12 +52,4 @@ module "api" {
   identity_jwt_depends_on = [module.lambda_api.alias_arn, module.lambda_api.version, module.identity, aws_iam_role_policy.lambda_api_identity]
 
   access_log_retention_days = var.log_retention_days
-
-  cors_configuration = {
-    allow_origins     = [module.console.frontend_url]
-    allow_methods     = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-    allow_headers     = ["Authorization", "Content-Type"]
-    allow_credentials = true
-    max_age           = 86400
-  }
 }
