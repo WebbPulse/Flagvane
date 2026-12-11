@@ -13,6 +13,7 @@ import { forgetPagedList } from '../api/paged-cache';
 import { queryKeys } from '../api/query-keys';
 import { flagSchema, flagUpdateSchema, type Flag, type FlagUpdate } from '../api/schemas';
 import { projectPath, useRouteParam } from '../routes';
+import { BillingLapsedNotice } from './BillingLapsedNotice';
 import { ErrorList } from './ErrorList';
 import { flagFieldValues, issueMessages, parseTags, type FlagFieldValues } from './flag-fields';
 import { FlagFields } from './FlagFields';
@@ -98,6 +99,7 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
         </p>
         <FlagFields values={fields} onChange={setFields} />
         <ErrorList messages={failures} />
+        <BillingLapsedNotice org={org} errors={[save.error, archive.error]} />
         <Button type="submit" disabled={busy} loading={save.isMutating}>
           Save changes
         </Button>
