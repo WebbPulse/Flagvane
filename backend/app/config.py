@@ -30,6 +30,12 @@ class Settings(BaseServiceSettings):
         snapshot_cdn_url: Base URL of the CloudFront distribution serving the snapshot bucket,
             such as ``https://d111111abcdef8.cloudfront.net``, or ``None`` to keep SDKs on
             ``GET /v1/config`` alone.
+        snapshot_distribution_id: ID of the CloudFront distribution serving the snapshot bucket,
+            which an org's erasure invalidates, or ``None`` to skip the invalidation.
+        kek_store_table: Name of the DynamoDB key-store table holding each org's KEK, or ``None``
+            while there is none, which leaves ``DELETE /v1/orgs/{org_id}`` unregistered.
+        tenant_cmk_arn: ARN of the shared KMS key that wraps each org's KEK, or ``None`` while
+            there is none, which leaves ``DELETE /v1/orgs/{org_id}`` unregistered.
     """
 
     service_name: str = Field(default="flagvane-api")
@@ -42,6 +48,9 @@ class Settings(BaseServiceSettings):
     snapshot_bucket: str | None = Field(default=None)
     identity_frontend_base_url: str | None = Field(default=None)
     snapshot_cdn_url: str | None = Field(default=None, pattern=r"^https://[^/\s]+/?$")
+    snapshot_distribution_id: str | None = Field(default=None)
+    kek_store_table: str | None = Field(default=None)
+    tenant_cmk_arn: str | None = Field(default=None)
 
 
 @lru_cache(maxsize=1)

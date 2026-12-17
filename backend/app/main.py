@@ -11,20 +11,30 @@ from webbpulse.http import create_app as create_service_app
 from webbpulse.identity import DeviceGrantStores
 from webbpulse.identity.api_keys import ApiKeyStore, DynamoApiKeyStore
 from webbpulse.tenancy.core import SlugUnavailable
+from webbpulse.tenancy.crypto import TenantKeyring
 from webbpulse.tenancy.fastapi import org_context_dependency
 from webbpulse.tenancy.store import DynamoOrgDirectory, OrgScopedRepository
 
 from app.billing import build_billing_router, build_billing_service
 from app.config import get_settings
+from app.erasure import OrgEraser
 from app.evaluate_routes import evaluate_router
 from app.evaluation import FlagEvaluator
 from app.identity import build_device_grant_stores, build_identity_router
 from app.me_routes import me_router
+from app.org_deletion import (
+    ERASER_STATE,
+    KEYRING_STATE,
+    default_keyring,
+    deletion_context_dependency,
+    org_deletion_router,
+)
 from app.org_routes import org_router
 from app.routes import CLAIMS_STATE, SDK_KEYS_STATE, STORE_STATE, build_claims_dependency, caller_claims, router
 from app.sdk_keys import SdkKeyService
 from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
 from app.store import AlreadyExistsError, ArchivedError, FlagStore, NotFoundError, VersionConflictError
+from app.write_guard import management_context_dependency
 
 API_VERSION = "1.0.0"
 
@@ -55,12 +65,14 @@ class Health(BaseModel):
     environment: str
 
 
-def create_app(
+def create_app(  # noqa: PLR0913, PLR0917
     store: FlagStore | None = None,
     directory: BillingDirectory | None = None,
     sdk_keys: ApiKeyStore | None = None,
     billing: BillingService | None = None,
     device_grant_stores: DeviceGrantStores | None = None,
+    keyring: TenantKeyring | None = None,
+    eraser: OrgEraser | None = None,
 ) -> FastAPI:
     """Build the Flagvane API application.
 
@@ -75,10 +87,15 @@ def create_app(
             tables while the identity routes and device login are both on. With stores, the
             management API honours a ``flagvane login`` token while its grant is live; without,
             it refuses every device token.
+        keyring: The keyring holding each org's KEK, defaulting to one over the configured key
+            store and shared KMS key. With neither, ``DELETE /v1/orgs/{org_id}`` is not registered.
+        eraser: What erases a deleted org's data, defaulting to one over the configured tables,
+            snapshot bucket and distribution.
 
     Returns:
         The application with every route registered and its OpenAPI document at ``/openapi.json``.
         The identity routes are registered only when ``identity_enabled`` is set.
+        The org deletion route is registered only when there is a keyring.
 
     Raises:
         pydantic.ValidationError: When identity is enabled and the ``IDENTITY_*`` environment is incomplete.
@@ -110,6 +127,9 @@ def create_app(
     resolved_device_stores = device_grant_stores or build_device_grant_stores(settings)
     device_grants = resolved_device_stores.grants if resolved_device_stores is not None else None
     setattr(application.state, CLAIMS_STATE, build_claims_dependency(device_grants))
+    resolved_keyring = keyring or default_keyring(settings)
+    setattr(application.state, KEYRING_STATE, resolved_keyring)
+    setattr(application.state, ERASER_STATE, eraser or OrgEraser.from_settings(settings))
 
     @application.get("/health", tags=["health"])
     def health() -> Health:
@@ -120,12 +140,17 @@ def create_app(
         """
         return Health(status="ok", service=settings.service_name, environment=settings.environment)
 
+    resolved_billing = billing or build_billing_service(settings, resolved_directory)
     org_context = Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))
-    application.include_router(router, dependencies=[org_context])
-    application.include_router(
-        build_billing_router(billing or build_billing_service(settings, resolved_directory), settings)
+    management_context = Depends(
+        management_context_dependency(resolved_directory, resolved_billing, claims_dependency=caller_claims)
     )
+    application.include_router(router, dependencies=[management_context])
+    application.include_router(build_billing_router(resolved_billing, settings))
     application.include_router(evaluate_router, dependencies=[org_context])
+    if resolved_keyring is not None:
+        deletion_context = Depends(deletion_context_dependency(resolved_directory, claims_dependency=caller_claims))
+        application.include_router(org_deletion_router, dependencies=[deletion_context])
     application.include_router(sdk_router)
     application.include_router(me_router)
     application.include_router(org_router)
