@@ -5,6 +5,12 @@ module "console" {
   name    = "${local.prefix}-console"
   comment = "Flagvane ${var.environment} console"
 
+  aliases             = [local.domain_name]
+  acm_certificate_arn = module.console_certificate.certificate_arn
+  create_dns_records  = true
+  dns_records         = { apex = local.domain_name }
+  zone_id             = module.zone.zone_id
+
   security_headers = {
     content_security_policy = {
       mode        = "enforce"

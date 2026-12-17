@@ -1,5 +1,5 @@
 locals {
-  identity_api_host = replace(module.api.api_url, "https://", "")
+  identity_api_host = replace(module.api.api_endpoint, "https://", "")
 
   identity_issuer = coalesce(var.identity_issuer, "https://${local.identity_api_host}/api/auth")
 
@@ -11,7 +11,7 @@ locals {
     IDENTITY_DEVICE_GRANT_ENABLED    = "true"
     IDENTITY_DEVICE_CLIENTS          = jsonencode({ "flagvane-cli" = "Flagvane CLI" })
     IDENTITY_DEVICE_SCOPES_SUPPORTED = jsonencode(["data:read", "data:write"])
-    IDENTITY_DEVICE_LOGIN_URL        = "${module.console.frontend_url}/login"
+    IDENTITY_DEVICE_LOGIN_URL        = "${local.console_default_url}/login"
     APP_SECRETS_ARN                  = module.app_secrets.arns["app"]
   } : {}
 
@@ -28,7 +28,7 @@ locals {
 
       IDENTITY_PRODUCT_NAME      = "Flagvane"
       IDENTITY_RP_NAME           = "Flagvane"
-      IDENTITY_FRONTEND_BASE_URL = module.console.frontend_url
+      IDENTITY_FRONTEND_BASE_URL = local.console_default_url
 
       IDENTITY_EMAIL_FROM            = var.email_from
       IDENTITY_SES_CONFIGURATION_SET = module.ses.configuration_set_name
