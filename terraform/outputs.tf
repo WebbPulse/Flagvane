@@ -69,7 +69,7 @@ output "stripe_webhook_secret_parameter_name" {
 }
 
 output "frontend_url" {
-  description = "Public URL of the console: its CloudFront distribution's default hostname until a custom domain is attached."
+  description = "Public URL of the console: the first alias on the environment's own domain."
   value       = module.console.frontend_url
 }
 
@@ -131,4 +131,19 @@ output "snapshot_bucket_name" {
 output "snapshot_cdn_url" {
   description = "Base URL of the CloudFront distribution serving config snapshots to SDKs, without a trailing slash."
   value       = "https://${aws_cloudfront_distribution.snapshots.domain_name}"
+}
+
+output "route53_zone_id" {
+  description = "Hosted zone of the environment's domain: the apex in production, the delegated staging.<domain_name> child in staging."
+  value       = module.zone.zone_id
+}
+
+output "route53_name_servers" {
+  description = "Name servers of the environment's hosted zone; in staging they are what the parent-zone NS delegation points at."
+  value       = module.zone.name_servers
+}
+
+output "api_custom_url" {
+  description = "Public URL of the API on the environment's own domain, api.<domain>."
+  value       = "https://${local.api_domain_name}"
 }

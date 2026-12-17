@@ -137,3 +137,67 @@ variable "ses_verified_recipients" {
     error_message = "Every ses_verified_recipients entry must be a single email address."
   }
 }
+
+variable "domain_name" {
+  description = "Registered apex domain. Production serves the console on it and the API on api.<domain_name>; staging serves the same pair under staging.<domain_name> from a delegated child zone."
+  type        = string
+  default     = "flagvane.dev"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.domain_name))
+    error_message = "domain_name must be a lowercase DNS name without a trailing dot, such as flagvane.dev."
+  }
+}
+
+variable "apex_route53_zone_id" {
+  description = "Hosted zone id of <domain_name> that the Route 53 Registrar created in the production account. Production imports it into the zone module instead of creating a second zone, because the registrar's NS records point at it."
+  type        = string
+  default     = "Z017559213X77H879LBBD"
+  nullable    = false
+}
+
+variable "parent_route53_zone_id" {
+  description = "Hosted zone id of <domain_name> in the production account. Staging writes the NS delegation for its child zone into it. Pushed to the staging workspace by WebbPulse-Platform."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.environment != "staging" || var.parent_route53_zone_id != null
+    error_message = "parent_route53_zone_id must be set in staging: the staging.<domain_name> zone is delegated from the parent zone owned by the production workspace. WebbPulse-Platform pushes it to the workspace."
+  }
+}
+
+variable "route53_write_role_arn" {
+  description = "IAM role in the production account assumed to write the NS delegation record into parent_route53_zone_id. Pushed to the staging workspace by WebbPulse-Platform; null means no cross-account provider is configured."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.environment != "staging" || var.route53_write_role_arn != null
+    error_message = "route53_write_role_arn must be set in staging: the NS delegation for staging.<domain_name> is written into the parent zone through that role. WebbPulse-Platform pushes it to the workspace."
+  }
+}
+
+variable "route53_read_role_arn" {
+  description = "Read-only counterpart of route53_write_role_arn, assumed instead of it during plans on the WebbPulse control plane. Pushed by WebbPulse-Platform next to the writer."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.route53_write_role_arn == null || var.route53_read_role_arn != null
+    error_message = "route53_read_role_arn must be set whenever route53_write_role_arn is: plans on the WebbPulse control plane assume the reader. WebbPulse-Platform pushes both to the workspace."
+  }
+}
+
+variable "webbpulse_run_phase" {
+  description = "Run phase the WebbPulse control plane exports as TF_VAR_webbpulse_run_phase: plan or apply. Plans assume route53_read_role_arn and applies route53_write_role_arn. Ephemeral so a saved plan never carries plan into its apply."
+  type        = string
+  default     = "apply"
+  ephemeral   = true
+
+  validation {
+    condition     = contains(["plan", "apply"], var.webbpulse_run_phase)
+    error_message = "webbpulse_run_phase must be plan or apply."
+  }
+}
