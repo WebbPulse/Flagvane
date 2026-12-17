@@ -73,6 +73,11 @@ locals {
       actions   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"]
       resources = [local.users_table_arn, "${local.users_table_arn}/index/email_lower-index"]
     },
+    {
+      sid       = "RotateStagingE2eUserPassword"
+      actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+      resources = [module.identity.table_arns["credentials"]]
+    },
   ] : []
 
   github_ci_subjects = flatten([
