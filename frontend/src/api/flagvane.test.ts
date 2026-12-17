@@ -12,7 +12,7 @@ import {
   fakeOrg,
   fakeProject,
 } from '../testing/fake-api';
-import { ApiResponseShapeError, createFlagvaneApi, listAll } from './flagvane';
+import { ApiResponseShapeError, createFlagvaneApi, pageFetcher } from './flagvane';
 
 /** One request the fake server saw. */
 interface SeenRequest {
@@ -163,21 +163,23 @@ describe('createFlagvaneApi', () => {
   });
 });
 
-describe('listAll', () => {
-  it('follows the cursor until it runs out', async () => {
-    const fetchPage = vi.fn((cursor: string | undefined) =>
-      Promise.resolve(
-        cursor === undefined ? { items: [1, 2], cursor: 'b' } : { items: [3], cursor: null },
-      ),
-    );
+describe('pageFetcher', () => {
+  it('reads page one without a cursor and maps the next cursor', async () => {
+    const list = vi.fn(() => Promise.resolve({ items: [1, 2], cursor: 'b' }));
+    const { signal } = new AbortController();
 
-    expect(await listAll(fetchPage)).toEqual([1, 2, 3]);
-    expect(fetchPage).toHaveBeenCalledTimes(2);
+    expect(await pageFetcher(list)(undefined, { signal })).toEqual({
+      items: [1, 2],
+      nextCursor: 'b',
+    });
+    expect(list).toHaveBeenCalledWith({ signal });
   });
 
-  it('stops at the page limit', async () => {
-    const fetchPage = vi.fn(() => Promise.resolve({ items: [1], cursor: 'again' }));
+  it('passes the cursor of a later page and ends on a null cursor', async () => {
+    const list = vi.fn(() => Promise.resolve({ items: [3], cursor: null }));
+    const { signal } = new AbortController();
 
-    expect(await listAll(fetchPage, 3)).toEqual([1, 1, 1]);
+    expect(await pageFetcher(list)('b', { signal })).toEqual({ items: [3], nextCursor: null });
+    expect(list).toHaveBeenCalledWith({ cursor: 'b', signal });
   });
 });

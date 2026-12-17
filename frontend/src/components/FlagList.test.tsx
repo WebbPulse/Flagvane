@@ -2,7 +2,7 @@
  * Tests for the flag list and its per-environment switches.
  */
 
-import { clearPolledQueryCache } from '@webbpulse/api-client/react';
+import { DEFAULT_POLL_INTERVAL_MS, clearPolledQueryCache } from '@webbpulse/api-client/react';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +17,7 @@ import {
 import { renderConsole } from '../testing/render';
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   clearPolledQueryCache();
 });
@@ -118,6 +119,71 @@ describe('FlagList', () => {
       'New checkout could not be changed in Staging.',
     );
     expect(isOn(screen.getByRole('switch', { name: 'New checkout in Staging' }))).toBe(false);
+  });
+
+  it('draws page one of the flags and of the environment columns, and reads more of each on request', async () => {
+    const api = new FakeFlagvaneApi().seed(
+      fakeProject('web', 'Web app'),
+      [
+        fakeEnvironment('web', 'staging', 'Staging'),
+        fakeEnvironment('web', 'production', 'Production'),
+        fakeEnvironment('web', 'qa', 'QA'),
+      ],
+      [
+        fakeFlag('web', 'new-checkout', 'New checkout'),
+        fakeFlag('web', 'dark-mode', 'Dark mode'),
+        fakeFlag('web', 'beta-banner', 'Beta banner'),
+      ],
+    );
+    api.pageSize = 2;
+    const listFlags = vi.spyOn(api, 'listFlags');
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
+
+    expect(await screen.findByRole('link', { name: 'New checkout' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Staging' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Production' })).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'QA' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Dark mode' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Beta banner' })).toBeNull();
+    expect(listFlags).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more environments' }));
+
+    expect(await screen.findByRole('columnheader', { name: 'QA' })).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Load more environments' })).toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more flags' }));
+
+    expect(await screen.findByRole('link', { name: 'Beta banner' })).toBeTruthy();
+    expect(await loadedSwitch('Beta banner in QA')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Load more flags' })).toBeNull();
+    });
+  });
+
+  it('re-reads page one of the flags and environments on the poll interval and keeps later pages', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = new FakeFlagvaneApi().seed(
+      fakeProject('web', 'Web app'),
+      [fakeEnvironment('web', 'staging', 'Staging')],
+      [fakeFlag('web', 'new-checkout', 'New checkout'), fakeFlag('web', 'dark-mode', 'Dark mode')],
+    );
+    api.pageSize = 1;
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more flags' }));
+    expect(await screen.findByRole('link', { name: 'Dark mode' })).toBeTruthy();
+
+    api.flags.set('web/new-checkout', fakeFlag('web', 'new-checkout', 'Checkout v2'));
+    api.environments.set('web/staging', fakeEnvironment('web', 'staging', 'Pre-production'));
+    await vi.advanceTimersByTimeAsync(DEFAULT_POLL_INTERVAL_MS);
+
+    expect(await screen.findByRole('columnheader', { name: 'Pre-production' })).toBeTruthy();
+
+    expect(await screen.findByRole('link', { name: 'Checkout v2' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'New checkout' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Dark mode' })).toBeTruthy();
   });
 
   it('says when the project has no flags', async () => {
