@@ -48,7 +48,6 @@ module "api" {
 
   domain_name     = local.api_domain_name
   certificate_arn = module.api_certificate.certificate_arn
-  zone_id         = module.zone.zone_id
 
   cors_configuration = {
     allow_origins     = local.console_origins

@@ -58,3 +58,15 @@ module "api_certificate" {
 
   depends_on = [module.zone]
 }
+
+resource "aws_route53_record" "api" {
+  zone_id = module.zone.zone_id
+  name    = local.api_domain_name
+  type    = "A"
+
+  alias {
+    name                   = module.api.custom_domain_target_domain_name
+    zone_id                = module.api.custom_domain_hosted_zone_id
+    evaluate_target_health = false
+  }
+}
