@@ -3,7 +3,7 @@
  */
 
 import { errorMessage } from '@webbpulse/api-client';
-import { DEFAULT_POLL_INTERVAL_MS, useAllPages, usePagedList } from '@webbpulse/api-client/react';
+import { DEFAULT_POLL_INTERVAL_MS, usePagedList } from '@webbpulse/api-client/react';
 import { Button, Spinner, Table, type TableColumn } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
@@ -54,8 +54,9 @@ function flagColumns(
 }
 
 /**
- * Renders the project's flags as a table, a page of rows at a time with page
- * one kept fresh, and one switch column per environment.
+ * Renders the project's flags as a table, a page of rows at a time, with one
+ * switch column per environment, also read a page at a time. Page one of each
+ * is kept fresh.
  *
  * @returns The page.
  */
@@ -63,10 +64,11 @@ export function FlagList() {
   const api = useFlagvaneApi();
   const org = useRouteParam('org');
   const project = useRouteParam('project');
-  const environments = useAllPages({
-    reason: 'completeness-critical',
+  const environments = usePagedList<Environment>({
     queryKey: queryKeys.environments(org, project),
     fetchPage: pageFetcher((options) => api.listEnvironments(org, project, options)),
+    refetchInterval: DEFAULT_POLL_INTERVAL_MS,
+    getKey: (environment) => environment.key,
   });
   const flags = usePagedList<Flag>({
     queryKey: queryKeys.flags(org, project),
@@ -100,6 +102,15 @@ export function FlagList() {
           rowKey={(flag) => flag.key}
           columns={flagColumns(org, project, environments.items)}
         />
+      ) : null}
+      {environments.hasMore ? (
+        <Button
+          type="button"
+          loading={environments.isFetchingNext}
+          onClick={environments.fetchNext}
+        >
+          Load more environments
+        </Button>
       ) : null}
       {flags.hasMore ? (
         <Button type="button" loading={flags.isFetchingNext} onClick={flags.fetchNext}>

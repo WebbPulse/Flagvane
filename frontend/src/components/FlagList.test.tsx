@@ -121,7 +121,7 @@ describe('FlagList', () => {
     expect(isOn(screen.getByRole('switch', { name: 'New checkout in Staging' }))).toBe(false);
   });
 
-  it('draws page one of the flags with every environment as a column', async () => {
+  it('draws page one of the flags and of the environment columns, and reads more of each on request', async () => {
     const api = new FakeFlagvaneApi().seed(
       fakeProject('web', 'Web app'),
       [
@@ -142,10 +142,17 @@ describe('FlagList', () => {
     expect(await screen.findByRole('link', { name: 'New checkout' })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Staging' })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Production' })).toBeTruthy();
-    expect(screen.getByRole('columnheader', { name: 'QA' })).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'QA' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Dark mode' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Beta banner' })).toBeNull();
     expect(listFlags).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more environments' }));
+
+    expect(await screen.findByRole('columnheader', { name: 'QA' })).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Load more environments' })).toBeNull();
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Load more flags' }));
 
@@ -156,7 +163,7 @@ describe('FlagList', () => {
     });
   });
 
-  it('re-reads page one of the flags on the poll interval and keeps later pages', async () => {
+  it('re-reads page one of the flags and environments on the poll interval and keeps later pages', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = new FakeFlagvaneApi().seed(
       fakeProject('web', 'Web app'),
@@ -169,7 +176,10 @@ describe('FlagList', () => {
     expect(await screen.findByRole('link', { name: 'Dark mode' })).toBeTruthy();
 
     api.flags.set('web/new-checkout', fakeFlag('web', 'new-checkout', 'Checkout v2'));
+    api.environments.set('web/staging', fakeEnvironment('web', 'staging', 'Pre-production'));
     await vi.advanceTimersByTimeAsync(DEFAULT_POLL_INTERVAL_MS);
+
+    expect(await screen.findByRole('columnheader', { name: 'Pre-production' })).toBeTruthy();
 
     expect(await screen.findByRole('link', { name: 'Checkout v2' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'New checkout' })).toBeNull();
