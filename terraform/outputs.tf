@@ -64,8 +64,8 @@ output "stripe_portal_configuration_id" {
 }
 
 output "stripe_webhook_secret_parameter_name" {
-  description = "SSM SecureString holding the Stripe webhook signing secret, which the webhook handler reads. Null while stripe_billing_enabled is false."
-  value       = one(module.stripe_billing[*].webhook_secret_parameter_name)
+  description = "SSM SecureString holding the Stripe webhook signing secret, which the webhook handler reads. The endpoint is registered in the Stripe dashboard and its secret put here out of band, so it never enters Terraform state. Null while stripe_billing_enabled is false."
+  value       = var.stripe_billing_enabled ? local.stripe_webhook_secret_parameter_name : null
 }
 
 output "frontend_url" {
