@@ -194,6 +194,7 @@ jobs:
     with:
       working-directory: backend
       install-command: uv sync --frozen --only-group e2e
+      pytest-args: "-o addopts="
       codeartifact-domain: webbpulse
       terraform-workspaces: Flagvane-staging
     secrets:
@@ -213,6 +214,7 @@ jobs:
       deploy-workflows: "Deploy Backend"
       working-directory: backend
       install-command: uv sync --frozen --only-group e2e
+      pytest-args: "-o addopts="
       codeartifact-domain: webbpulse
       terraform-workspaces: Flagvane
       terraform-timeout-minutes: 45
