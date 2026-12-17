@@ -87,8 +87,8 @@ def test_resolves_every_type(flags: OpenFeatureClient) -> None:
     assert (
         flags.get_string_value("banner-text", "x", EvaluationContext(targeting_key="user-vip")) == "Welcome back, VIP"
     )
-    assert flags.get_integer_value("max-items", 0) == 10  # noqa: PLR2004
-    assert flags.get_float_value("max-items", 0.0) == 10.0  # noqa: PLR2004
+    assert flags.get_integer_value("max-items", 0) == 10
+    assert flags.get_float_value("max-items", 0.0) == 10.0
     assert flags.get_object_value("checkout-layout", {}, beta) == {"columns": 2, "theme": "dark"}
 
 

@@ -21,6 +21,7 @@ jobs:
       sdk-python: ${{ steps.filter.outputs.sdk-python }}
       sdk-typescript: ${{ steps.filter.outputs.sdk-typescript }}
       terraform: ${{ steps.filter.outputs.terraform }}
+      cli: ${{ steps.filter.outputs.cli }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,6 +50,9 @@ jobs:
             terraform:
               - 'terraform/**'
               - '.github/workflows/ci.yml'
+            cli:
+              - 'cli/**'
+              - '.github/workflows/ci.yml'
 
   backend:
     name: Backend
@@ -66,7 +70,7 @@ jobs:
         uv sync --frozen --all-groups &&
         uv run --no-sync python -c
         'import importlib.metadata as m; print("webbpulse", m.version("webbpulse"))'
-      ruff-target: "app tests e2e"
+      ruff-target: "app tests e2e scripts"
       typecheck-command: pyright
       security-commands: |
         bandit -c pyproject.toml -r app -ll
@@ -124,6 +128,32 @@ jobs:
       pytest-workers: ""
       coverage-source: flagvane
 
+  cli:
+    name: CLI and MCP server
+    needs: changes
+    if: needs.changes.outputs.cli == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/.github/.github/workflows/python-ci.yml@v3
+    with:
+      python-version: "3.13"
+      working-directory: cli
+      install-command: uv lock --check && uv sync --frozen --all-groups && uv build
+      ruff-target: "src tests"
+      typecheck-command: pyright
+      security-commands: |
+        bandit -c pyproject.toml -r src -ll
+        uv export --frozen --no-dev --no-emit-project --no-hashes --no-emit-package webbpulse -o /tmp/requirements-audit.txt && pip-audit --no-deps -r /tmp/requirements-audit.txt
+      pytest-workers: ""
+      coverage-source: flagvane_cli
+      codeartifact-domain: webbpulse
+      codeartifact-index: codeartifact
+      aws-region: us-west-2
+    secrets:
+      role-to-assume: ${{ vars.CI_AWS_ROLE_ARN || vars.CODEARTIFACT_READ_ROLE_ARN }}
+      codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
+
   sdk-python-runtime-deps:
     name: Python SDK has no runtime dependencies
     needs: changes
@@ -142,7 +172,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.10"
+          version: "0.13.14"
           enable-cache: false
 
       - name: Install only the locked build backend
@@ -224,6 +254,56 @@ jobs:
           tflint --init
           tflint --format compact
 
+  e2e-local:
+    name: E2E on a local stack
+    permissions:
+      contents: read
+      id-token: write
+      checks: write
+    uses: WebbPulse/.github/.github/workflows/e2e-local.yml@v3
+    with:
+      working-directory: backend
+      install-command: >-
+        uv lock --check &&
+        uv sync --locked --group e2e &&
+        uv run --no-sync python -c "import importlib.metadata as m; print('webbpulse', m.version('webbpulse'))"
+      pytest-args: "-o addopts="
+      codeartifact-domain: webbpulse
+      codeartifact-index: codeartifact
+      codeartifact-repository: npm
+      codeartifact-namespace: "@webbpulse"
+      aws-region: us-west-2
+      frontend-directory: frontend
+      frontend-build-command: pnpm run build
+      frontend-build-env-json: >-
+        {"VITE_API_BASE_URL": "http://127.0.0.1:8000"}
+      preview-command: pnpm exec vite preview --host 127.0.0.1 --port 5173
+      web-base-url: http://127.0.0.1:5173
+      backend-env-json: >-
+        {
+          "ENVIRONMENT": "local",
+          "LOG_LEVEL": "INFO",
+          "AWS_ACCESS_KEY_ID": "local",
+          "AWS_SECRET_ACCESS_KEY": "local",
+          "AWS_DEFAULT_REGION": "us-west-2",
+          "AWS_ENDPOINT_URL_DYNAMODB": "http://127.0.0.1:8001",
+          "FLAGS_TABLE": "flagvane-e2e-local-flags",
+          "DIRECTORY_TABLE": "flagvane-e2e-local-directory",
+          "SDK_KEYS_TABLE": "flagvane-e2e-local-sdk-keys"
+        }
+      backend-start-command: >-
+        uv run --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000
+      api-base-url: http://127.0.0.1:8000
+      health-path: /health
+      table-bootstrap-command: uv run --no-sync python scripts/create_local_tables.py
+      dynamodb-port: 8001
+      check-name: "e2e (local)"
+      read-only: true
+      fail-on-suite-failure: true
+    secrets:
+      role-to-assume: ${{ vars.CI_AWS_ROLE_ARN || vars.CODEARTIFACT_READ_ROLE_ARN }}
+      codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
+
   dependency-pins:
     name: Dependency pins
     permissions:
@@ -240,9 +320,7 @@ jobs:
     name: Standards
     permissions:
       contents: read
-    uses: WebbPulse/.github/.github/workflows/standards.yml@f1abd15f83d8ebc0137a58f0c103283cd3ceb67c # v3.51.0
-    with:
-      tooling-ref: f1abd15f83d8ebc0137a58f0c103283cd3ceb67c
+    uses: WebbPulse/.github/.github/workflows/standards.yml@v3
 
   all-checks-passed:
     name: all-checks-passed
@@ -255,41 +333,25 @@ jobs:
       - sdk-python
       - sdk-python-runtime-deps
       - sdk-typescript
+      - cli
       - terraform
+      - e2e-local
       - dependency-pins
       - workflow-lint
       - standards
     if: always()
     steps:
-      - name: Fail unless every upstream job succeeded, and every job whose paths changed ran
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-        run: |
-          set -euo pipefail
-          echo "$RESULTS"
-          if echo "$RESULTS" | grep -Eq '"result": *"(failure|cancelled)"'; then
-            echo "::error::at least one upstream job failed or was cancelled"
-            exit 1
-          fi
-          missing="$(echo "$RESULTS" | jq -r '
-            {
-              "changes": null,
-              "dependency-pins": null,
-              "workflow-lint": null,
-              "standards": null,
-              "backend": "backend",
-              "frontend": "frontend",
-              "sdk-python": "sdk-python",
-              "sdk-python-runtime-deps": "sdk-python",
-              "sdk-typescript": "sdk-typescript",
-              "terraform": "terraform"
-            }
-            | to_entries[]
-            | select(.value == null or $needs.changes.outputs[.value] == "true")
-            | select($needs[.key].result != "success")
-            | "\(.key) (\($needs[.key].result))"
-          ' --argjson needs "$RESULTS" -n)"
-          if [ -n "$missing" ]; then
-            echo "::error::jobs that must run for this change did not succeed: $(echo "$missing" | paste -sd, -)"
-            exit 1
-          fi
+      - name: Fail unless every upstream job passed, and every job whose area changed ran
+        uses: WebbPulse/.github/actions/all-needs-passed@v3
+        with:
+          needs-json: ${{ toJSON(needs) }}
+          changes-job: changes
+          required-when-changed: |
+            backend: backend
+            frontend: frontend
+            sdk-python: sdk-python
+            sdk-python-runtime-deps: sdk-python
+            sdk-typescript: sdk-typescript
+            terraform: terraform
+            cli: cli
+            e2e-local: backend, frontend

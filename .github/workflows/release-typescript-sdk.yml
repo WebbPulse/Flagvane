@@ -145,7 +145,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          tarballs=(dist/*.tgz)
+          tarballs=(./dist/*.tgz)
           if [ "${#tarballs[@]}" -ne 1 ]; then
             echo "::error::expected exactly one tarball in dist/, found ${#tarballs[@]}"
             exit 1

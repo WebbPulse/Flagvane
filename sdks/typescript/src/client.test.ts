@@ -31,6 +31,7 @@ type Reply =
       readonly body?: string;
       readonly etag?: string;
       readonly gzip?: true;
+      readonly snapshotUrl?: string;
     }
   | 'hang';
 
@@ -64,6 +65,9 @@ class ConfigService {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (reply.etag !== undefined) {
         headers['ETag'] = reply.etag;
+      }
+      if (reply.snapshotUrl !== undefined) {
+        headers['Flagvane-Snapshot-URL'] = reply.snapshotUrl;
       }
       let body: string | Buffer = reply.body ?? '';
       if (reply.gzip === true) {
@@ -473,6 +477,78 @@ describe('FlagvaneClient over HTTP', () => {
     expect(service.received).toHaveLength(2);
     expect(logger.messages).toEqual([]);
     expect(flagvane.booleanValue('new-checkout', false, { targetingKey: 'user-in' })).toBe(true);
+  });
+
+  it('follows the named CDN copy without the SDK key and revalidates on its own ETag', async () => {
+    const cdnUrl = `${baseUrl}/cdn/token/latest.json`;
+    service.reply(
+      { status: 200, body: SERVER_SNAPSHOT, etag: '"v42"', snapshotUrl: cdnUrl },
+      { status: 200, body: SERVER_SNAPSHOT, etag: '"cdn-1"' },
+      { status: 304 },
+    );
+    const flagvane = client({ pollIntervalMs: 10 });
+    await until(() => service.received.length >= 4);
+    const [api, cdnFirst, cdnSecond] = service.received;
+    expect(api?.url).toBe('/v1/config');
+    expect(cdnFirst?.url).toBe('/cdn/token/latest.json');
+    expect(cdnFirst?.headers.authorization).toBeUndefined();
+    expect(cdnFirst?.headers['if-none-match']).toBeUndefined();
+    expect(cdnSecond?.url).toBe('/cdn/token/latest.json');
+    expect(cdnSecond?.headers['if-none-match']).toBe('"cdn-1"');
+    expect(flagvane.configVersion).toBe(42);
+    expect(logger.at('warn')).toEqual([]);
+  });
+
+  it('falls back to the config service in the same poll when the CDN refuses', async () => {
+    const cdnUrl = `${baseUrl}/cdn/token/latest.json`;
+    service.reply(
+      { status: 200, body: SERVER_SNAPSHOT, etag: '"v42"', snapshotUrl: cdnUrl },
+      { status: 403 },
+      { status: 304 },
+    );
+    const flagvane = client({ pollIntervalMs: 10 });
+    await until(() => service.received.length >= 4);
+    const [, cdn, fallback, next] = service.received;
+    expect(cdn?.url).toBe('/cdn/token/latest.json');
+    expect(fallback?.url).toBe('/v1/config');
+    expect(fallback?.headers.authorization).toBe(`Bearer ${SDK_KEY}`);
+    expect(fallback?.headers['if-none-match']).toBe('"v42"');
+    expect(next?.url).toBe('/v1/config');
+    expect(flagvane.configVersion).toBe(42);
+    expect(logger.at('warn')).toEqual([]);
+    expect(logger.at('debug')[0]).toBe(
+      'Flagvane is reading the config service because the snapshot CDN answered HTTP 403',
+    );
+  });
+
+  it('falls back to the config service when the CDN is unreachable', async () => {
+    const stopped = new ConfigService();
+    const stoppedUrl = await stopped.start();
+    await stopped.stop();
+    service.reply(
+      {
+        status: 200,
+        body: SERVER_SNAPSHOT,
+        etag: '"v42"',
+        snapshotUrl: `${stoppedUrl}/latest.json`,
+      },
+      { status: 304 },
+    );
+    const flagvane = client({ pollIntervalMs: 10 });
+    await until(() => service.received.length >= 3);
+    expect(service.received.every((request) => request.url === '/v1/config')).toBe(true);
+    expect(flagvane.ready).toBe(true);
+    expect(logger.at('warn')).toEqual([]);
+  });
+
+  it('ignores a snapshot URL that is not http or https', async () => {
+    service.reply(
+      { status: 200, body: SERVER_SNAPSHOT, etag: '"v42"', snapshotUrl: 'file:///etc/passwd' },
+      { status: 304 },
+    );
+    client({ pollIntervalMs: 10 });
+    await until(() => service.received.length >= 2);
+    expect(service.received[1]?.url).toBe('/v1/config');
   });
 });
 

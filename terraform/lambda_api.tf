@@ -1,6 +1,4 @@
 locals {
-  lambda_api_count = var.lambda_api_bootstrap_artifact == null ? 0 : 1
-
   lambda_artifact_bucket = "webbpulse-lambda-artifacts-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
 
   lambda_api_artifact_name = "flagvane-api"
@@ -60,38 +58,39 @@ locals {
 }
 
 module "lambda_api" {
-  count = local.lambda_api_count
-
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-api"
-  version = "2.51.0"
+  version = "2.66.0"
 
   name = local.prefix
 
   handler = "run.sh"
 
   artifact = {
-    s3_bucket         = local.lambda_artifact_bucket
-    s3_key            = var.lambda_api_bootstrap_artifact.s3_key
-    s3_object_version = var.lambda_api_bootstrap_artifact.s3_object_version
-    source_code_hash  = var.lambda_api_bootstrap_artifact.source_code_hash
+    s3_bucket = local.lambda_artifact_bucket
+    s3_key    = "lambda/${local.lambda_api_artifact_name}/bootstrap.zip"
   }
 
   deploy_artifact_s3_prefix = "lambda/${local.lambda_api_artifact_name}"
 
   description = "Flagvane ${var.environment} API"
-  memory_size = 512
   timeout     = 29
 
   alias_name = local.lambda_api_alias
 
-  environment_variables = {
+  environment_variables = merge({
     ENVIRONMENT     = var.environment
     SERVICE_NAME    = "flagvane-api"
     LOG_LEVEL       = "INFO"
     FLAGS_TABLE     = module.dynamodb.table_names["flags"]
     DIRECTORY_TABLE = module.dynamodb.table_names["directory"]
     SDK_KEYS_TABLE  = module.dynamodb.table_names["sdk_keys"]
-  }
+
+    SNAPSHOT_BUCKET  = module.snapshots_bucket.bucket
+    SNAPSHOT_CDN_URL = "https://${aws_cloudfront_distribution.snapshots.domain_name}"
+
+    STRIPE_API_KEY_PARAMETER        = local.stripe_api_key_parameter_name
+    STRIPE_WEBHOOK_SECRET_PARAMETER = local.stripe_webhook_secret_parameter_name
+  }, local.identity_lambda_environment)
 
   api_role = {
     inline_policies = {
@@ -99,61 +98,24 @@ module "lambda_api" {
     }
   }
 
-  warm_ping = false
-
   log_retention_days    = var.log_retention_days
   log_format            = "JSON"
   application_log_level = "INFO"
   system_log_level      = "INFO"
 }
 
-resource "aws_lambda_function_url" "api" {
-  count = local.lambda_api_count
-
-  function_name      = module.lambda_api[0].function_name
-  qualifier          = module.lambda_api[0].alias_name
-  authorization_type = "NONE"
-  invoke_mode        = "BUFFERED"
-}
-
-resource "aws_lambda_permission" "api_function_url" {
-  count = local.lambda_api_count
-
-  statement_id           = "AllowPublicFunctionUrlInvoke"
-  action                 = "lambda:InvokeFunctionUrl"
-  function_name          = module.lambda_api[0].function_name
-  qualifier              = module.lambda_api[0].alias_name
-  principal              = "*"
-  function_url_auth_type = "NONE"
-}
-
-resource "aws_lambda_permission" "api_function_url_invoke" {
-  count = local.lambda_api_count
-
-  statement_id             = "AllowPublicInvokeThroughFunctionUrl"
-  action                   = "lambda:InvokeFunction"
-  function_name            = module.lambda_api[0].function_name
-  qualifier                = module.lambda_api[0].alias_name
-  principal                = "*"
-  invoked_via_function_url = true
-}
-
 data "aws_iam_policy_document" "lambda_api_deploy" {
-  count = local.lambda_api_count
-
-  source_policy_documents = [module.lambda_api[0].deploy_policy_json]
+  source_policy_documents = [module.lambda_api.deploy_policy_json]
 
   statement {
     sid       = "LambdaSmokeInvoke"
     actions   = ["lambda:InvokeFunction"]
-    resources = ["arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${module.lambda_api[0].function_name}:${local.lambda_api_alias}"]
+    resources = ["arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${module.lambda_api.function_name}:${local.lambda_api_alias}"]
   }
 }
 
 resource "aws_iam_policy" "lambda_api_deploy" {
-  count = local.lambda_api_count
-
   name        = "${local.prefix}-lambda-api-deploy"
   description = "Lets the Flagvane ${var.environment} deploy role publish the API function, move its live alias and smoke it. Attached by the plane that owns the deploy role."
-  policy      = data.aws_iam_policy_document.lambda_api_deploy[0].json
+  policy      = data.aws_iam_policy_document.lambda_api_deploy.json
 }

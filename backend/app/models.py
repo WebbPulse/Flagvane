@@ -736,14 +736,16 @@ class MintedSdkKey(SdkKey):
     secret: str
 
 
-class SdkKeyList(BaseModel):
-    """Every SDK key of one environment, revoked ones included, oldest first.
+class SdkKeyPage(BaseModel):
+    """One page of an environment's SDK keys, revoked ones included, oldest first.
 
     Attributes:
-        items: The keys.
+        items: The page's keys.
+        cursor: Pass back as ``cursor`` for the next page; ``None`` when there are no more.
     """
 
     items: list[SdkKey]
+    cursor: str | None
 
 
 MAX_CONTEXT_ATTRIBUTES: Final = 200

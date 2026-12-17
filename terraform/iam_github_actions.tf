@@ -66,6 +66,27 @@ locals {
       "${prefix}:ref:refs/heads/${local.github_deploy_branch}",
     ]
   ])
+
+  e2e_user_seed_policy_statements = var.environment == "staging" ? [
+    {
+      sid       = "SeedStagingE2eUser"
+      actions   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"]
+      resources = [local.users_table_arn, "${local.users_table_arn}/index/email_lower-index"]
+    },
+    {
+      sid       = "RotateStagingE2eUserPassword"
+      actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+      resources = [module.identity.table_arns["credentials"]]
+    },
+  ] : []
+
+  github_ci_subjects = flatten([
+    for prefix in local.github_subject_prefixes : [
+      "${prefix}:pull_request",
+      "${prefix}:ref:refs/heads/staging",
+      "${prefix}:ref:refs/heads/main",
+    ]
+  ])
 }
 
 module "github_actions_role" {
@@ -90,14 +111,13 @@ module "github_actions_role" {
       },
     ],
     local.codeartifact_read_policy_statements,
+    local.e2e_user_seed_policy_statements,
   )
 }
 
 resource "aws_iam_role_policy_attachment" "github_actions_lambda_api_deploy" {
-  count = local.lambda_api_count
-
   role       = module.github_actions_role.role_name
-  policy_arn = aws_iam_policy.lambda_api_deploy[0].arn
+  policy_arn = aws_iam_policy.lambda_api_deploy.arn
 }
 
 module "github_actions_ci_role" {
@@ -110,11 +130,7 @@ module "github_actions_ci_role" {
   create_oidc_provider = false
   oidc_provider_arn    = module.github_actions_role.oidc_provider_arn
 
-  subjects = [
-    "repo:WebbPulse/Flagvane:pull_request",
-    "repo:WebbPulse/Flagvane:ref:refs/heads/staging",
-    "repo:WebbPulse/Flagvane:ref:refs/heads/main",
-  ]
+  subjects = local.github_ci_subjects
 
   inline_policy_name = "codeartifact-read"
 

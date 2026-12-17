@@ -28,6 +28,7 @@ DEFAULT_REQUEST_TIMEOUT: Final = 10.0
 HTTP_OK: Final = 200
 HTTP_NOT_MODIFIED: Final = 304
 AUTH_FAILURES: Final = frozenset({401, 403})
+SNAPSHOT_URL_HEADER: Final = "flagvane-snapshot-url"
 
 
 def validate_settings(sdk_key: str, base_url: str, poll_interval: float, request_timeout: float) -> None:
@@ -55,7 +56,13 @@ def validate_settings(sdk_key: str, base_url: str, poll_interval: float, request
 
 
 class ConfigState:
-    """The latest snapshot, its ETag and the connection health, safe to share across threads."""
+    """The latest snapshot, its ETag and the connection health, safe to share across threads.
+
+    When the config service names a CDN copy of the snapshot in its ``Flagvane-Snapshot-URL``
+    header, later polls read that copy instead, without the SDK key. A CDN read that fails in
+    any way drops the CDN URL, and the same poll falls back to the config service, which
+    names the current URL again.
+    """
 
     def __init__(self, *, sdk_key: str, base_url: str, request_timeout: float, logger: logging.Logger) -> None:
         """Create the state with no snapshot loaded.
@@ -73,6 +80,8 @@ class ConfigState:
         self._lock = threading.Lock()
         self._snapshot: Snapshot | None = None
         self._etag: str | None = None
+        self._snapshot_url: str | None = None
+        self._cdn_etag: str | None = None
         self._offline_reported = False
 
     @property
@@ -81,54 +90,130 @@ class ConfigState:
         with self._lock:
             return self._snapshot
 
+    @property
+    def snapshot_url(self) -> str | None:
+        """The CDN URL polls read, or ``None`` while they go to the config service."""
+        with self._lock:
+            return self._snapshot_url
+
     def request(self) -> HttpRequest:
-        """Build the next poll request, conditional on the held snapshot's ETag.
+        """Build the next poll request, to the CDN copy when one is known, conditional on its ETag.
 
         Returns:
             The request.
         """
-        headers = {
-            "Authorization": f"Bearer {self._sdk_key}",
-            "Accept": "application/json",
-            "User-Agent": f"flagvane-python/{__version__}",
-        }
+        headers = {"Accept": "application/json", "User-Agent": f"flagvane-python/{__version__}"}
         with self._lock:
-            if self._etag is not None:
-                headers["If-None-Match"] = self._etag
-        return HttpRequest(url=self._url, headers=headers, timeout=self._request_timeout)
+            url = self._snapshot_url
+            etag = self._etag if url is None else self._cdn_etag
+        if url is None:
+            url = self._url
+            headers["Authorization"] = f"Bearer {self._sdk_key}"
+        if etag is not None:
+            headers["If-None-Match"] = etag
+        return HttpRequest(url=url, headers=headers, timeout=self._request_timeout)
 
-    def record_response(self, response: HttpResponse) -> None:
+    def record_response(self, request: HttpRequest, response: HttpResponse) -> bool:
         """Apply a poll response: store a new snapshot, keep the current one on 304, or note the failure.
 
         Args:
-            response: The response to the request from ``request``.
+            request: The request from ``request``.
+            response: Its response.
+
+        Returns:
+            Whether the poll should be repeated at once against the config service, because a
+            CDN read failed.
         """
+        if request.url != self._url:
+            return self._record_cdn_response(response)
+        if response.status in {HTTP_OK, HTTP_NOT_MODIFIED}:
+            self._follow(response.headers.get(SNAPSHOT_URL_HEADER))
         if response.status == HTTP_NOT_MODIFIED:
             self._recovered()
-            return
+            return False
         if response.status in AUTH_FAILURES:
             self._offline(f"the SDK key was rejected (HTTP {response.status})")
-            return
+            return False
         if response.status != HTTP_OK:
             self._offline(f"the config service answered HTTP {response.status}")
-            return
+            return False
         try:
             snapshot = parse_snapshot(response.body)
         except SnapshotError as error:
             self._offline(f"the config snapshot is invalid: {error}")
-            return
+            return False
         with self._lock:
             self._snapshot = snapshot
             self._etag = response.headers.get("etag")
         self._recovered()
+        return False
 
-    def record_failure(self, error: BaseException) -> None:
+    def record_failure(self, request: HttpRequest, error: BaseException) -> bool:
         """Note a poll that received no response.
 
         Args:
+            request: The request from ``request``.
             error: Why the poll failed.
+
+        Returns:
+            Whether the poll should be repeated at once against the config service, because a
+            CDN read failed.
         """
+        if request.url != self._url:
+            self._leave_cdn(f"the snapshot CDN is unreachable: {error}")
+            return True
         self._offline(f"the config service is unreachable: {error}")
+        return False
+
+    def _record_cdn_response(self, response: HttpResponse) -> bool:
+        """Apply a CDN poll response, dropping the CDN on anything but a usable snapshot or 304.
+
+        Args:
+            response: The CDN's response.
+
+        Returns:
+            Whether the poll should be repeated against the config service.
+        """
+        if response.status == HTTP_NOT_MODIFIED:
+            self._recovered()
+            return False
+        if response.status != HTTP_OK:
+            self._leave_cdn(f"the snapshot CDN answered HTTP {response.status}")
+            return True
+        try:
+            snapshot = parse_snapshot(response.body)
+        except SnapshotError as error:
+            self._leave_cdn(f"the CDN snapshot is invalid: {error}")
+            return True
+        with self._lock:
+            self._snapshot = snapshot
+            self._cdn_etag = response.headers.get("etag")
+        self._recovered()
+        return False
+
+    def _follow(self, snapshot_url: str | None) -> None:
+        """Adopt the CDN URL the config service named, or stop using one it no longer names.
+
+        Args:
+            snapshot_url: The ``Flagvane-Snapshot-URL`` header, if present.
+        """
+        if snapshot_url is not None and not snapshot_url.startswith(("https://", "http://")):
+            snapshot_url = None
+        with self._lock:
+            if snapshot_url != self._snapshot_url:
+                self._snapshot_url = snapshot_url
+                self._cdn_etag = None
+
+    def _leave_cdn(self, cause: str) -> None:
+        """Stop reading the CDN until the config service names it again.
+
+        Args:
+            cause: What went wrong.
+        """
+        with self._lock:
+            self._snapshot_url = None
+            self._cdn_etag = None
+        self._logger.debug("Flagvane is reading the config service because %s", cause)
 
     def _offline(self, cause: str) -> None:
         """Log the first failure of an outage at warning level and later ones at debug level.

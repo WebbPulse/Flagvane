@@ -6,6 +6,9 @@ The client polls your environment's config snapshot in the background and evalua
 locally, so a flag check never makes a network call. It has no runtime dependencies beyond the
 standard library.
 
+When the config service names a CDN copy of the snapshot, polls read that copy instead and fall
+back to the config service, in the same poll, whenever the CDN fails.
+
 ## Install
 
 ```sh

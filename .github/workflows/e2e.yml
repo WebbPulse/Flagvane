@@ -107,6 +107,9 @@ jobs:
     name: Suite (staging)
     needs: [preflight, staging-deploy]
     if: needs.preflight.outputs.configured == 'true' && github.event_name != 'workflow_run' && github.ref_name != 'main'
+    concurrency:
+      group: e2e-staging-user-password
+      cancel-in-progress: false
     permissions:
       contents: read
       actions: read
@@ -115,9 +118,14 @@ jobs:
     uses: WebbPulse/.github/.github/workflows/e2e.yml@v3
     with:
       working-directory: backend
-      install-command: uv sync --frozen --only-group e2e
+      install-command: >-
+        uv sync --frozen --no-dev --group e2e
+        && IDENTITY_TABLE_PREFIX=flagvane-staging scripts/rotate_e2e_user_password.sh
+      pytest-args: "-o addopts="
       codeartifact-domain: webbpulse
       terraform-workspaces: Flagvane-staging
+    secrets:
+      E2E_USER_PASSWORD: replaced-by-rotate-e2e-user-password
 
   production:
     name: Suite (production)
@@ -133,6 +141,7 @@ jobs:
       deploy-workflows: "Deploy Backend"
       working-directory: backend
       install-command: uv sync --frozen --only-group e2e
+      pytest-args: "-o addopts="
       codeartifact-domain: webbpulse
-      terraform-workspaces: Flagvane-production
+      terraform-workspaces: Flagvane
       terraform-timeout-minutes: 45

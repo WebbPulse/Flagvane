@@ -1,0 +1,114 @@
+name: Tag SDK releases
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tag-sdk-releases
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    name: Find untagged SDK versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tags: ${{ steps.detect.outputs.tags }}
+    steps:
+      - name: Fail unless the run is on main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::SDK release tags are cut only from main, not ${REF}"
+            exit 1
+          fi
+
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: List the SDK versions that have no release tag
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          PY_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("sdks/python/pyproject.toml", "rb"))["project"]["version"])')"
+          TS_VERSION="$(jq -r '.version' sdks/typescript/package.json)"
+
+          tag_exists() {
+            local body
+            if body=$(gh api "repos/${REPOSITORY}/git/ref/tags/$1" 2>/dev/null); then
+              return 0
+            elif [ "$(jq -r '.status // empty' <<<"$body" 2>/dev/null)" = "404" ]; then
+              return 1
+            else
+              echo "::error::Could not read refs/tags/$1: ${body}" >&2
+              exit 1
+            fi
+          }
+
+          TAGS=()
+          for TAG in "v-py-${PY_VERSION}" "v-ts-${TS_VERSION}"; do
+            if tag_exists "$TAG"; then
+              echo "${TAG} already exists."
+            else
+              echo "${TAG} is not tagged yet."
+              TAGS+=("$TAG")
+            fi
+          done
+
+          echo "tags=${TAGS[*]}" >> "$GITHUB_OUTPUT"
+
+  tag:
+    name: Tag the SDK releases
+    needs: detect
+    if: needs.detect.outputs.tags != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-tag
+    permissions:
+      contents: read
+    steps:
+      - name: Mint the release tag token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_TAG_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_TAG_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Create the release tags
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TAGS: ${{ needs.detect.outputs.tags }}
+        run: |
+          set -euo pipefail
+
+          WORK="$(mktemp -d)"
+          read -r -a TAG_LIST <<<"$TAGS"
+          for TAG in "${TAG_LIST[@]}"; do
+            jq -n --arg tag "$TAG" --arg sha "$SHA" '{tag: $tag, message: $tag, object: $sha, type: "commit"}' > "${WORK}/tag.json"
+            OBJECT="$(gh api "repos/${REPOSITORY}/git/tags" --method POST --input "${WORK}/tag.json" | jq -r '.sha')"
+            jq -n --arg ref "refs/tags/${TAG}" --arg sha "$OBJECT" '{ref: $ref, sha: $sha}' > "${WORK}/ref.json"
+            gh api "repos/${REPOSITORY}/git/refs" --method POST --input "${WORK}/ref.json" >/dev/null
+            echo "Tagged ${SHA} as ${TAG}."
+            echo "- \`${TAG}\` at \`${SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+          done

@@ -10,7 +10,7 @@ Feature flags and experiments: a multi-tenant flag service on AWS Lambda with Py
 | `frontend/` | React and Vite console (pnpm, ESLint, Prettier, Vitest). |
 | `sdks/python/` | The `flagvane` Python SDK, no runtime dependencies. |
 | `sdks/typescript/` | The `flagvane` npm SDK, no runtime dependencies. |
-| `terraform/` | DynamoDB table and the API function behind a Lambda Function URL. Workspaces `Flagvane-staging` and `Flagvane-production` read `env/<environment>.tfvars`. |
+| `terraform/` | DynamoDB tables and the API function behind an API Gateway HTTP API with a JWT authorizer on `/v1/orgs`. Workspaces `Flagvane-staging` and `Flagvane` read `env/<environment>.tfvars`. |
 
 ## Develop
 
@@ -19,7 +19,7 @@ cd backend && uv sync --frozen && uv run pytest
 cd frontend && pnpm install --frozen-lockfile && pnpm test
 ```
 
-The backend resolves `webbpulse` from the WebbPulse CodeArtifact domain; export `UV_INDEX_CODEARTIFACT_USERNAME=aws` and a CodeArtifact token as `UV_INDEX_CODEARTIFACT_PASSWORD` before syncing.
+The backend resolves `webbpulse` from the WebbPulse CodeArtifact domain. uv authenticates through the `keyrings.codeartifact` keyring backend: set `UV_KEYRING_PROVIDER=subprocess` and point your keyringrc at the `WebbPulse-Artifacts/AgentToolkit` profile. The frontend resolves `@webbpulse/*` after `aws codeartifact login --tool npm --domain webbpulse --domain-owner 432410731887 --repository npm --namespace webbpulse --region us-west-2 --profile WebbPulse-Artifacts/AgentToolkit >/dev/null 2>&1`. Never call `aws codeartifact get-authorization-token` in a shell, and never read `~/.npmrc`.
 
 ## Delivery
 

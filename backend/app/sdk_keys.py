@@ -3,7 +3,8 @@
 Server and client keys are `webbpulse.identity.api_keys` records in their own table, so only a
 key's SHA-256 is stored and the plaintext exists once, in the mint response. A key belongs to
 one org, project and environment and carries no management authority: it only reads that
-environment's config, and a client key reads only the flags marked client-side.
+environment's config, and a client key reads only the flags marked client-side. A key works only
+while its environment and project are live: archiving either refuses the key until restored.
 """
 
 import asyncio
@@ -12,11 +13,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
 
+from webbpulse.dynamodb import InvalidStartKey
 from webbpulse.identity.api_keys import ApiKeyRecord, ApiKeyStore, mint, verify
 from webbpulse.tenancy.core import OrgContext, OrgId
 
-from app.models import Flag, MintedSdkKey, SdkKey, SdkKeyCreate, SdkKeyKind
-from app.store import FlagStore, NotFoundError
+from app.models import Flag, MintedSdkKey, SdkKey, SdkKeyCreate, SdkKeyKind, SdkKeyPage
+from app.store import ArchivedError, FlagStore, InvalidChangeError, NotFoundError
 
 CONFIG_READ_SCOPE: Final = "config:read"
 """The one scope every SDK key carries."""
@@ -32,6 +34,12 @@ SERVER_KIND: Final[SdkKeyKind] = "server"
 
 CLIENT_KIND: Final[SdkKeyKind] = "client"
 """The kind of key that reads only client-side flags."""
+
+MAX_LIVE_KEYS_PER_ENVIRONMENT: Final = 20
+"""The most unrevoked keys one environment may hold; minting past it is refused."""
+
+INDEX_RETRY_DELAY_SECONDS: Final = 0.25
+"""How long revoking waits before reading the tenant index again for a key it did not find."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,15 +160,40 @@ def _view(record: ApiKeyRecord, binding: _Binding) -> SdkKey:
 class SdkKeyService:
     """Mints, lists, revokes and resolves SDK keys over an `ApiKeyStore`."""
 
-    def __init__(self, keys: ApiKeyStore, store: FlagStore) -> None:
+    def __init__(
+        self, keys: ApiKeyStore, store: FlagStore, *, index_retry_delay: float = INDEX_RETRY_DELAY_SECONDS
+    ) -> None:
         """Bind the service to its key store and the flag store holding environments.
 
         Args:
             keys: The SDK key store.
             store: The flag store, to check an environment exists and is live.
+            index_retry_delay: Seconds revoking waits before reading the lagging tenant index again.
         """
         self._keys = keys
         self._store = store
+        self._index_retry_delay = index_retry_delay
+
+    async def _environment_keys(
+        self, ctx: OrgContext, project_key: str, environment_key: str
+    ) -> list[tuple[ApiKeyRecord, _Binding]]:
+        """Read one environment's keys, revoked ones included, oldest first.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            environment_key: The environment.
+
+        Returns:
+            Each key's record and binding.
+        """
+        records = await asyncio.to_thread(self._keys.list_for_tenant, ctx.org_id)
+        found: list[tuple[ApiKeyRecord, _Binding]] = []
+        for record in records:
+            binding = _binding(record)
+            if binding is not None and (binding.project_key, binding.environment_key) == (project_key, environment_key):
+                found.append((record, binding))
+        return sorted(found, key=lambda pair: (pair[0].created_at, pair[0].revoke_handle))
 
     async def mint_key(
         self, ctx: OrgContext, project_key: str, environment_key: str, body: SdkKeyCreate
@@ -175,8 +208,19 @@ class SdkKeyService:
 
         Returns:
             The minted key with its secret.
+
+        Raises:
+            InvalidChangeError: When the environment already holds `MAX_LIVE_KEYS_PER_ENVIRONMENT`
+                unrevoked keys.
         """
         await self._store.require_live_environment(ctx, project_key, environment_key)
+        existing = await self._environment_keys(ctx, project_key, environment_key)
+        if sum(not record.is_revoked for record, _ in existing) >= MAX_LIVE_KEYS_PER_ENVIRONMENT:
+            msg = (
+                f"The environment already holds {MAX_LIVE_KEYS_PER_ENVIRONMENT} unrevoked SDK keys; "
+                "revoke one before minting another."
+            )
+            raise InvalidChangeError([((), msg)])
         minted = await asyncio.to_thread(
             mint,
             user_id=_subject(project_key, environment_key),
@@ -191,28 +235,61 @@ class SdkKeyService:
         listed = _view(minted.record, _Binding(body.kind, project_key, environment_key))
         return MintedSdkKey(**listed.model_dump(), secret=minted.plaintext)
 
-    async def list_keys(self, ctx: OrgContext, project_key: str, environment_key: str) -> list[SdkKey]:
-        """List an environment's keys, revoked ones included, oldest first.
+    async def list_keys(
+        self, ctx: OrgContext, project_key: str, environment_key: str, *, cursor: str | None, limit: int
+    ) -> SdkKeyPage:
+        """List one page of an environment's keys, revoked ones included, oldest first.
 
         Args:
             ctx: The request's org context.
             project_key: The project.
             environment_key: The environment.
+            cursor: The id of the last key of the previous page, or ``None`` for the first page.
+            limit: The most keys to return.
 
         Returns:
-            The keys.
+            The page and the cursor for the next one.
+
+        Raises:
+            InvalidStartKey: When the cursor names no key of this environment.
         """
         await self._store.get_environment(ctx, project_key, environment_key)
-        records = await asyncio.to_thread(self._keys.list_for_tenant, ctx.org_id)
-        listed: list[SdkKey] = []
-        for record in records:
-            binding = _binding(record)
-            if binding is not None and (binding.project_key, binding.environment_key) == (project_key, environment_key):
-                listed.append(_view(record, binding))
-        return sorted(listed, key=lambda key: (key.created_at, key.id))
+        keys = [
+            _view(record, binding)
+            for record, binding in await self._environment_keys(ctx, project_key, environment_key)
+        ]
+        start = 0
+        if cursor is not None:
+            ids = [key.id for key in keys]
+            if cursor not in ids:
+                raise InvalidStartKey
+            start = ids.index(cursor) + 1
+        items = keys[start : start + limit]
+        more = start + limit < len(keys)
+        return SdkKeyPage(items=items, cursor=items[-1].id if more and items else None)
+
+    async def _find_by_id(self, ctx: OrgContext, key_id: str) -> ApiKeyRecord | None:
+        """Read one of the org's keys by id, reading the lagging tenant index a second time if needed.
+
+        Args:
+            ctx: The request's org context.
+            key_id: The key's id.
+
+        Returns:
+            The record, or ``None`` when neither read finds it.
+        """
+        record = await asyncio.to_thread(self._keys.get_by_id, ctx.org_id, key_id)
+        if record is not None:
+            return record
+        await asyncio.sleep(self._index_retry_delay)
+        return await asyncio.to_thread(self._keys.get_by_id, ctx.org_id, key_id)
 
     async def revoke_key(self, ctx: OrgContext, project_key: str, environment_key: str, key_id: str) -> SdkKey:
         """Revoke one of an environment's keys. Revoking a revoked key changes nothing.
+
+        Revoking rotates the snapshot token of the key's variant, so the CDN path the key may
+        have learned stops answering; the environment's other keys learn the new path from
+        ``GET /v1/config``.
 
         Args:
             ctx: The request's org context.
@@ -227,7 +304,7 @@ class SdkKeyService:
             NotFoundError: When the environment has no key with that id in the caller's org.
         """
         await self._store.get_environment(ctx, project_key, environment_key)
-        record = await asyncio.to_thread(self._keys.get_by_id, ctx.org_id, key_id)
+        record = await self._find_by_id(ctx, key_id)
         binding = _binding(record) if record is not None else None
         if (
             record is None
@@ -239,10 +316,13 @@ class SdkKeyService:
         if not record.is_revoked:
             await asyncio.to_thread(self._keys.revoke, record.key_hash)
             record = await asyncio.to_thread(self._keys.get, record.key_hash) or record
+            await self._store.rotate_snapshot_token(ctx, project_key, environment_key, binding.kind)
         return _view(record, binding)
 
     async def resolve(self, secret: str) -> SdkPrincipal | None:
-        """Resolve a presented key to the environment it reads.
+        """Resolve a presented key to the environment it reads, before its org is known.
+
+        The result is not yet authority to read: pass it to `is_live` with the org's context.
 
         Args:
             secret: The presented key.
@@ -257,3 +337,23 @@ class SdkKeyService:
         if binding is None:
             return None
         return SdkPrincipal(OrgId(record.tenant_id), binding.project_key, binding.environment_key, binding.kind)
+
+    async def is_live(self, ctx: OrgContext, principal: SdkPrincipal) -> bool:
+        """Whether a resolved key may still read: its environment and project exist and are live.
+
+        Checked on every request rather than revoking keys when an environment is archived, so a
+        key minted while an archive commits can never outlive it, and restoring the environment
+        brings its unrevoked keys back.
+
+        Args:
+            ctx: The context of the org the key belongs to.
+            principal: The resolved key.
+
+        Returns:
+            True while the key's environment and project are live.
+        """
+        try:
+            await self._store.require_live_environment(ctx, principal.project_key, principal.environment_key)
+        except (NotFoundError, ArchivedError):
+            return False
+        return True
