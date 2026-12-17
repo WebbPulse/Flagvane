@@ -120,7 +120,7 @@ jobs:
       working-directory: backend
       install-command: >-
         uv sync --frozen --no-dev --group e2e
-        && IDENTITY_TABLE_PREFIX=flagvane-staging uv run --no-sync python scripts/rotate_e2e_user_password.py
+        && IDENTITY_TABLE_PREFIX=flagvane-staging scripts/rotate_e2e_user_password.sh
       pytest-args: "-o addopts="
       codeartifact-domain: webbpulse
       terraform-workspaces: Flagvane-staging

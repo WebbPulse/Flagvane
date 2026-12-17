@@ -1,10 +1,10 @@
-"""Give the staging e2e user a password generated in this run, so no stored one exists.
+"""Set the password the run generated on the staging e2e user, so no stored one exists.
 
 The staging ``e2e`` suite signs in as ``E2E_USER_EMAIL``. Its password is not kept anywhere:
-every run generates a fresh one here, masks it before printing anything else, sets it on the
-user, and hands it to the rest of the job through ``$GITHUB_ENV`` as ``E2E_USER_PASSWORD``.
-Each run's value replaces the previous one, so a value that leaks stops working at the next
-run.
+``rotate_e2e_user_password.sh`` generates a fresh one every run, masks it, passes it here as
+``E2E_USER_PASSWORD``, and hands it to the rest of the job through ``$GITHUB_ENV``. This
+module only sets it on the user, and never prints or stores it. Each run's value replaces
+the previous one, so a value that leaks stops working at the next run.
 
 A missing user is created through the deployed API's own ``POST /api/auth/register`` with
 the new password, so the issuer checks and hashes it. An existing user gets the new password
@@ -13,25 +13,22 @@ password policy, bcrypt hashed, and put with the row's creation time and attribu
 Either way the address is then marked verified on the ``users`` row, because a run cannot
 read the inbox.
 
-Staging only. ``E2E_ENVIRONMENT`` must be ``staging`` or it refuses before generating
-anything, and the deploy role holds the users and credentials table grants only in the
-staging account.
+Staging only. ``E2E_ENVIRONMENT`` must be ``staging`` or it refuses before any call, and the
+deploy role holds the users and credentials table grants only in the staging account.
 
 Usage (from backend/, inside the shared e2e suite job, after AWS credentials are set):
-    python scripts/rotate_e2e_user_password.py
+    scripts/rotate_e2e_user_password.sh
 """
 
 from __future__ import annotations
 
 import json
 import os
-import secrets
 import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
-from pathlib import Path
-from typing import Final, Literal, TextIO
+from typing import Final, Literal
 
 from webbpulse.identity import (
     PASSWORD_CREDENTIAL_TYPE,
@@ -49,12 +46,10 @@ API_BASE_URL_VARIABLE: Final = "E2E_API_BASE_URL"
 EMAIL_VARIABLE: Final = "E2E_USER_EMAIL"
 PASSWORD_VARIABLE: Final = "E2E_USER_PASSWORD"  # noqa: S105
 TABLE_PREFIX_VARIABLE: Final = "IDENTITY_TABLE_PREFIX"
-GITHUB_ENV_VARIABLE: Final = "GITHUB_ENV"
 
 ROTATABLE_ENVIRONMENTS: Final = frozenset({"staging"})
 REGISTER_PATH: Final = "/api/auth/register"
 REQUEST_TIMEOUT_SECONDS: Final = 30.0
-PASSWORD_BYTES: Final = 32
 
 Outcome = Literal["created", "rotated"]
 Register = Callable[[str, str], int]
@@ -62,26 +57,6 @@ Register = Callable[[str, str], int]
 
 class RotationRefusedError(RuntimeError):
     """The environment or the deployed API does not allow the password to be set."""
-
-
-def generate_password() -> str:
-    """Generate a fresh random password for one run.
-
-    Returns:
-        A URL-safe string carrying ``PASSWORD_BYTES`` bytes of randomness.
-    """
-    return secrets.token_urlsafe(PASSWORD_BYTES)
-
-
-def mask(password: str, out: TextIO) -> None:
-    """Tell the Actions runner to redact the password from every later log line.
-
-    Args:
-        password: The value to redact.
-        out: The step's standard output, where the runner reads workflow commands.
-    """
-    out.write(f"::add-mask::{password}\n")
-    out.flush()
 
 
 def set_password(credentials: CredentialStore, user_id: str, password: str) -> None:
@@ -143,17 +118,6 @@ def ensure_user(
     if not user.email_verified:
         users.update(user.id, email_verified=True)
     return outcome
-
-
-def export(github_env: Path, password: str) -> None:
-    """Hand the password to the job's later steps as ``E2E_USER_PASSWORD``.
-
-    Args:
-        github_env: The runner's ``$GITHUB_ENV`` file.
-        password: The masked password.
-    """
-    with github_env.open("a", encoding="utf-8") as handle:
-        handle.write(f"{PASSWORD_VARIABLE}={password}\n")
 
 
 def http_register(api_base_url: str) -> Register:
@@ -219,18 +183,14 @@ def _required(environ: Mapping[str, str], name: str) -> str:
 
 def run(
     environ: Mapping[str, str],
-    out: TextIO,
     register: Register | None = None,
     credentials: CredentialStore | None = None,
 ) -> Outcome:
-    """Check the environment, then generate, mask, set and export a fresh password.
-
-    Every check that needs no password runs first, so a refused run never generates one.
+    """Check the environment, then make the run's password the e2e user's password.
 
     Args:
-        environ: The variables naming the environment, the API, the user, the table prefix
-            and the runner's ``$GITHUB_ENV`` file.
-        out: Where the mask command is written, the step's standard output.
+        environ: The variables naming the environment, the API, the user, the password and
+            the table prefix.
         register: The registration call, defaulting to the deployed API's route.
         credentials: The credential store, defaulting to the prefix's DynamoDB table.
 
@@ -245,27 +205,25 @@ def run(
         msg = f"{ENVIRONMENT_VARIABLE} is {environment!r}; the e2e user's password is set only on staging."
         raise RotationRefusedError(msg)
     email = _required(environ, EMAIL_VARIABLE)
+    password = environ.get(PASSWORD_VARIABLE, "")
+    if not password:
+        msg = f"{PASSWORD_VARIABLE} must be set."
+        raise RotationRefusedError(msg)
     prefix = _required(environ, TABLE_PREFIX_VARIABLE)
-    github_env = Path(_required(environ, GITHUB_ENV_VARIABLE))
     resolved_register = register or http_register(_required(environ, API_BASE_URL_VARIABLE))
     resolved_credentials = credentials or dynamo_stores(prefix).require_credentials()
     users: DynamoUsersRepository[User] = DynamoUsersRepository(prefix=prefix)
-
-    password = generate_password()
-    mask(password, out)
-    outcome = ensure_user(users, resolved_credentials, resolved_register, email, password)
-    export(github_env, password)
-    return outcome
+    return ensure_user(users, resolved_credentials, resolved_register, email, password)
 
 
 def main() -> int:
-    """Set a fresh password on the staging e2e user and report what was done, never the password.
+    """Set the run's password on the staging e2e user and report what was done, never the password.
 
     Returns:
         0 on success, 1 when the rotation was refused.
     """
     try:
-        outcome = run(os.environ, sys.stdout)
+        outcome = run(os.environ)
     except RotationRefusedError as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1

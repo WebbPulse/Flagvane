@@ -1,6 +1,8 @@
 """Tests for the staging e2e user's per-run password, run against the real identity routes over moto tables."""
 
-import io
+import os
+import stat
+import subprocess
 from http import HTTPStatus
 from pathlib import Path
 
@@ -13,11 +15,12 @@ from scripts.rotate_e2e_user_password import (
     Register,
     RotationRefusedError,
     ensure_user,
-    generate_password,
     http_register,
     run,
 )
 from tests.conftest import IDENTITY_PREFIX
+
+WRAPPER = Path(__file__).resolve().parents[1] / "scripts" / "rotate_e2e_user_password.sh"
 
 EMAIL = "e2e-user@example.com"
 PASSWORD = "generated e2e secret 7f3a9c"  # noqa: S105
@@ -90,26 +93,10 @@ def register(identity_client: TestClient, calls: list[str]) -> Register:
     return post
 
 
-@pytest.fixture
-def github_env(tmp_path: Path) -> Path:
-    """An empty stand-in for the runner's ``$GITHUB_ENV`` file.
-
-    Args:
-        tmp_path: The test's temporary directory.
-
-    Returns:
-        The file's path.
-    """
-    path = tmp_path / "github_env"
-    path.touch()
-    return path
-
-
-def _environ(github_env: Path, **overrides: str) -> dict[str, str]:
+def _environ(**overrides: str) -> dict[str, str]:
     """A complete staging environment with some values replaced.
 
     Args:
-        github_env: The ``$GITHUB_ENV`` file.
         **overrides: Variables to set or replace.
 
     Returns:
@@ -119,8 +106,8 @@ def _environ(github_env: Path, **overrides: str) -> dict[str, str]:
         "E2E_ENVIRONMENT": "staging",
         "E2E_API_BASE_URL": "https://api.example.com",
         "E2E_USER_EMAIL": EMAIL,
+        "E2E_USER_PASSWORD": PASSWORD,
         "IDENTITY_TABLE_PREFIX": IDENTITY_PREFIX,
-        "GITHUB_ENV": str(github_env),
     } | overrides
 
 
@@ -136,22 +123,6 @@ def _signs_in(client: TestClient, password: str) -> bool:
     """
     response = client.post("/api/auth/login", json={"email": EMAIL, "password": password})
     return response.status_code == HTTPStatus.OK
-
-
-def _exported_password(github_env: Path) -> str:
-    """Read the single password line a run appended to ``$GITHUB_ENV``.
-
-    Args:
-        github_env: The file.
-
-    Returns:
-        The exported value.
-    """
-    lines = github_env.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 1
-    name, _, value = lines[0].partition("=")
-    assert name == PASSWORD_VARIABLE
-    return value
 
 
 def test_a_missing_user_is_registered_verified_and_signs_in(
@@ -229,35 +200,18 @@ def test_a_registration_that_creates_nobody_is_refused(
     assert PASSWORD not in str(caught.value)
 
 
-def test_run_masks_before_anything_else_then_exports_the_password_that_signs_in(
-    identity_client: TestClient, register: Register, github_env: Path
-) -> None:
-    """The mask is the first output, and the exported value is the one the user now has."""
-    out = io.StringIO()
+def test_run_sets_the_given_password_on_staging(identity_client: TestClient, register: Register) -> None:
+    """A complete staging environment creates the user with the password it was handed."""
+    assert run(_environ(), register) == "created"
+    assert run(_environ(E2E_USER_PASSWORD=LEAKED_PASSWORD), register) == "rotated"
 
-    assert run(_environ(github_env), out, register) == "created"
-    assert run(_environ(github_env.with_name("second_env")), io.StringIO(), register) == "rotated"
-
-    password = _exported_password(github_env)
-    assert out.getvalue() == f"::add-mask::{password}\n"
-    assert not _signs_in(identity_client, password)
-    assert _signs_in(identity_client, _exported_password(github_env.with_name("second_env")))
-
-
-def test_each_run_generates_a_different_password() -> None:
-    """Two runs never share a value."""
-    first, second = generate_password(), generate_password()
-
-    assert first != second
-    assert len(first) >= 40
+    assert _signs_in(identity_client, LEAKED_PASSWORD)
+    assert not _signs_in(identity_client, PASSWORD)
 
 
 @pytest.mark.parametrize("environment", ["production", "prod", "", "test"])
-def test_every_environment_but_staging_is_refused_before_generating(
-    environment: str, calls: list[str], github_env: Path
-) -> None:
-    """Production and anything unnamed refuse before touching the API, the tables or the output."""
-    out = io.StringIO()
+def test_every_environment_but_staging_is_refused_before_any_call(environment: str, calls: list[str]) -> None:
+    """Production and anything unnamed refuse before touching the API or the tables."""
 
     def unreachable(email: str, _password: str) -> int:
         """Record a call that must not happen.
@@ -273,22 +227,80 @@ def test_every_environment_but_staging_is_refused_before_generating(
         return HTTPStatus.OK
 
     with pytest.raises(RotationRefusedError, match="only on staging"):
-        run(_environ(github_env, E2E_ENVIRONMENT=environment), out, unreachable)
+        run(_environ(E2E_ENVIRONMENT=environment), unreachable)
 
     assert calls == []
-    assert out.getvalue() == ""
-    assert github_env.read_text(encoding="utf-8") == ""
 
 
-@pytest.mark.parametrize("missing", ["E2E_USER_EMAIL", "IDENTITY_TABLE_PREFIX", "GITHUB_ENV", "E2E_API_BASE_URL"])
-def test_a_missing_variable_is_refused_before_generating(missing: str, github_env: Path) -> None:
-    """Every variable the rotation needs must be present, and nothing is masked when one is not."""
-    out = io.StringIO()
-
+@pytest.mark.parametrize("missing", ["E2E_USER_EMAIL", PASSWORD_VARIABLE, "IDENTITY_TABLE_PREFIX", "E2E_API_BASE_URL"])
+def test_a_missing_variable_is_refused(missing: str) -> None:
+    """Every variable the rotation needs must be present."""
     with pytest.raises(RotationRefusedError, match=missing):
-        run(_environ(github_env, **{missing: ""}), out)
+        run(_environ(**{missing: ""}))
 
-    assert out.getvalue() == ""
+
+def _run_wrapper(tmp_path: Path, environment: str) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    """Run the shell wrapper with ``uv`` replaced by a stub that records the password it saw.
+
+    Args:
+        tmp_path: The test's temporary directory.
+        environment: The ``E2E_ENVIRONMENT`` value.
+
+    Returns:
+        The finished process, the ``$GITHUB_ENV`` file, and the file the stub wrote the
+        password it was handed to.
+    """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    seen = tmp_path / "seen"
+    stub = bin_dir / "uv"
+    stub.write_text(f'#!/usr/bin/env bash\nprintf %s "$E2E_USER_PASSWORD" > "{seen}"\n', encoding="utf-8")
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    github_env = tmp_path / "github_env"
+    github_env.touch()
+    environ = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "E2E_ENVIRONMENT": environment,
+        "GITHUB_ENV": str(github_env),
+    }
+    process = subprocess.run(  # noqa: S603
+        [str(WRAPPER)], env=environ, capture_output=True, text=True, check=False, cwd=tmp_path
+    )
+    return process, github_env, seen
+
+
+def test_the_wrapper_masks_first_then_passes_and_exports_the_same_fresh_password(tmp_path: Path) -> None:
+    """The mask is the first output, and the value set on the user is the value exported."""
+    process, github_env, seen = _run_wrapper(tmp_path, "staging")
+
+    assert process.returncode == 0, process.stderr
+    password = seen.read_text(encoding="utf-8")
+    assert len(password) >= 40
+    assert process.stdout.splitlines()[0] == f"::add-mask::{password}"
+    assert process.stdout.count(password) == 1
+    assert github_env.read_text(encoding="utf-8") == f"{PASSWORD_VARIABLE}={password}\n"
+
+
+def test_two_wrapper_runs_generate_different_passwords(tmp_path: Path) -> None:
+    """No two runs share a value."""
+    first_dir, second_dir = tmp_path / "first", tmp_path / "second"
+    first_dir.mkdir()
+    second_dir.mkdir()
+
+    _, _, first = _run_wrapper(first_dir, "staging")
+    _, _, second = _run_wrapper(second_dir, "staging")
+
+    assert first.read_text(encoding="utf-8") != second.read_text(encoding="utf-8")
+
+
+def test_the_wrapper_refuses_production_before_generating(tmp_path: Path) -> None:
+    """Outside staging nothing is generated, masked, set or exported."""
+    process, github_env, seen = _run_wrapper(tmp_path, "production")
+
+    assert process.returncode == 1
+    assert process.stdout == ""
+    assert not seen.exists()
+    assert github_env.read_text(encoding="utf-8") == ""
 
 
 def test_a_plain_http_api_is_refused() -> None:
