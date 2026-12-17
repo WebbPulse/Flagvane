@@ -115,6 +115,30 @@ variable "identity_jwt_enabled" {
   nullable    = false
 }
 
+variable "staging_access_gate" {
+  description = "Put the staging console and API behind the shared staging access gate: Cognito sign-in and CloudFront signed cookies on the console, the gate's REQUEST authorizer on every API route but the SDK and Stripe webhook routes, and no execute-api endpoint. WebbPulse-Platform sets this on the staging workspace only; production ignores it and creates no gate resource."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "staging_access_users" {
+  description = "Email addresses allowed through the staging access gate; each becomes an invited Cognito user. WebbPulse-Platform sets this on the staging workspace only."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = !var.staging_access_gate || length(var.staging_access_users) > 0
+    error_message = "staging_access_users must list at least one email when staging_access_gate is true. An empty list is a gate nobody can open."
+  }
+
+  validation {
+    condition     = alltrue([for email in var.staging_access_users : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", email))])
+    error_message = "Each staging_access_users entry must be an email address."
+  }
+}
+
 variable "email_from" {
   description = "Sender address of the identity emails: verification, password reset and change notices. Flagvane has no sending domain yet, so it is verified in SES as a single address identity; SES mails a confirmation link to it on the first apply, and sending fails until that link is opened."
   type        = string
