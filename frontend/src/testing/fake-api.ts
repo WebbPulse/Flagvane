@@ -71,6 +71,29 @@ function slugTaken(): ApiError {
   });
 }
 
+/**
+ * Builds the API error the real API answers for a write to an org whose
+ * subscription lapsed: the WebbPulse envelope carrying `billing_lapsed`.
+ *
+ * @returns The error.
+ */
+function billingLapsed(): ApiError {
+  return new ApiError({
+    status: 402,
+    statusText: 'Payment Required',
+    body: {
+      success: false,
+      status: 402,
+      message:
+        "The org's subscription has lapsed, so it is read-only. Update billing to make changes.",
+      request_id: 'req-fake',
+      error_code: 'billing_lapsed',
+    },
+    url: 'fake',
+    method: 'POST',
+  });
+}
+
 /** The origin the fake HTTP client answers on. */
 const FAKE_HTTP_ORIGIN = 'https://api.flagvane.test';
 
@@ -332,6 +355,8 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   portalSessions = 0;
   /** Whether `GET /me/orgs` never answers, to hold pages in their loading state. */
   orgListPending = false;
+  /** Whether the org's subscription lapsed, so flag writes answer 402 `billing_lapsed`. */
+  lapsed = false;
   /** The HTTP client, answering the org list and billing routes from this fake. */
   readonly http: ApiClient = createApiClient({
     baseUrl: FAKE_HTTP_ORIGIN,
@@ -564,6 +589,9 @@ export class FakeFlagvaneApi implements FlagvaneApi {
 
   /** {@inheritDoc FlagvaneApi.createFlag} */
   createFlag: FlagvaneApi['createFlag'] = (_org, project, body) => {
+    if (this.lapsed) {
+      return Promise.reject(billingLapsed());
+    }
     const flag: Flag = { ...fakeFlag(project, body.key, body.name), ...body };
     this.flags.set(`${project}/${body.key}`, flag);
     return Promise.resolve(flag);
@@ -612,6 +640,9 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     environment,
     body,
   ) => {
+    if (this.lapsed) {
+      throw billingLapsed();
+    }
     const current = await this.getFlagEnvironment(org, project, flag, environment);
     if (current.version !== body.version) {
       throw conflict();

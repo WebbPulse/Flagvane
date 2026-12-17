@@ -12,6 +12,7 @@ import { useFlagvaneApi } from '../api/context';
 import { queryKeys } from '../api/query-keys';
 import { flagCreateSchema, type FlagCreate } from '../api/schemas';
 import { projectPath, useRouteParam } from '../routes';
+import { BillingLapsedNotice } from './BillingLapsedNotice';
 import { ErrorList } from './ErrorList';
 import { EMPTY_FLAG_FIELDS, issueMessages, parseTags, type FlagFieldValues } from './flag-fields';
 import { FlagFields } from './FlagFields';
@@ -92,6 +93,7 @@ export function FlagCreatePage() {
         </Field>
         <FlagFields values={fields} onChange={setFields} />
         <ErrorList messages={failures} />
+        <BillingLapsedNotice org={org} errors={[create.error]} />
         <Button type="submit" loading={create.isMutating}>
           Create flag
         </Button>
