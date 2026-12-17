@@ -67,6 +67,14 @@ locals {
     ]
   ])
 
+  e2e_user_seed_policy_statements = var.environment == "staging" ? [
+    {
+      sid       = "SeedStagingE2eUser"
+      actions   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"]
+      resources = [local.users_table_arn, "${local.users_table_arn}/index/email_lower-index"]
+    },
+  ] : []
+
   github_ci_subjects = flatten([
     for prefix in local.github_subject_prefixes : [
       "${prefix}:pull_request",
@@ -98,6 +106,7 @@ module "github_actions_role" {
       },
     ],
     local.codeartifact_read_policy_statements,
+    local.e2e_user_seed_policy_statements,
   )
 }
 

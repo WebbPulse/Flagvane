@@ -103,9 +103,87 @@ jobs:
           echo "::error::${DEPLOY_WORKFLOW} run $(jq -r '.html_url' <<< "$RUN") on ${SHA} is still ${STATUS} after $(( SETTLE_ATTEMPTS * POLL_SECONDS )) seconds."
           exit 1
 
+  seed-e2e-user:
+    name: Ensure the staging e2e user exists
+    needs: [preflight, staging-deploy]
+    if: needs.preflight.outputs.configured == 'true' && github.event_name != 'workflow_run' && github.ref_name != 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      E2E_ENVIRONMENT: staging
+      E2E_API_BASE_URL: ${{ vars.E2E_API_BASE_URL }}
+      E2E_USER_EMAIL: ${{ vars.E2E_USER_EMAIL }}
+      E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
+      IDENTITY_TABLE_PREFIX: flagvane-staging
+    steps:
+      - name: Skip seeding until E2E_USER_EMAIL and E2E_USER_PASSWORD are set
+        id: check
+        run: |
+          set -euo pipefail
+          if [ -n "$E2E_USER_PASSWORD" ]; then
+            echo "::add-mask::${E2E_USER_PASSWORD}"
+          fi
+          if [ -z "$E2E_USER_EMAIL" ] || [ -z "$E2E_USER_PASSWORD" ]; then
+            echo "::notice::E2E_USER_EMAIL or E2E_USER_PASSWORD is not set on the staging Environment yet, so no e2e user is seeded."
+            echo "seed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "seed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out the commit
+        if: steps.check.outputs.seed == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        if: steps.check.outputs.seed == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.14"
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Configure AWS credentials
+        if: steps.check.outputs.seed == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-west-2
+
+      - name: Authenticate the CodeArtifact index for uv
+        if: steps.check.outputs.seed == 'true'
+        env:
+          CODEARTIFACT_DOMAIN_OWNER: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
+        run: |
+          set -euo pipefail
+          TOKEN=$(aws codeartifact get-authorization-token \
+            --domain webbpulse \
+            --domain-owner "$CODEARTIFACT_DOMAIN_OWNER" \
+            --query authorizationToken \
+            --output text)
+          echo "::add-mask::$TOKEN"
+          echo "UV_INDEX_CODEARTIFACT_USERNAME=aws" >> "$GITHUB_ENV"
+          echo "UV_INDEX_CODEARTIFACT_PASSWORD=$TOKEN" >> "$GITHUB_ENV"
+
+      - name: Install the backend runtime dependencies
+        if: steps.check.outputs.seed == 'true'
+        working-directory: backend
+        run: uv sync --frozen --no-dev
+
+      - name: Create the e2e user if it does not exist
+        if: steps.check.outputs.seed == 'true'
+        working-directory: backend
+        run: uv run --no-sync python scripts/ensure_e2e_user.py
+
   staging:
     name: Suite (staging)
-    needs: [preflight, staging-deploy]
+    needs: [preflight, staging-deploy, seed-e2e-user]
     if: needs.preflight.outputs.configured == 'true' && github.event_name != 'workflow_run' && github.ref_name != 'main'
     permissions:
       contents: read
