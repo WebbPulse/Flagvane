@@ -26,7 +26,7 @@ from webbpulse.tenancy.core import OrgContext, OrgId, parse_org_id
 from webbpulse.tenancy.crypto import PooledKeyProvider, TenantKeyring
 from webbpulse.tenancy.fastapi import (
     ORG_CONTEXT_STATE,
-    ORG_SUSPENDED_ERROR_CODE,
+    is_suspension_refusal,
     org_context_dependency,
     require_org_permission,
 )
@@ -109,19 +109,6 @@ class Boto3Kms:
         self.rotate_key_on_demand = client.rotate_key_on_demand
 
 
-def _refused_as_suspended(exc: HTTPException) -> bool:
-    """Whether the shared org context refused the request only because the org is suspended.
-
-    Args:
-        exc: The refusal.
-
-    Returns:
-        True when its detail carries ``org_suspended``.
-    """
-    detail: object = exc.detail
-    return isinstance(detail, dict) and detail.get("error_code") == ORG_SUSPENDED_ERROR_CODE
-
-
 def deletion_context_dependency(
     directory: OrgDirectory,
     *,
@@ -130,9 +117,10 @@ def deletion_context_dependency(
     """Build the org context dependency for deleting an org, which a suspended org does not block.
 
     It runs the shared `org_context_dependency` unchanged, so every 401 and 404 it gives stays.
-    The shared dependency refuses any write to a suspended org with 403 ``org_suspended``, after
-    it has found the org and the caller's membership; that refusal alone is lifted here, so the
-    org's owner can still delete an org billing suspended. Role checks are left to
+    The shared dependency refuses any write to a suspended org, after it has found the org and
+    the caller's membership: 402 ``billing_lapsed`` for a billing suspension, 403
+    ``org_suspended`` for any other. That refusal alone is lifted here, so the org's owner can
+    still delete an org billing suspended. Role checks are left to
     `require_org_permission`.
 
     Args:
@@ -152,12 +140,12 @@ def deletion_context_dependency(
         """Resolve the org context, letting a member through to a suspended org's deletion.
 
         Raises:
-            HTTPException: Every refusal of the shared dependency except ``org_suspended``.
+            HTTPException: Every refusal of the shared dependency except a suspension's.
         """
         try:
             return await shared(request, claims)
         except HTTPException as exc:
-            if not _refused_as_suspended(exc):
+            if not is_suspension_refusal(exc):
                 raise
             org_id = parse_org_id(str(request.path_params["org_id"]))
             org = await directory.get_org(org_id)

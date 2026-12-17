@@ -80,7 +80,13 @@ def _seed(client: TestClient, org: str) -> None:
 
 def _org_items(tenancy: Tenancy, org: str) -> list[Json]:
     """Every flags table item in an org's partitions."""
-    return list(tenancy.flags.iter_scan(filter_expression=Attr("pk").begins_with(f"{org}#"), consistent=True))
+    flags = tenancy.flags
+    return list(
+        flags.iter_all(
+            flags.scan_pages(filter_expression=Attr("pk").begins_with(f"{org}#"), consistent=True),
+            reason="completeness-check",
+        )
+    )
 
 
 def _versions(s3: Any, prefix: str) -> list[str]:
