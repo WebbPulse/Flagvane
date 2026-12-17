@@ -9,19 +9,13 @@
  */
 class InertResizeObserver implements ResizeObserver {
   /** Starts watching an element; jsdom never resizes, so it never reports. */
-  observe(): void {
-    return undefined;
-  }
+  observe(): void {}
 
   /** Stops watching an element. */
-  unobserve(): void {
-    return undefined;
-  }
+  unobserve(): void {}
 
   /** Stops watching every element. */
-  disconnect(): void {
-    return undefined;
-  }
+  disconnect(): void {}
 }
 
 if (typeof globalThis.ResizeObserver === 'undefined') {

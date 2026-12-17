@@ -120,6 +120,41 @@ describe('FlagList', () => {
     expect(isOn(screen.getByRole('switch', { name: 'New checkout in Staging' }))).toBe(false);
   });
 
+  it('draws page one of the flags with every environment as a column', async () => {
+    const api = new FakeFlagvaneApi().seed(
+      fakeProject('web', 'Web app'),
+      [
+        fakeEnvironment('web', 'staging', 'Staging'),
+        fakeEnvironment('web', 'production', 'Production'),
+        fakeEnvironment('web', 'qa', 'QA'),
+      ],
+      [
+        fakeFlag('web', 'new-checkout', 'New checkout'),
+        fakeFlag('web', 'dark-mode', 'Dark mode'),
+        fakeFlag('web', 'beta-banner', 'Beta banner'),
+      ],
+    );
+    api.pageSize = 2;
+    const listFlags = vi.spyOn(api, 'listFlags');
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
+
+    expect(await screen.findByRole('link', { name: 'New checkout' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Staging' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Production' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'QA' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Dark mode' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Beta banner' })).toBeNull();
+    expect(listFlags).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more flags' }));
+
+    expect(await screen.findByRole('link', { name: 'Beta banner' })).toBeTruthy();
+    expect(await loadedSwitch('Beta banner in QA')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Load more flags' })).toBeNull();
+    });
+  });
+
   it('says when the project has no flags', async () => {
     const api = new FakeFlagvaneApi().seed(fakeProject('web', 'Web app'), [], []);
     renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
