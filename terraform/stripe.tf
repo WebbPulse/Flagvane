@@ -3,7 +3,7 @@ locals {
 
   stripe_billing_count = var.stripe_billing_enabled ? 1 : 0
 
-  stripe_webhook_url = coalesce(var.stripe_webhook_url, "${module.api.api_endpoint}/billing/stripe/webhook")
+  stripe_webhook_url = coalesce(var.stripe_webhook_url, "${local.api_url}/billing/stripe/webhook")
 
   stripe_saas_tax_code = "txcd_10103001"
 

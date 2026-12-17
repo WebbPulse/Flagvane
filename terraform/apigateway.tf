@@ -8,7 +8,7 @@ locals {
 
 module "api" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/http-api"
-  version = "2.64.0"
+  version = "2.83.0"
 
   name        = "${local.prefix}-api"
   description = "Flagvane ${var.environment} API"
@@ -34,15 +34,15 @@ module "api" {
       "GET /api/auth/device/grants"               = { integration = "api" }
       "DELETE /api/auth/device/grants/{grant_id}" = { integration = "api" }
     } : {},
+    local.ungated_routes,
   )
 
-  identity_jwt = var.identity_jwt_enabled ? {
-    issuer    = local.identity_issuer
-    audience  = local.identity_audience
-    audiences = var.device_login_enabled ? [local.identity_audience, local.identity_device_audience] : null
-  } : null
+  identity_jwt = local.identity_jwt_native_enforced ? local.identity_jwt_settings : null
 
-  identity_jwt_depends_on = [module.lambda_api.alias_arn, module.lambda_api.version, module.identity, aws_iam_role_policy.lambda_api_identity]
+  identity_jwt_depends_on = [module.lambda_api.alias_arn, module.lambda_api.version, module.identity.active_signing_key_arn, aws_iam_role_policy.lambda_api_identity.id]
+
+  authorizer_id                = local.staging_gate_enabled ? module.staging_access_gate[0].http_api_authorizer_id : null
+  disable_execute_api_endpoint = local.staging_gate_enabled
 
   access_log_retention_days = var.log_retention_days
 

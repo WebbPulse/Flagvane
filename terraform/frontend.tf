@@ -14,9 +14,11 @@ module "console" {
   security_headers = {
     content_security_policy = {
       mode        = "enforce"
-      connect_src = [local.api_connect_src]
+      connect_src = local.is_production ? [local.api_connect_src] : [local.api_connect_src, "https://${local.api_domain_name}"]
     }
   }
+
+  access_gate = local.staging_gate_enabled ? merge(module.staging_access_gate[0].spa_frontend_access_gate, { login_origin_id = "${local.prefix}-access-gate-login" }) : null
 }
 
 data "aws_iam_policy_document" "frontend_deploy" {
