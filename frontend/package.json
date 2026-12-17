@@ -18,11 +18,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@webbpulse/api-client": "0.30.0",
-    "@webbpulse/auth": "0.42.1",
-    "@webbpulse/billing": "0.2.3",
+    "@webbpulse/api-client": "0.31.0",
+    "@webbpulse/auth": "0.43.0",
+    "@webbpulse/billing": "0.2.4",
     "@webbpulse/config": "0.14.1",
-    "@webbpulse/tenancy": "0.2.9",
+    "@webbpulse/tenancy": "0.2.10",
     "@webbpulse/ui": "0.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

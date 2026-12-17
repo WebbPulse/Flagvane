@@ -186,20 +186,20 @@ importers:
   .:
     dependencies:
       '@webbpulse/api-client':
-        specifier: 0.30.0
-        version: 0.30.0(react@19.3.1)
+        specifier: 0.31.0
+        version: 0.31.0(react@19.3.1)
       '@webbpulse/auth':
-        specifier: 0.42.1
-        version: 0.42.1(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.43.0
+        version: 0.43.0(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@webbpulse/billing':
-        specifier: 0.2.3
-        version: 0.2.3(react@19.3.1)
+        specifier: 0.2.4
+        version: 0.2.4(react@19.3.1)
       '@webbpulse/config':
         specifier: 0.14.1
         version: 0.14.1
       '@webbpulse/tenancy':
-        specifier: 0.2.9
-        version: 0.2.9(react@19.3.1)
+        specifier: 0.2.10
+        version: 0.2.10(react@19.3.1)
       '@webbpulse/ui':
         specifier: 0.5.0
         version: 0.5.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1159,16 +1159,16 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
-  '@webbpulse/api-client@0.30.0':
-    resolution: {integrity: sha512-YDHt+35KWNEK7Xz4rg+PxD3pdSkDmm1WtKfgIqkWazLdZyHz0z7+W8xl6Dw0r2mJMlegScITM2O3L6ZKDsIHUA==}
+  '@webbpulse/api-client@0.31.0':
+    resolution: {integrity: sha512-shlq4jJNxzbT8Ityk1D/6r+nb88r23//ZqIvGNsQ4D6gO24oOK+MA0PmHQBTgArVRC6d0hxuytgeMzt/IO4F6Q==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
     peerDependenciesMeta:
       react:
         optional: true
 
-  '@webbpulse/auth@0.42.1':
-    resolution: {integrity: sha512-KNIsbcai9qPPFAorf5hLt6CCobrcofkgtkL/bmR64ivuhn82nHjXiQZ036aE5JKWBAMTBwPcLnQMNIYhir4UMQ==}
+  '@webbpulse/auth@0.43.0':
+    resolution: {integrity: sha512-eMiOOQ06Bmv2K5sB8P1x8FNsj3yxQkJFYO4wtYUYblEy53CQ5LxuKlaRii3tQHAoPmLlOcs335bG3mJ/Flp1vA==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
       react-router-dom: ^7.0.0
@@ -1178,8 +1178,8 @@ packages:
       react-router-dom:
         optional: true
 
-  '@webbpulse/billing@0.2.3':
-    resolution: {integrity: sha512-X7ipzUmZ3iX0Eqq+YbzzxpBXxNMkMbFnfj+Q4Ts19vP57WyDppy0L/PE+uSyGPoSuDMcXnapVQdm3R6DWYc8Mw==}
+  '@webbpulse/billing@0.2.4':
+    resolution: {integrity: sha512-t8/m4LfS+H8m4Gbw4ESeMSfnBUOVucCLxIUhHWdlE4I5D85zMnHoBHL55yNahX6PNjjsvNHPae61NUW1zrXFEA==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
     peerDependenciesMeta:
@@ -1195,8 +1195,8 @@ packages:
       eslint: ^9.0.0 || ^10.0.0
       prettier: ^3.0.0
 
-  '@webbpulse/tenancy@0.2.9':
-    resolution: {integrity: sha512-IvKDNuMzQyPn6B1F3tI+FQUrkg0MubHJcnIGTt7f7uyjIJc3Mcu6IoTZiyHsmo77kwEHuuEV5/uSBEJ4Xrw/AQ==}
+  '@webbpulse/tenancy@0.2.10':
+    resolution: {integrity: sha512-HrxRCtaXU0C6s5nx/uSbvQXNATIouvrW7vV0QCBKhoooxGKhzz2cuwbk5wHI3DBwmzVJ+se1Fq7Xt9r7dQFVBg==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
     peerDependenciesMeta:
@@ -3061,21 +3061,21 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@webbpulse/api-client@0.30.0(react@19.3.1)':
+  '@webbpulse/api-client@0.31.0(react@19.3.1)':
     optionalDependencies:
       react: 19.3.1
 
-  '@webbpulse/auth@0.42.1(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
+  '@webbpulse/auth@0.43.0(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@webbpulse/api-client': 0.30.0(react@19.3.1)
+      '@webbpulse/api-client': 0.31.0(react@19.3.1)
     optionalDependencies:
       react: 19.3.1
       react-router-dom: 7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
-  '@webbpulse/billing@0.2.3(react@19.3.1)':
+  '@webbpulse/billing@0.2.4(react@19.3.1)':
     dependencies:
-      '@webbpulse/api-client': 0.30.0(react@19.3.1)
-      '@webbpulse/tenancy': 0.2.9(react@19.3.1)
+      '@webbpulse/api-client': 0.31.0(react@19.3.1)
+      '@webbpulse/tenancy': 0.2.10(react@19.3.1)
     optionalDependencies:
       react: 19.3.1
 
@@ -3100,9 +3100,9 @@ snapshots:
       - supports-color
       - typescript
 
-  '@webbpulse/tenancy@0.2.9(react@19.3.1)':
+  '@webbpulse/tenancy@0.2.10(react@19.3.1)':
     dependencies:
-      '@webbpulse/api-client': 0.30.0(react@19.3.1)
+      '@webbpulse/api-client': 0.31.0(react@19.3.1)
     optionalDependencies:
       react: 19.3.1
 

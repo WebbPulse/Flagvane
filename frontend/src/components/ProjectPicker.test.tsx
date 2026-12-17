@@ -2,7 +2,7 @@
  * Tests for the project picker and its paging.
  */
 
-import { clearPolledQueryCache } from '@webbpulse/api-client/react';
+import { DEFAULT_POLL_INTERVAL_MS, clearPolledQueryCache } from '@webbpulse/api-client/react';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,6 +10,7 @@ import { FAKE_ORG_ID, FakeFlagvaneApi, fakeProject } from '../testing/fake-api';
 import { renderConsole } from '../testing/render';
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   clearPolledQueryCache();
 });
@@ -51,6 +52,21 @@ describe('ProjectPicker', () => {
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Load more projects' })).toBeNull();
     });
+  });
+
+  it('re-reads page one on the poll interval and keeps later pages', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = paged();
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more projects' }));
+    expect(await screen.findByRole('link', { name: 'Public API' })).toBeTruthy();
+
+    api.projects.set('web', fakeProject('web', 'Web console'));
+    await vi.advanceTimersByTimeAsync(DEFAULT_POLL_INTERVAL_MS);
+
+    expect(await screen.findByRole('link', { name: 'Web console' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Web app' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Public API' })).toBeTruthy();
   });
 
   it('says when the org has no projects', async () => {

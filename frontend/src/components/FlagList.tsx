@@ -3,7 +3,7 @@
  */
 
 import { errorMessage } from '@webbpulse/api-client';
-import { useAllPages, usePagedList } from '@webbpulse/api-client/react';
+import { DEFAULT_POLL_INTERVAL_MS, useAllPages, usePagedList } from '@webbpulse/api-client/react';
 import { Button, Spinner, Table, type TableColumn } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
@@ -54,8 +54,8 @@ function flagColumns(
 }
 
 /**
- * Renders the project's flags as a table, a page of rows at a time, with one
- * switch column per environment.
+ * Renders the project's flags as a table, a page of rows at a time with page
+ * one kept fresh, and one switch column per environment.
  *
  * @returns The page.
  */
@@ -68,9 +68,11 @@ export function FlagList() {
     queryKey: queryKeys.environments(org, project),
     fetchPage: pageFetcher((options) => api.listEnvironments(org, project, options)),
   });
-  const flags = usePagedList({
+  const flags = usePagedList<Flag>({
     queryKey: queryKeys.flags(org, project),
     fetchPage: pageFetcher((options) => api.listFlags(org, project, options)),
+    refetchInterval: DEFAULT_POLL_INTERVAL_MS,
+    getKey: (flag) => flag.key,
   });
   const errors = [
     environments.error === null

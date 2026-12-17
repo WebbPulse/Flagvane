@@ -3,28 +3,31 @@
  */
 
 import { errorMessage } from '@webbpulse/api-client';
-import { usePagedList } from '@webbpulse/api-client/react';
+import { DEFAULT_POLL_INTERVAL_MS, usePagedList } from '@webbpulse/api-client/react';
 import { Button, Spinner } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
 import { pageFetcher } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
+import type { Project } from '../api/schemas';
 import { billingPath, projectPath, useRouteParam } from '../routes';
 import { ErrorList } from './ErrorList';
 
 /**
  * Renders the org's live projects as links to their flag lists, a page at a
- * time, and a link to the org's billing.
+ * time with page one kept fresh, and a link to the org's billing.
  *
  * @returns The page.
  */
 export function ProjectPicker() {
   const api = useFlagvaneApi();
   const org = useRouteParam('org');
-  const projects = usePagedList({
+  const projects = usePagedList<Project>({
     queryKey: queryKeys.projects(org),
     fetchPage: pageFetcher((options) => api.listProjects(org, options)),
+    refetchInterval: DEFAULT_POLL_INTERVAL_MS,
+    getKey: (project) => project.key,
   });
 
   return (

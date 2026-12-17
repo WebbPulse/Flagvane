@@ -2,7 +2,7 @@
  * Tests for the flag list and its per-environment switches.
  */
 
-import { clearPolledQueryCache } from '@webbpulse/api-client/react';
+import { DEFAULT_POLL_INTERVAL_MS, clearPolledQueryCache } from '@webbpulse/api-client/react';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +17,7 @@ import {
 import { renderConsole } from '../testing/render';
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   clearPolledQueryCache();
 });
@@ -153,6 +154,26 @@ describe('FlagList', () => {
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Load more flags' })).toBeNull();
     });
+  });
+
+  it('re-reads page one of the flags on the poll interval and keeps later pages', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = new FakeFlagvaneApi().seed(
+      fakeProject('web', 'Web app'),
+      [fakeEnvironment('web', 'staging', 'Staging')],
+      [fakeFlag('web', 'new-checkout', 'New checkout'), fakeFlag('web', 'dark-mode', 'Dark mode')],
+    );
+    api.pageSize = 1;
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more flags' }));
+    expect(await screen.findByRole('link', { name: 'Dark mode' })).toBeTruthy();
+
+    api.flags.set('web/new-checkout', fakeFlag('web', 'new-checkout', 'Checkout v2'));
+    await vi.advanceTimersByTimeAsync(DEFAULT_POLL_INTERVAL_MS);
+
+    expect(await screen.findByRole('link', { name: 'Checkout v2' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'New checkout' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Dark mode' })).toBeTruthy();
   });
 
   it('says when the project has no flags', async () => {
