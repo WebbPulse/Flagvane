@@ -118,6 +118,8 @@ jobs:
       install-command: uv sync --frozen --only-group e2e
       codeartifact-domain: webbpulse
       terraform-workspaces: Flagvane-staging
+    secrets:
+      E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
 
   production:
     name: Suite (production)
@@ -136,3 +138,5 @@ jobs:
       codeartifact-domain: webbpulse
       terraform-workspaces: Flagvane
       terraform-timeout-minutes: 45
+    secrets:
+      E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
