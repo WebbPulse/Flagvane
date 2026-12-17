@@ -3,8 +3,6 @@ locals {
 
   stripe_billing_count = var.stripe_billing_enabled ? 1 : 0
 
-  stripe_webhook_url = coalesce(var.stripe_webhook_url, "${local.api_url}/billing/stripe/webhook")
-
   stripe_saas_tax_code = "txcd_10103001"
 
   stripe_products = {
@@ -86,15 +84,12 @@ module "stripe_billing" {
   count = local.stripe_billing_count
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/stripe-billing"
-  version = "2.60.0"
+  version = "2.83.0"
 
   product           = "flag"
   environment       = var.environment
   stripe_account_id = local.stripe_account_id
   live_mode         = local.is_production
-
-  stripe_webhook_url                   = local.stripe_webhook_url
-  stripe_webhook_secret_parameter_name = local.stripe_webhook_secret_parameter_name
 
   products = local.stripe_products
   meters   = local.stripe_meters
