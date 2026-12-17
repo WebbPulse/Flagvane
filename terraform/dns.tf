@@ -1,7 +1,8 @@
 locals {
-  domain_name     = local.is_production ? var.domain_name : "staging.${var.domain_name}"
-  api_domain_name = "api.${local.domain_name}"
-  console_origins = distinct([module.console.frontend_url, "https://${module.console.distribution_domain_name}"])
+  domain_name         = local.is_production ? var.domain_name : "staging.${var.domain_name}"
+  api_domain_name     = "api.${local.domain_name}"
+  console_default_url = "https://${module.console.distribution_domain_name}"
+  console_origins     = distinct([module.console.frontend_url, local.console_default_url])
 }
 
 import {

@@ -20,7 +20,7 @@ output "api_function_name" {
 
 output "api_url" {
   description = "Base URL of the API's HTTP API, without a trailing slash, the E2E_API_BASE_URL Environment variable."
-  value       = module.api.api_url
+  value       = module.api.api_endpoint
 }
 
 output "github_actions_role_arn" {
@@ -69,8 +69,8 @@ output "stripe_webhook_secret_parameter_name" {
 }
 
 output "frontend_url" {
-  description = "Public URL of the console: the first alias on the environment's own domain."
-  value       = module.console.frontend_url
+  description = "Public URL of the console on its CloudFront default hostname, the E2E_WEB_BASE_URL Environment variable. console_custom_url is the same console on the environment's own domain."
+  value       = local.console_default_url
 }
 
 output "frontend_bucket" {
@@ -85,7 +85,7 @@ output "cloudfront_distribution_id" {
 
 output "frontend_api_base_url" {
   description = "API base URL the console is built against, without a trailing slash, the VITE_API_BASE_URL Environment variable."
-  value       = module.api.api_url
+  value       = module.api.api_endpoint
 }
 
 output "frontend_deploy_policy_arn" {
@@ -146,4 +146,9 @@ output "route53_name_servers" {
 output "api_custom_url" {
   description = "Public URL of the API on the environment's own domain, api.<domain>."
   value       = "https://${local.api_domain_name}"
+}
+
+output "console_custom_url" {
+  description = "Public URL of the console on the environment's own domain."
+  value       = module.console.frontend_url
 }
