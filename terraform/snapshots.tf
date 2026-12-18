@@ -136,6 +136,7 @@ resource "aws_cloudfront_distribution" "snapshots" {
   http_version    = "http2and3"
   comment         = "${local.prefix} config snapshots for SDKs"
   price_class     = "PriceClass_100"
+  aliases         = [local.cdn_domain_name]
 
   origin {
     origin_id                = "snapshots"
@@ -171,7 +172,9 @@ resource "aws_cloudfront_distribution" "snapshots" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = true
+    acm_certificate_arn      = module.cdn_certificate.certificate_arn
+    ssl_support_method       = "sni-only"
+    minimum_protocol_version = "TLSv1.2_2021"
   }
 
   tags = local.common_tags

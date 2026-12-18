@@ -129,8 +129,8 @@ output "snapshot_bucket_name" {
 }
 
 output "snapshot_cdn_url" {
-  description = "Base URL of the CloudFront distribution serving config snapshots to SDKs, without a trailing slash."
-  value       = "https://${aws_cloudfront_distribution.snapshots.domain_name}"
+  description = "Base URL SDKs fetch config snapshots from: the cdn.<domain> alias of the snapshots CloudFront distribution, without a trailing slash."
+  value       = "https://${aws_route53_record.cdn["A"].fqdn}"
 }
 
 output "route53_zone_id" {
