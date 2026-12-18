@@ -187,3 +187,13 @@ output "e2e_identity_route_keys" {
   description = "JSON array of the METHOD /path route keys on which the staging access gate also demands an identity access token, the E2E_IDENTITY_ROUTE_KEYS Environment variable. Null wherever the gate is off."
   value       = length(module.staging_access_gate) == 0 ? null : jsonencode(module.staging_access_gate[0].identity_jwt_route_keys)
 }
+
+output "tenant_cmk_arn" {
+  description = "ARN of the shared tenant KMS key that wraps every org's KEK."
+  value       = module.tenant_foundation.pooled_key_arn
+}
+
+output "kek_store_table_name" {
+  description = "Name of the key-store table holding each org's wrapped KEK; deleting an org's items crypto-shreds it."
+  value       = module.tenant_foundation.key_store_table_name
+}

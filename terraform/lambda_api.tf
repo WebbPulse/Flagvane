@@ -90,6 +90,9 @@ module "lambda_api" {
 
     STRIPE_API_KEY_PARAMETER        = local.stripe_api_key_parameter_name
     STRIPE_WEBHOOK_SECRET_PARAMETER = local.stripe_webhook_secret_parameter_name
+
+    KEK_STORE_TABLE = module.tenant_foundation.key_store_table_name
+    TENANT_CMK_ARN  = module.tenant_foundation.pooled_key_arn
   }, local.identity_lambda_environment)
 
   api_role = {
