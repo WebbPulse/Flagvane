@@ -6,6 +6,7 @@
  */
 
 import type { ApiClient, QueryParams } from '@webbpulse/api-client';
+import type { PageFetcher } from '@webbpulse/api-client/react';
 import { parseOrgSummary, type OrgSummary } from '@webbpulse/tenancy';
 import type { z } from 'zod';
 
@@ -313,25 +314,16 @@ export function createFlagvaneApi(client: ApiClient): FlagvaneApi {
 }
 
 /**
- * Reads every page of a list call, following the cursor until it runs out.
+ * Adapts a list call to the shared paged list hooks: page one is read without
+ * a cursor, each later page with the previous page's cursor, and the read is
+ * aborted when the list is superseded.
  *
- * @param fetchPage - Reads one page from a cursor.
- * @param maxPages - The most pages to read, a guard against a cursor that never ends.
- * @returns The items of every page, in order.
+ * @param list - Reads one page with the given paging options.
+ * @returns The page fetcher for `usePagedList` or `useAllPages`.
  */
-export async function listAll<T>(
-  fetchPage: (cursor: string | undefined) => Promise<Page<T>>,
-  maxPages = 50,
-): Promise<T[]> {
-  const items: T[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < maxPages; page += 1) {
-    const result = await fetchPage(cursor);
-    items.push(...result.items);
-    if (result.cursor === null) {
-      break;
-    }
-    cursor = result.cursor;
-  }
-  return items;
+export function pageFetcher<T>(list: (options: ListOptions) => Promise<Page<T>>): PageFetcher<T> {
+  return async (cursor, { signal }) => {
+    const page = await list(cursor === undefined ? { signal } : { cursor, signal });
+    return { items: page.items, nextCursor: page.cursor };
+  };
 }

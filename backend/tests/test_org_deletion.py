@@ -73,7 +73,8 @@ def _seed(client: TestClient, org: str) -> None:
 
 def _kek_sort_keys(kek_repo: Repository, org: str) -> list[str]:
     """The sort keys left of an org's KEK."""
-    return [item["sk"] for item in kek_repo.iter_query(Key("pk").eq(f"{org}#KEK"), consistent=True)]
+    pages = kek_repo.query_pages(Key("pk").eq(f"{org}#KEK"), consistent=True)
+    return [item["sk"] for item in kek_repo.iter_all(pages, reason="completeness-check")]
 
 
 def test_an_owner_deletes_an_org_and_every_copy_of_its_data_goes(
@@ -100,7 +101,9 @@ def test_an_owner_deletes_an_org_and_every_copy_of_its_data_goes(
     unrecoverable_by = datetime.fromisoformat(body["unrecoverable_by"])
     assert timedelta(0) < unrecoverable_by - shredded_at <= timedelta(days=30)
     assert _kek_sort_keys(kek_repo, org) == ["SHREDDED"]
-    assert list(tenancy.flags.iter_scan(filter_expression=Attr("pk").begins_with(f"{org}#"), consistent=True)) == []
+    flags = tenancy.flags
+    pages = flags.scan_pages(filter_expression=Attr("pk").begins_with(f"{org}#"), consistent=True)
+    assert list(flags.iter_all(pages, reason="completeness-check")) == []
     assert tenancy.sdk_keys.list_for_tenant(org) == []
     assert len(tenancy.sdk_keys.list_for_tenant(bystander)) == 1
     deleted = asyncio.run(tenancy.directory.get_org(org))

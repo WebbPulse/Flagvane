@@ -1,9 +1,9 @@
 locals {
-  identity_api_host = replace(module.api.api_endpoint, "https://", "")
+  identity_api_host = replace(local.api_url, "https://", "")
 
   identity_issuer = coalesce(var.identity_issuer, "https://${local.identity_api_host}/api/auth")
 
-  identity_registrable_domain = regex("^https://([^/]+)", local.identity_issuer)[0]
+  identity_registrable_domain = local.is_production ? regex("^https://([^/]+)", local.identity_issuer)[0] : local.domain_name
 
   identity_device_audience = "${local.identity_issuer}/device"
 
@@ -11,7 +11,7 @@ locals {
     IDENTITY_DEVICE_GRANT_ENABLED    = "true"
     IDENTITY_DEVICE_CLIENTS          = jsonencode({ "flagvane-cli" = "Flagvane CLI" })
     IDENTITY_DEVICE_SCOPES_SUPPORTED = jsonencode(["data:read", "data:write"])
-    IDENTITY_DEVICE_LOGIN_URL        = "${local.console_default_url}/login"
+    IDENTITY_DEVICE_LOGIN_URL        = "${local.console_url}/login"
     APP_SECRETS_ARN                  = module.app_secrets.arns["app"]
   } : {}
 
@@ -28,7 +28,7 @@ locals {
 
       IDENTITY_PRODUCT_NAME      = "Flagvane"
       IDENTITY_RP_NAME           = "Flagvane"
-      IDENTITY_FRONTEND_BASE_URL = local.console_default_url
+      IDENTITY_FRONTEND_BASE_URL = local.console_url
 
       IDENTITY_EMAIL_FROM            = var.email_from
       IDENTITY_SES_CONFIGURATION_SET = module.ses.configuration_set_name
@@ -87,7 +87,7 @@ variable "device_login_enabled" {
 
 module "identity" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/identity"
-  version = "2.64.0"
+  version = "2.83.0"
 
   name_prefix        = local.prefix
   issuer             = local.identity_issuer
@@ -111,7 +111,7 @@ module "identity" {
 
 module "app_secrets" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/app-secrets"
-  version = "2.64.0"
+  version = "2.83.0"
 
   name_prefix = local.prefix
 
@@ -133,7 +133,7 @@ module "app_secrets" {
 
 module "ses" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/ses-identity"
-  version = "2.64.0"
+  version = "2.83.0"
 
   configuration_set_name = "${local.prefix}-transactional"
 

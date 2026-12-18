@@ -444,10 +444,13 @@ class OrgEraser:
         Returns:
             How many items were deleted.
         """
-        items = self._flags.iter_scan(
-            filter_expression=Attr(_FLAGS_PARTITION).begins_with(org_key_prefix(org_id)),
-            projection=f"{_FLAGS_PARTITION}, {_FLAGS_SORT}",
-            consistent=True,
+        items = self._flags.iter_all(
+            self._flags.scan_pages(
+                filter_expression=Attr(_FLAGS_PARTITION).begins_with(org_key_prefix(org_id)),
+                projection=f"{_FLAGS_PARTITION}, {_FLAGS_SORT}",
+                consistent=True,
+            ),
+            reason="cleanup-sweep",
         )
         keys = [{_FLAGS_PARTITION: item[_FLAGS_PARTITION], _FLAGS_SORT: item[_FLAGS_SORT]} for item in items]
         return self._flags.delete_many(keys)
@@ -461,8 +464,11 @@ class OrgEraser:
         Returns:
             How many records were deleted.
         """
-        items = self._sdk_keys.iter_query(
-            Key(_SDK_KEY_TENANT).eq(org_id), index_name=API_KEY_TENANT_INDEX, projection=_SDK_KEY_HASH
+        items = self._sdk_keys.iter_all(
+            self._sdk_keys.query_pages(
+                Key(_SDK_KEY_TENANT).eq(org_id), index_name=API_KEY_TENANT_INDEX, projection=_SDK_KEY_HASH
+            ),
+            reason="cleanup-sweep",
         )
         keys = [{_SDK_KEY_HASH: item[_SDK_KEY_HASH]} for item in items]
         return self._sdk_keys.delete_many(keys)

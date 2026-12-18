@@ -31,7 +31,7 @@ variable "log_retention_days" {
 }
 
 variable "stripe_billing_enabled" {
-  description = "Whether this workspace manages Flagvane's Stripe catalogue, meter, webhook endpoint and portal configuration in account acct_1UkxmoI383NKypyv. True on staging, where the provider holds a test-mode key. False on production until the account is activated (OWN-6), so no live-mode object is created before then. Enabling it requires stripe_api_key."
+  description = "Whether this workspace manages Flagvane's Stripe catalogue, meter and portal configuration in account acct_1UkxmoI383NKypyv. True on staging, where the provider holds a test-mode key. False on production until the account is activated (OWN-6), so no live-mode object is created before then. Enabling it requires stripe_api_key."
   type        = bool
   default     = false
   nullable    = false
@@ -52,17 +52,6 @@ variable "stripe_api_key" {
   validation {
     condition     = var.stripe_api_key == null || can(regex("^rk_(test|live)_[A-Za-z0-9]+$", var.stripe_api_key))
     error_message = "stripe_api_key must be a restricted Stripe key, rk_test_ or rk_live_, never a standard secret key."
-  }
-}
-
-variable "stripe_webhook_url" {
-  description = "https URL Stripe posts billing events to. Null registers the API's HTTP API URL plus the shared /billing/stripe/webhook route."
-  type        = string
-  default     = null
-
-  validation {
-    condition     = var.stripe_webhook_url == null || can(regex("^https://[^\\s/]+/[^\\s]*$", var.stripe_webhook_url))
-    error_message = "stripe_webhook_url must be an https URL with a path, such as https://api.example.com/billing/stripe/webhook."
   }
 }
 
@@ -113,6 +102,30 @@ variable "identity_jwt_enabled" {
   type        = bool
   default     = true
   nullable    = false
+}
+
+variable "staging_access_gate" {
+  description = "Put the staging console and API behind the shared staging access gate: Cognito sign-in and CloudFront signed cookies on the console, the gate's REQUEST authorizer on every API route but the SDK and Stripe webhook routes, and no execute-api endpoint. WebbPulse-Platform sets this on the staging workspace only; production ignores it and creates no gate resource."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "staging_access_users" {
+  description = "Email addresses allowed through the staging access gate; each becomes an invited Cognito user. WebbPulse-Platform sets this on the staging workspace only."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = !var.staging_access_gate || length(var.staging_access_users) > 0
+    error_message = "staging_access_users must list at least one email when staging_access_gate is true. An empty list is a gate nobody can open."
+  }
+
+  validation {
+    condition     = alltrue([for email in var.staging_access_users : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", email))])
+    error_message = "Each staging_access_users entry must be an email address."
+  }
 }
 
 variable "email_from" {

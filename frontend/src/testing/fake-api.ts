@@ -9,20 +9,28 @@ import { ApiError, createApiClient, type ApiClient } from '@webbpulse/api-client
 import type { BillingSummary, PlanView } from '@webbpulse/billing';
 import { parseOrgId, type OrgRole, type OrgSummary } from '@webbpulse/tenancy';
 
-import type { FlagvaneApi } from '../api/flagvane';
+import type { FlagvaneApi, ListOptions } from '../api/flagvane';
 import type { Environment, Flag, FlagEnvironment, Page, Project, Targeting } from '../api/schemas';
 
 /** The timestamp every fake record carries. */
 const NOW = '2026-12-09T12:00:00Z';
 
 /**
- * Builds a page holding every item.
+ * Builds one page of items: `size` items from the offset the cursor names, with
+ * the next page's cursor, or every item when no size is set.
  *
  * @param items - The items.
+ * @param size - The most items on a page, or undefined for one page of all.
+ * @param cursor - The previous page's cursor; undefined for page one.
  * @returns The page.
  */
-function page<T>(items: T[]): Page<T> {
-  return { items, cursor: null };
+function page<T>(items: T[], size: number | undefined, cursor: string | undefined): Page<T> {
+  if (size === undefined) {
+    return { items, cursor: null };
+  }
+  const start = cursor === undefined ? 0 : Number(cursor);
+  const end = start + size;
+  return { items: items.slice(start, end), cursor: end < items.length ? String(end) : null };
 }
 
 /**
@@ -322,6 +330,8 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   readonly flags = new Map<string, Flag>();
   /** Saved configurations by `project/flag/environment`. */
   readonly configs = new Map<string, FlagEnvironment>();
+  /** The most items a list call returns per page, or undefined for one page of all. */
+  pageSize: number | undefined = undefined;
   /** The org's billing. */
   billing: BillingSummary = fakeBilling(FREE_PLAN);
   /** Whether the org has a Stripe customer the portal can open. */
@@ -402,17 +412,21 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   }
 
   /**
-   * Lists the live items, or all of them when asked.
+   * Lists one page of the live items, or of all of them when asked.
    *
    * @param items - The candidates.
-   * @param includeArchived - Whether archived ones are kept.
+   * @param options - The list call's paging options.
    * @returns The page.
    */
   private visible<T extends { archived: boolean }>(
     items: T[],
-    includeArchived: boolean | undefined,
+    options: ListOptions | undefined,
   ): Page<T> {
-    return page(items.filter((item) => includeArchived === true || !item.archived));
+    return page(
+      items.filter((item) => options?.includeArchived === true || !item.archived),
+      this.pageSize,
+      options?.cursor,
+    );
   }
 
   /**
@@ -421,6 +435,7 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @param map - Where it is stored.
    * @param key - Its storage key.
    * @returns The record.
+   * @throws ApiError A 404 when nothing is stored under the key.
    */
   private found<T>(map: Map<string, T>, key: string): T {
     const value = map.get(key);
@@ -438,6 +453,7 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @param version - The version the caller read.
    * @param change - The fields to change.
    * @returns The stored record.
+   * @throws ApiError A 404 when nothing is stored, or a 409 when the version is stale.
    */
   private bump<T extends { version: number }>(
     map: Map<string, T>,
@@ -465,7 +481,11 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     return this;
   }
 
-  /** {@inheritDoc FlagvaneApi.createOrg} */
+  /**
+   * Creates an org the signed-in user owns, refusing a slug already held.
+   *
+   * @returns The new org.
+   */
   createOrg: FlagvaneApi['createOrg'] = ({ name, slug }) => {
     if (this.orgs.some((org) => org.slug === slug)) {
       return Promise.reject(slugTaken());
@@ -481,45 +501,97 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     return Promise.resolve(created);
   };
 
-  /** {@inheritDoc FlagvaneApi.listProjects} */
+  /**
+   * Lists one page of the projects.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param options - The paging options.
+   * @returns The page.
+   */
   listProjects: FlagvaneApi['listProjects'] = (_org, options) =>
-    Promise.resolve(this.visible([...this.projects.values()], options?.includeArchived));
+    Promise.resolve(this.visible([...this.projects.values()], options));
 
-  /** {@inheritDoc FlagvaneApi.getProject} */
+  /**
+   * Reads one project.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @returns The project.
+   */
   getProject: FlagvaneApi['getProject'] = (_org, project) =>
     Promise.resolve(this.found(this.projects, project));
 
-  /** {@inheritDoc FlagvaneApi.createProject} */
+  /**
+   * Stores a new project.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param body - The new record's fields.
+   * @returns The project.
+   */
   createProject: FlagvaneApi['createProject'] = (_org, body) => {
     const project = { ...fakeProject(body.key, body.name), description: body.description };
     this.projects.set(project.key, project);
     return Promise.resolve(project);
   };
 
-  /** {@inheritDoc FlagvaneApi.updateProject} */
+  /**
+   * Changes a project after checking its version.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @returns The changed project.
+   */
   updateProject: FlagvaneApi['updateProject'] = (_org, project, { version, ...change }) =>
     Promise.resolve(this.bump(this.projects, project, version, change));
 
-  /** {@inheritDoc FlagvaneApi.archiveProject} */
+  /**
+   * Archives a project after checking its version.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param version - The version the caller read.
+   * @returns The archived project.
+   */
   archiveProject: FlagvaneApi['archiveProject'] = (_org, project, version) =>
     Promise.resolve(this.bump(this.projects, project, version, { archived: true }));
 
-  /** {@inheritDoc FlagvaneApi.restoreProject} */
+  /**
+   * Restores an archived project after checking its version.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param version - The version the caller read.
+   * @returns The restored project.
+   */
   restoreProject: FlagvaneApi['restoreProject'] = (_org, project, version) =>
     Promise.resolve(this.bump(this.projects, project, version, { archived: false }));
 
-  /** {@inheritDoc FlagvaneApi.listEnvironments} */
+  /**
+   * Lists one page of a project's environments.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param options - The paging options.
+   * @returns The page.
+   */
   listEnvironments: FlagvaneApi['listEnvironments'] = (_org, project, options) =>
     Promise.resolve(
       this.visible(
         [...this.environments.values()].filter(
           (environment) => environment.project_key === project,
         ),
-        options?.includeArchived,
+        options,
       ),
     );
 
-  /** {@inheritDoc FlagvaneApi.createEnvironment} */
+  /**
+   * Stores a new environment.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param body - The new record's fields.
+   * @returns The environment.
+   */
   createEnvironment: FlagvaneApi['createEnvironment'] = (_org, project, body) => {
     const environment = {
       ...fakeEnvironment(project, body.key, body.name),
@@ -529,7 +601,14 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     return Promise.resolve(environment);
   };
 
-  /** {@inheritDoc FlagvaneApi.updateEnvironment} */
+  /**
+   * Changes an environment after checking its version.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param environment - The environment key.
+   * @returns The changed environment.
+   */
   updateEnvironment: FlagvaneApi['updateEnvironment'] = (
     _org,
     project,
@@ -537,39 +616,83 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     { version, ...change },
   ) => Promise.resolve(this.bump(this.environments, `${project}/${environment}`, version, change));
 
-  /** {@inheritDoc FlagvaneApi.archiveEnvironment} */
+  /**
+   * Archives an environment after checking its version.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param environment - The environment key.
+   * @param version - The version the caller read.
+   * @returns The archived environment.
+   */
   archiveEnvironment: FlagvaneApi['archiveEnvironment'] = (_org, project, environment, version) =>
     Promise.resolve(
       this.bump(this.environments, `${project}/${environment}`, version, { archived: true }),
     );
 
-  /** {@inheritDoc FlagvaneApi.restoreEnvironment} */
+  /**
+   * Restores an archived environment after checking its version.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param environment - The environment key.
+   * @param version - The version the caller read.
+   * @returns The restored environment.
+   */
   restoreEnvironment: FlagvaneApi['restoreEnvironment'] = (_org, project, environment, version) =>
     Promise.resolve(
       this.bump(this.environments, `${project}/${environment}`, version, { archived: false }),
     );
 
-  /** {@inheritDoc FlagvaneApi.listFlags} */
+  /**
+   * Lists one page of a project's flags.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param options - The paging options.
+   * @returns The page.
+   */
   listFlags: FlagvaneApi['listFlags'] = (_org, project, options) =>
     Promise.resolve(
       this.visible(
         [...this.flags.values()].filter((flag) => flag.project_key === project),
-        options?.includeArchived,
+        options,
       ),
     );
 
-  /** {@inheritDoc FlagvaneApi.getFlag} */
+  /**
+   * Reads one flag.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param flag - The flag key.
+   * @returns The flag.
+   */
   getFlag: FlagvaneApi['getFlag'] = (_org, project, flag) =>
     Promise.resolve(this.found(this.flags, `${project}/${flag}`));
 
-  /** {@inheritDoc FlagvaneApi.createFlag} */
+  /**
+   * Stores a new flag.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param body - The new record's fields.
+   * @returns The flag.
+   */
   createFlag: FlagvaneApi['createFlag'] = (_org, project, body) => {
     const flag: Flag = { ...fakeFlag(project, body.key, body.name), ...body };
     this.flags.set(`${project}/${body.key}`, flag);
     return Promise.resolve(flag);
   };
 
-  /** {@inheritDoc FlagvaneApi.updateFlag} */
+  /**
+   * Changes a flag's name, description, client-side exposure or tags after checking its version.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param flag - The flag key.
+   * @returns The changed flag.
+   */
   updateFlag: FlagvaneApi['updateFlag'] = (_org, project, flag, { version, ...change }) => {
     const fields: Partial<Flag> = {};
     if (change.name !== undefined) fields.name = change.name;
@@ -579,15 +702,39 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     return Promise.resolve(this.bump(this.flags, `${project}/${flag}`, version, fields));
   };
 
-  /** {@inheritDoc FlagvaneApi.archiveFlag} */
+  /**
+   * Archives a flag after checking its version.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param flag - The flag key.
+   * @param version - The version the caller read.
+   * @returns The archived flag.
+   */
   archiveFlag: FlagvaneApi['archiveFlag'] = (_org, project, flag, version) =>
     Promise.resolve(this.bump(this.flags, `${project}/${flag}`, version, { archived: true }));
 
-  /** {@inheritDoc FlagvaneApi.restoreFlag} */
+  /**
+   * Restores an archived flag after checking its version.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param flag - The flag key.
+   * @param version - The version the caller read.
+   * @returns The restored flag.
+   */
   restoreFlag: FlagvaneApi['restoreFlag'] = (_org, project, flag, version) =>
     Promise.resolve(this.bump(this.flags, `${project}/${flag}`, version, { archived: false }));
 
-  /** {@inheritDoc FlagvaneApi.getFlagEnvironment} */
+  /**
+   * Reads a flag's configuration in one environment, off with the default targeting until saved.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param flag - The flag key.
+   * @param environment - The environment key.
+   * @returns The configuration.
+   */
   getFlagEnvironment: FlagvaneApi['getFlagEnvironment'] = (_org, project, flag, environment) => {
     this.found(this.flags, `${project}/${flag}`);
     const saved = this.configs.get(`${project}/${flag}/${environment}`);
@@ -604,7 +751,16 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     );
   };
 
-  /** {@inheritDoc FlagvaneApi.putFlagEnvironment} */
+  /**
+   * Saves a flag's configuration in one environment after checking its version.
+   *
+   * @param org - The org id.
+   * @param project - The project key.
+   * @param flag - The flag key.
+   * @param environment - The environment key.
+   * @param body - The new record's fields.
+   * @returns The saved configuration.
+   */
   putFlagEnvironment: FlagvaneApi['putFlagEnvironment'] = async (
     org,
     project,

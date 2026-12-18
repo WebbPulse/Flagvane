@@ -1,5 +1,5 @@
 /**
- * The keys the console's polled queries read under, shared with the writes
+ * The keys the console's polled queries and paged lists read under, shared with the writes
  * that invalidate them.
  */
 
@@ -21,7 +21,15 @@ export const queryKeys = {
    */
   projects: (org: string): QueryKey => ['projects', org],
   /**
-   * A project's flags and environments, read together by the flag list.
+   * A project's environments, the flag list's columns.
+   *
+   * @param org - The org id.
+   * @param project - The project key.
+   * @returns The key.
+   */
+  environments: (org: string, project: string): QueryKey => ['environments', org, project],
+  /**
+   * A project's flags, the flag list's rows.
    *
    * @param org - The org id.
    * @param project - The project key.

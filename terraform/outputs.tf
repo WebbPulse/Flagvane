@@ -19,8 +19,8 @@ output "api_function_name" {
 }
 
 output "api_url" {
-  description = "Base URL of the API's HTTP API, without a trailing slash, the E2E_API_BASE_URL Environment variable."
-  value       = module.api.api_endpoint
+  description = "Base URL of the API without a trailing slash, the E2E_API_BASE_URL Environment variable: the HTTP API's execute-api endpoint in production, api.<domain> in staging, where the staging access gate can turn the execute-api endpoint off."
+  value       = local.api_url
 }
 
 output "github_actions_role_arn" {
@@ -64,13 +64,13 @@ output "stripe_portal_configuration_id" {
 }
 
 output "stripe_webhook_secret_parameter_name" {
-  description = "SSM SecureString holding the Stripe webhook signing secret, which the webhook handler reads. Null while stripe_billing_enabled is false."
-  value       = one(module.stripe_billing[*].webhook_secret_parameter_name)
+  description = "SSM SecureString holding the Stripe webhook signing secret, which the webhook handler reads. The endpoint is registered in the Stripe dashboard and its secret put here out of band, so it never enters Terraform state. Null while stripe_billing_enabled is false."
+  value       = var.stripe_billing_enabled ? local.stripe_webhook_secret_parameter_name : null
 }
 
 output "frontend_url" {
-  description = "Public URL of the console on its CloudFront default hostname, the E2E_WEB_BASE_URL Environment variable. console_custom_url is the same console on the environment's own domain."
-  value       = local.console_default_url
+  description = "Public URL of the console, the E2E_WEB_BASE_URL Environment variable: the CloudFront default hostname in production, the environment's own domain in staging, where the staging access gate's cookies are scoped. console_custom_url is always the console on the environment's own domain."
+  value       = local.console_url
 }
 
 output "frontend_bucket" {
@@ -84,8 +84,8 @@ output "cloudfront_distribution_id" {
 }
 
 output "frontend_api_base_url" {
-  description = "API base URL the console is built against, without a trailing slash, the VITE_API_BASE_URL Environment variable."
-  value       = module.api.api_endpoint
+  description = "API base URL the console is built against, without a trailing slash, the VITE_API_BASE_URL Environment variable. Always equal to api_url."
+  value       = local.api_url
 }
 
 output "frontend_deploy_policy_arn" {
@@ -151,4 +151,39 @@ output "api_custom_url" {
 output "console_custom_url" {
   description = "Public URL of the console on the environment's own domain."
   value       = module.console.frontend_url
+}
+
+output "staging_access_gate_ssm_parameter_name" {
+  description = "SSM SecureString holding the staging access gate's origin-verify secret, the E2E_GATE_SSM_PARAMETER Environment variable. Null wherever the gate is off, which includes production."
+  value       = one(module.staging_access_gate[*].origin_verify_ssm_parameter_name)
+}
+
+output "e2e_gate_signing_key_ssm_parameter_name" {
+  description = "SSM SecureString holding the private key the e2e suite signs CloudFront gate cookies with, the E2E_GATE_SIGNING_KEY_SSM_PARAMETER Environment variable. Null wherever the gate is off."
+  value       = one(module.staging_access_gate[*].signing_key_ssm_parameter_name)
+}
+
+output "e2e_gate_key_pair_id" {
+  description = "CloudFront public key id matching the gate signing key, the E2E_GATE_KEY_PAIR_ID Environment variable. Null wherever the gate is off."
+  value       = one(module.staging_access_gate[*].signing_key_pair_id)
+}
+
+output "e2e_gate_cookie_domain" {
+  description = "Domain the staging access gate's cookies are scoped to, the E2E_GATE_COOKIE_DOMAIN Environment variable. Null wherever the gate is off."
+  value       = one(module.staging_access_gate[*].cookie_domain)
+}
+
+output "staging_access_gate_hosted_ui" {
+  description = "Cognito hosted UI domain the staging access gate signs people in through. Null wherever the gate is off."
+  value       = one(module.staging_access_gate[*].hosted_ui_domain)
+}
+
+output "staging_access_gate_user_pool_id" {
+  description = "Cognito user pool holding the staging access gate's invited users. Null wherever the gate is off."
+  value       = one(module.staging_access_gate[*].user_pool_id)
+}
+
+output "e2e_identity_route_keys" {
+  description = "JSON array of the METHOD /path route keys on which the staging access gate also demands an identity access token, the E2E_IDENTITY_ROUTE_KEYS Environment variable. Null wherever the gate is off."
+  value       = length(module.staging_access_gate) == 0 ? null : jsonencode(module.staging_access_gate[0].identity_jwt_route_keys)
 }

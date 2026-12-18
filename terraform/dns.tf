@@ -3,6 +3,8 @@ locals {
   api_domain_name     = "api.${local.domain_name}"
   console_default_url = "https://${module.console.distribution_domain_name}"
   console_origins     = distinct([module.console.frontend_url, local.console_default_url])
+  console_url         = local.is_production ? local.console_default_url : "https://${local.domain_name}"
+  api_url             = local.is_production ? module.api.api_endpoint : "https://${local.api_domain_name}"
 }
 
 import {
@@ -14,7 +16,7 @@ import {
 
 module "zone" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-dns"
-  version = "2.82.0"
+  version = "2.83.0"
 
   providers = {
     aws        = aws
@@ -30,7 +32,7 @@ module "zone" {
 
 module "console_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "2.82.0"
+  version = "2.83.0"
 
   providers = {
     aws         = aws.us_east_1
@@ -46,7 +48,7 @@ module "console_certificate" {
 
 module "api_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "2.82.0"
+  version = "2.83.0"
 
   providers = {
     aws         = aws
