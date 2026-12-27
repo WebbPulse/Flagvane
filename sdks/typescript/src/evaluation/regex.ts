@@ -25,9 +25,10 @@
  * - Short quantifiers, optional atoms and overlapping alternatives that together give more than
  *   {@link MAX_PATHS} ways to reach one point of the pattern, such as `a?` twelve times or
  *   `a?a?a?b\w+`, counting a long quantifier as {@link LONG_PATHS}. An anchored pattern
- *   may have {@link ANCHORED_SCALE} times as many.
+ *   may have {@link ANCHORED_PATHS}, but there short quantifiers multiply the paths of long ones.
  * - A long quantifier followed by more than {@link MAX_ABSORBED} atoms that can all match one of its
- *   characters.
+ *   characters. Short quantifiers and overlapping alternatives may be followed by more, the fewer
+ *   paths they give, and an exact repeat such as `a{3}` counts as that many atoms.
  * - More than {@link MAX_SCANS} lookaheads that hold a quantifier.
  * - More than eight quantifiers whose end is still open at one point, such as `a*b*c*d*e*f*g*h*i*`.
  *
@@ -59,8 +60,8 @@ export const LONG_PATHS = 1024;
 /** The most paths a search may have to one point of a pattern. */
 export const MAX_PATHS = 3072;
 
-/** How many times as many paths a pattern anchored with `^` may have, being tried from one place. */
-export const ANCHORED_SCALE = 1024;
+/** The most paths to one point of a pattern anchored with `^`, which is tried from one place only. */
+export const ANCHORED_PATHS = LONG_PATHS * LONG_PATHS;
 
 /** The most atoms after a long quantifier that may match one of its characters. */
 export const MAX_ABSORBED = 16;
@@ -242,7 +243,7 @@ interface Run {
  *
  * @param run - The quantifier.
  * @param atom - The characters the atom can match.
- * @param scale - How many times the usual paths the pattern may have.
+ * @param budget - The most paths times atoms read since that the quantifier may have.
  * @returns The run past the atom, in a list that is empty when the atom fixes where the quantifier
  * ended.
  * @throws {@link RejectedError} Too many atoms can match one of the quantifier's characters.
@@ -250,13 +251,12 @@ interface Run {
 function absorb(
   { chars, paths, separators, absorbed }: Run,
   atom: CharSet,
-  scale: number,
+  budget: number,
 ): readonly Run[] {
   const shared = intersect(chars, atom);
   if (shared.length === 0) {
     return [];
   }
-  const budget = LONG_PATHS * MAX_ABSORBED * scale;
   const total = absorbed + 1;
   if (paths * total > budget) {
     const alike = separators.filter((separator) => overlap(separator, shared)).length;
@@ -395,18 +395,23 @@ class Tokenizer {
   private mostPaths = 1;
   private ambiguity = 1;
   private scans = 0;
+  private tail = 0;
+  private readonly maxPaths: number;
+  private readonly maxAbsorbed: number;
 
   /**
    * Starts reading a pattern.
    *
    * @param pattern - The pattern, with its redundant ends dropped.
-   * @param scale - How many times the usual paths the pattern may have.
+   * @param anchored - Whether to judge the pattern as one tried from a single place.
    */
   constructor(
     pattern: string,
-    private readonly scale: number,
+    private readonly anchored: boolean,
   ) {
     this.chars = Array.from(pattern);
+    this.maxPaths = anchored ? ANCHORED_PATHS : MAX_PATHS;
+    this.maxAbsorbed = MAX_ABSORBED * (anchored ? ANCHORED_PATHS : LONG_PATHS);
   }
 
   /**
@@ -602,16 +607,34 @@ class Tokenizer {
    * Records an atom that matches one character.
    *
    * @param chars - The characters the atom can match.
-   * @throws {@link RejectedError} Too many atoms can match a character of an earlier long quantifier.
+   * @throws {@link RejectedError} Too many atoms follow overlapping alternatives, or can match a
+   * character of an earlier quantifier.
    */
   private consume(chars: CharSet): void {
     this.beforeAtom = this.runs;
-    this.runs = this.runs.flatMap((run) => absorb(run, chars, this.scale));
     this.atom = chars;
+    this.runs = this.absorbAtom(this.runs);
     this.group.consumed.push(...chars);
     if (this.group.leading) {
       this.group.lead.push(chars);
     }
+  }
+
+  /**
+   * Reads the last atom once more after some runs and after the overlapping alternatives so far.
+   *
+   * @param runs - The runs.
+   * @returns The runs the atom leaves open.
+   * @throws {@link RejectedError} Too many atoms follow overlapping alternatives, or can match a
+   * character of an earlier quantifier.
+   */
+  private absorbAtom(runs: readonly Run[]): readonly Run[] {
+    this.tail += Number(this.alternatives > 1);
+    if (this.alternatives * this.tail > this.maxAbsorbed) {
+      throw new RejectedError();
+    }
+    const budget = Math.floor(this.maxAbsorbed / this.alternatives);
+    return runs.flatMap((run) => absorb(run, this.atom, budget));
   }
 
   /**
@@ -634,7 +657,7 @@ class Tokenizer {
    */
   private finishAlternatives(group: Group): void {
     this.alternatives *= countAlternatives([...group.leads, group.lead]);
-    if (this.alternatives * this.mostPaths > MAX_PATHS * this.scale) {
+    if (this.alternatives * this.mostPaths > this.maxPaths) {
       throw new RejectedError();
     }
   }
@@ -657,13 +680,18 @@ class Tokenizer {
         apart = Math.max(apart, run.paths);
       }
     }
-    const paths = own * Math.max(linked, this.ambiguity);
+    const crossing = this.anchored ? linked * this.ambiguity : Math.max(linked, this.ambiguity);
+    const paths = own * crossing;
     this.ambiguity *= Math.min(own, linked);
     this.mostPaths = Math.max(this.mostPaths, paths, apart * this.ambiguity);
-    if (this.mostPaths > MAX_PATHS * this.scale) {
+    if (this.mostPaths > this.maxPaths) {
       throw new RejectedError();
     }
-    const runs = [...this.runs];
+    let past = this.runs;
+    for (let repeat = 1; repeat < high && high <= MAX_SHORT_REPEAT; repeat += 1) {
+      past = this.absorbAtom(past);
+    }
+    const runs = [...past];
     if (low === 0) {
       runs.push(...beforeAtom);
     }
@@ -923,13 +951,15 @@ export function portableSource(pattern: string): string | null {
     return null;
   }
   const [source, anchored] = simplify(pattern);
-  try {
-    new Tokenizer(source, anchored ? ANCHORED_SCALE : 1).run();
-  } catch (error) {
-    if (error instanceof RejectedError) {
-      return null;
+  for (const asAnchored of anchored ? [false, true] : [false]) {
+    try {
+      new Tokenizer(source, asAnchored).run();
+      return source;
+    } catch (error) {
+      if (!(error instanceof RejectedError)) {
+        throw error;
+      }
     }
-    throw error;
   }
-  return source;
+  return null;
 }

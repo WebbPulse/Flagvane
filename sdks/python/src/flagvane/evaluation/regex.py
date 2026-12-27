@@ -21,8 +21,11 @@ The dialect also refuses patterns that a backtracking engine can take too long t
   three: ``^[^@]+@[^@]+\.[^@]+$`` is accepted.
 * Short quantifiers, optional atoms and overlapping alternatives that together give more than ``MAX_PATHS`` ways
   to reach one point of the pattern, such as ``a?`` twelve times or ``a?a?a?b\w+``, counting a long
-  quantifier as ``LONG_PATHS``. An anchored pattern may have ``ANCHORED_SCALE`` times as many.
+  quantifier as ``LONG_PATHS``. An anchored pattern may have ``ANCHORED_PATHS``, but there short
+  quantifiers multiply the paths of long ones.
 * A long quantifier followed by more than ``MAX_ABSORBED`` atoms that can all match one of its characters.
+  Short quantifiers and overlapping alternatives may be followed by more, the fewer paths they give, and an
+  exact repeat such as ``a{3}`` counts as that many atoms.
 * More than ``MAX_SCANS`` lookaheads that hold a quantifier.
 * More than eight quantifiers whose end is still open at one point, such as ``a*b*c*d*e*f*g*h*i*``.
 
@@ -33,6 +36,7 @@ short attribute, so ``matches`` never matches one longer than ``MAX_SUBJECT_LENG
 from __future__ import annotations
 
 import re
+from contextlib import suppress
 from dataclasses import dataclass, field
 from itertools import takewhile
 from typing import TYPE_CHECKING, Final
@@ -47,7 +51,7 @@ MAX_SUBJECT_LENGTH: Final = 1024
 MAX_SHORT_REPEAT: Final = 10
 LONG_PATHS: Final = 1024
 MAX_PATHS: Final = 3072
-ANCHORED_SCALE: Final = 1024
+ANCHORED_PATHS: Final = LONG_PATHS * LONG_PATHS
 MAX_ABSORBED: Final = 16
 MAX_SCANS: Final = 8
 
@@ -192,12 +196,12 @@ class _Run:
     separators: tuple[_CharSet, ...] = ()
     absorbed: int = 0
 
-    def absorb(self, atom: _CharSet, scale: int) -> _Run | None:
+    def absorb(self, atom: _CharSet, budget: int) -> _Run | None:
         """Read one more atom after the quantifier.
 
         Args:
             atom: The characters the atom can match.
-            scale: How many times the usual paths the pattern may have.
+            budget: The most paths times atoms read since that the pattern may have.
 
         Returns:
             The run past the atom, or ``None`` when the atom fixes where the quantifier ended.
@@ -208,7 +212,6 @@ class _Run:
         shared = _intersect(self.chars, atom)
         if not shared:
             return None
-        budget = LONG_PATHS * MAX_ABSORBED * scale
         absorbed = self.absorbed + 1
         if self.paths * absorbed > budget:
             alike = sum(1 for separator in self.separators if _intersect(separator, shared))
@@ -315,15 +318,18 @@ class _Tokenizer:
     read so far, which multiplies the cost of whatever follows. The first of ``_groups`` stands for the whole pattern.
     """
 
-    def __init__(self, pattern: str, scale: int) -> None:
+    def __init__(self, pattern: str, *, anchored: bool) -> None:
         """Start reading a pattern.
 
         Args:
             pattern: The pattern, with its redundant ends dropped.
-            scale: How many times the usual paths the pattern may have.
+            anchored: Whether to judge the pattern as one tried from a single place.
         """
         self._pattern = pattern
-        self._scale = scale
+        self._anchored = anchored
+        self._tail = 0
+        self._max_paths = ANCHORED_PATHS if anchored else MAX_PATHS
+        self._max_absorbed = MAX_ABSORBED * (ANCHORED_PATHS if anchored else LONG_PATHS)
         self._position = 0
         self._output: list[str] = []
         self._groups: list[_Group] = [_Group(lookahead=False, entry=[])]
@@ -509,15 +515,35 @@ class _Tokenizer:
             chars: The characters the atom can match.
 
         Raises:
-            _RejectedError: Too many atoms can match a character of an earlier long quantifier.
+            _RejectedError: Too many atoms follow overlapping alternatives, or can match a character of an earlier
+                long quantifier.
         """
         self._before_atom = self._runs
-        self._runs = [run for run in (run.absorb(chars, self._scale) for run in self._runs) if run is not None]
         self._atom = chars
+        self._runs = self._absorb(self._runs)
         group = self._groups[-1]
         group.consumed.extend(chars)
         if group.leading:
             group.leads[-1].append(chars)
+
+    def _absorb(self, runs: list[_Run]) -> list[_Run]:
+        """Read the last atom once more after some runs and after the overlapping alternatives so far.
+
+        Args:
+            runs: The runs.
+
+        Returns:
+            The runs the atom leaves open.
+
+        Raises:
+            _RejectedError: Too many atoms follow overlapping alternatives, or can match a character of an earlier
+                quantifier.
+        """
+        self._tail += self._alternatives > 1
+        if self._alternatives * self._tail > self._max_absorbed:
+            raise _RejectedError
+        budget = self._max_absorbed // self._alternatives
+        return [run for run in (run.absorb(self._atom, budget) for run in runs) if run is not None]
 
     def _next_alternative(self) -> None:
         """Start another alternative of the innermost open group, or of the whole pattern."""
@@ -537,7 +563,7 @@ class _Tokenizer:
             _RejectedError: A search could take too many paths through the pattern.
         """
         self._alternatives *= group.alternatives()
-        if self._alternatives * self._most_paths > MAX_PATHS * self._scale:
+        if self._alternatives * self._most_paths > self._max_paths:
             raise _RejectedError
 
     def _repeat_atom(self, low: int, high: int | None) -> None:
@@ -558,12 +584,16 @@ class _Tokenizer:
                 linked = max(linked, run.paths)
             else:
                 apart = max(apart, run.paths)
-        paths = own * max(linked, self._ambiguity)
+        crossing = linked * self._ambiguity if self._anchored else max(linked, self._ambiguity)
+        paths = own * crossing
         self._ambiguity *= min(own, linked)
         self._most_paths = max(self._most_paths, paths, apart * self._ambiguity)
-        if self._most_paths > MAX_PATHS * self._scale:
+        if self._most_paths > self._max_paths:
             raise _RejectedError
-        runs = list(self._runs)
+        runs = self._runs
+        for _ in range(1, high if high is not None and high <= MAX_SHORT_REPEAT else 1):
+            runs = self._absorb(runs)
+        runs = list(runs)
         if low == 0:
             runs.extend(self._before_atom)
         if low != high:
@@ -798,7 +828,7 @@ def portable_source(pattern: str) -> str | None:
     if len(pattern) > MAX_PATTERN_LENGTH or any(_is_surrogate(ord(char)) for char in pattern):
         return None
     simplified, anchored = _simplify(pattern)
-    try:
-        return _Tokenizer(simplified, ANCHORED_SCALE if anchored else 1).run()
-    except _RejectedError:
-        return None
+    for as_anchored in (False, True)[: 1 + anchored]:
+        with suppress(_RejectedError):
+            return _Tokenizer(simplified, anchored=as_anchored).run()
+    return None
