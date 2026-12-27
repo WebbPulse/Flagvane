@@ -94,6 +94,45 @@ describe('ProjectPicker', () => {
     expect(api.projects.get('mobile-app')?.name).toBe('Mobile App');
   });
 
+  it('offers only the first-project button while the org has no projects', async () => {
+    const api = new FakeFlagvaneApi().seedOrgs(fakeOrg(FAKE_ORG_ID, 'Acme', 'member'));
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
+
+    expect(await screen.findByRole('button', { name: 'Create your first project' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'New project' })).toBeNull();
+  });
+
+  it('offers only the header button once the org has a project', async () => {
+    renderConsole(orgWithArchived(), `/orgs/${FAKE_ORG_ID}`);
+
+    expect(await screen.findByRole('button', { name: 'New project' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Web app' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Create your first project' })).toBeNull();
+  });
+
+  it('keeps the header button hidden on both tabs with only archived projects', async () => {
+    const api = new FakeFlagvaneApi()
+      .seedOrgs(fakeOrg(FAKE_ORG_ID, 'Acme', 'member'))
+      .seed({ ...fakeProject('old', 'Old site'), archived: true }, [], []);
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
+
+    expect(await screen.findByRole('button', { name: 'Create your first project' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'New project' })).toBeNull();
+
+    await openArchived();
+
+    expect(await screen.findByRole('button', { name: 'Restore Old site' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'New project' })).toBeNull();
+  });
+
+  it('keeps the header button when the projects cannot be loaded', async () => {
+    const api = new FakeFlagvaneApi().seedOrgs(fakeOrg(FAKE_ORG_ID, 'Acme', 'member'));
+    vi.spyOn(api, 'listProjects').mockRejectedValue(new Error('network'));
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
+
+    expect(await screen.findByRole('button', { name: 'New project' })).toBeTruthy();
+  });
+
   it('does not offer the first project to members who may only read', async () => {
     const api = new FakeFlagvaneApi().seedOrgs(fakeOrg(FAKE_ORG_ID, 'Acme', 'viewer'));
     renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
