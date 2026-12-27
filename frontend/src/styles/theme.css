@@ -109,6 +109,18 @@
   --wp-dialog-width-md: 32rem;
   --wp-dialog-width-lg: 42rem;
   --wp-dialog-width-xl: 64rem;
+  --fv-content-max-width: 72rem;
+  --fv-form-max-width: 40rem;
+  --fv-auth-max-width: 26rem;
+  --fv-header-height: 3.5rem;
+  --fv-switch-state-width: 1.75em;
+  --fv-font-size-lg: 1.125rem;
+  --fv-font-size-xl: 1.5rem;
+  --fv-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fv-color-link: var(--wp-color-primary);
+  --fv-color-link-hover: var(--wp-color-primary-hover);
+  --fv-color-production: var(--wp-color-warning);
+  --fv-color-production-soft: var(--wp-color-warning-soft);
 }
 
 [data-theme='dark'],

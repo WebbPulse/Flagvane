@@ -16,6 +16,7 @@ import { BillingLapsedNotice } from './BillingLapsedNotice';
 import { ErrorList } from './ErrorList';
 import { EMPTY_FLAG_FIELDS, issueMessages, parseTags, type FlagFieldValues } from './flag-fields';
 import { FlagFields } from './FlagFields';
+import { PageHeader } from './PageHeader';
 
 /** A boolean flag's variations: on serves `true`, off serves `false`. */
 const BOOLEAN_VARIATIONS: FlagCreate['variations'] = [
@@ -78,30 +79,37 @@ export function FlagCreatePage() {
 
   return (
     <section>
-      <h2>New flag</h2>
+      <PageHeader title="New flag" />
       <form onSubmit={submit} noValidate>
-        <Field label="Key">
-          {(control) => (
-            <Input
-              {...control}
-              name="key"
-              required
-              value={key}
-              onChange={(event) => {
-                setKey(event.target.value);
-              }}
-            />
-          )}
-        </Field>
-        <FlagFields values={fields} onChange={setFields} />
+        <FlagFields
+          values={fields}
+          onChange={setFields}
+          leading={
+            <Field label="Key">
+              {(control) => (
+                <Input
+                  {...control}
+                  name="key"
+                  required
+                  value={key}
+                  onChange={(event) => {
+                    setKey(event.target.value);
+                  }}
+                />
+              )}
+            </Field>
+          }
+        />
         <ErrorList messages={failures} />
         <BillingLapsedNotice org={org} errors={[create.error]} />
-        <Button type="submit" loading={create.isMutating}>
-          Create flag
-        </Button>
-        <Button asChild variant="ghost">
-          <Link to={projectPath(org, project)}>Cancel</Link>
-        </Button>
+        <div className="fv-form-actions">
+          <Button type="submit" loading={create.isMutating}>
+            Create flag
+          </Button>
+          <Button asChild variant="ghost">
+            <Link to={projectPath(org, project)}>Cancel</Link>
+          </Button>
+        </div>
       </form>
     </section>
   );

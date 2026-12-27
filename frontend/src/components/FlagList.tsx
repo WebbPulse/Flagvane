@@ -11,13 +11,43 @@ import { useFlagvaneApi } from '../api/context';
 import { pageFetcher } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
 import type { Environment, Flag } from '../api/schemas';
-import { flagPath, newFlagPath, orgPath, useRouteParam } from '../routes';
+import { flagPath, newFlagPath, useRouteParam } from '../routes';
+import { isProductionEnvironment } from './environments';
 import { ErrorList } from './ErrorList';
+import { formatFlagKind } from './flag-kind';
 import { FlagToggle } from './FlagToggle';
+import { PageHeader } from './PageHeader';
+
+/** Props of {@link EnvironmentName}. */
+interface EnvironmentNameProps {
+  /** The environment. */
+  environment: Environment;
+}
 
 /**
- * Builds the table's columns: the flag, its kind, then one switch per
- * environment.
+ * Renders an environment's name, with a note on production environments that
+ * their switches ask before changing.
+ *
+ * @param props - The environment.
+ * @returns The name.
+ */
+function EnvironmentName({ environment }: EnvironmentNameProps) {
+  return (
+    <span className="fv-env-header">
+      {environment.name}
+      {isProductionEnvironment(environment) ? (
+        <span className="fv-env-note" aria-hidden="true">
+          Confirms each change
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * Builds the table's columns: the flag with its key, its kind, then one
+ * switch per environment. Each switch cell repeats the environment's name for
+ * narrow screens, where the column headers are hidden.
  *
  * @param org - The org id.
  * @param project - The project key.
@@ -33,23 +63,37 @@ function flagColumns(
     {
       key: 'flag',
       header: 'Flag',
-      cell: (flag) => <Link to={flagPath(org, project, flag.key)}>{flag.name}</Link>,
-    },
-    { key: 'kind', header: 'Kind', cell: (flag) => flag.kind },
-    ...environments.map((environment): TableColumn<Flag> => ({
-      key: `environment:${environment.key}`,
-      header: environment.name,
       cell: (flag) => (
-        <FlagToggle
-          org={org}
-          project={project}
-          flag={flag.key}
-          flagName={flag.name}
-          environment={environment.key}
-          environmentName={environment.name}
-        />
+        <span className="fv-flag-name">
+          <Link to={flagPath(org, project, flag.key)}>{flag.name}</Link>
+          <code className="fv-flag-key">{flag.key}</code>
+        </span>
       ),
-    })),
+    },
+    { key: 'kind', header: 'Kind', cell: (flag) => formatFlagKind(flag.kind) },
+    ...environments.map((environment): TableColumn<Flag> => {
+      const production = isProductionEnvironment(environment);
+      return {
+        key: `environment:${environment.key}`,
+        header: <EnvironmentName environment={environment} />,
+        cell: (flag) => (
+          <span className={production ? 'fv-env-cell fv-toggle--production' : 'fv-env-cell'}>
+            <span className="fv-env-cell-label" aria-hidden="true">
+              <EnvironmentName environment={environment} />
+            </span>
+            <FlagToggle
+              org={org}
+              project={project}
+              flag={flag.key}
+              flagName={flag.name}
+              environment={environment.key}
+              environmentName={environment.name}
+              production={production}
+            />
+          </span>
+        ),
+      };
+    }),
   ];
 }
 
@@ -84,14 +128,20 @@ export function FlagList() {
   ].filter((message) => message !== null);
 
   return (
-    <section>
-      <nav aria-label="Breadcrumb">
-        <Link to={orgPath(org)}>Projects</Link>
-      </nav>
-      <h2>Flags in {project}</h2>
-      <Button asChild>
-        <Link to={newFlagPath(org, project)}>New flag</Link>
-      </Button>
+    <section className="fv-flags">
+      <PageHeader
+        title="Flags"
+        description={
+          <>
+            Project <code>{project}</code>
+          </>
+        }
+        actions={
+          <Button asChild>
+            <Link to={newFlagPath(org, project)}>New flag</Link>
+          </Button>
+        }
+      />
       <ErrorList messages={errors} />
       {environments.isLoading || flags.isLoading ? <Spinner label="Loading flags" /> : null}
       {flags.items?.length === 0 ? <p>This project has no flags yet.</p> : null}
