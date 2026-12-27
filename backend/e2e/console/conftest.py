@@ -33,12 +33,14 @@ class ConsoleProject:
         project_key: The project's key.
         environment_key: The key of the project's one environment.
         environment_name: That environment's display name, which labels its switches.
+        production: Whether the console treats the environment as production and confirms its switches.
     """
 
     org_id: str
     project_key: str
     environment_key: str
     environment_name: str
+    production: bool
 
 
 @pytest.fixture(scope="module")
@@ -78,6 +80,7 @@ def console_project(
             project_key=seeded.params["project_key"],
             environment_key=seeded.params["environment_key"],
             environment_name=f"Prod {tag}",
+            production=True,
         )
     finally:
         response = console_api.request("DELETE", f"/v1/orgs/{org.org_id}")

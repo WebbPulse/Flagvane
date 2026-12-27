@@ -1,7 +1,8 @@
 """The console's flag toggle journey on staging: create a flag, switch it on, archive it.
 
 The run's user signs in through the real console form, creates a boolean flag in a throwaway
-org's project, switches it on in the project's environment and reads the API back to prove
+org's project, switches it on in the project's environment, which the console treats as production and so
+confirms in a dialog first, and reads the API back to prove
 the switch reached the flag's configuration, then archives the flag and checks the API and
 the list agree. axe audits every page the journey shows against WCAG 2.2 AA, and the
 violations of all of them are reported together at the end.
@@ -122,7 +123,7 @@ def test_a_flag_created_in_the_console_switches_on_and_archives(
 
     flags.wait_until_ready()
     expect(flags.switch(flag_name, environment)).to_be_enabled()
-    flags.turn_on(flag_name, environment)
+    flags.turn_on(flag_name, environment, production=console_project.production)
     if not _read_flag_environment(console_api, console_project, flag_key).on:
         pytest.fail(f"The console showed {flag_key} on in {environment}, but the API reads it as off.")
     violations.extend(audit(page, "flag_list_with_flag"))

@@ -83,17 +83,27 @@ class FlagListPage:
         self.page.wait_for_url(ends_with(new_flag_path(self.org_id, self.project_key)))
         return FlagCreatePage(self.page, self.org_id, self.project_key).wait_until_ready()
 
-    def turn_on(self, flag_name: str, environment_name: str) -> None:
+    def turn_on(self, flag_name: str, environment_name: str, *, production: bool) -> None:
         """Switch a flag on in one environment and wait for the console to settle on it.
+
+        A production environment's switch changes nothing until its confirmation dialog is
+        accepted, so the switch must still read off while the dialog is open.
 
         Args:
             flag_name: The flag's display name.
             environment_name: The environment's display name.
+            production: Whether the console treats the environment as production.
         """
         toggle = self.switch(flag_name, environment_name)
         expect(toggle).to_be_enabled()
         expect(toggle).to_have_attribute("aria-checked", "false")
         toggle.click()
+        if production:
+            dialog = self.page.get_by_role("alertdialog").or_(self.page.get_by_role("dialog"))
+            expect(dialog).to_contain_text(f"Turn on {flag_name} in {environment_name}?")
+            expect(toggle).to_have_attribute("aria-checked", "false")
+            dialog.get_by_role("button", name="Turn on", exact=True).click()
+            expect(dialog).to_have_count(0)
         expect(toggle).to_have_attribute("aria-checked", "true")
         expect(toggle).to_be_enabled()
 
