@@ -25,8 +25,8 @@ interface EnvironmentNameProps {
 }
 
 /**
- * Renders an environment's name, noted as the production environment when it
- * is one.
+ * Renders an environment's name, with a note on production environments that
+ * their switches ask before changing.
  *
  * @param props - The environment.
  * @returns The name.
@@ -37,7 +37,7 @@ function EnvironmentName({ environment }: EnvironmentNameProps) {
       {environment.name}
       {isProductionEnvironment(environment) ? (
         <span className="fv-env-note" aria-hidden="true">
-          Production environment
+          Confirms each change
         </span>
       ) : null}
     </span>
