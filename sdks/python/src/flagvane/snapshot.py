@@ -14,7 +14,11 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-SCHEMA_VERSION: Final = 1
+SCHEMA_VERSION: Final = 2
+"""The newest wire format version this SDK reads."""
+
+SUPPORTED_SCHEMA_VERSIONS: Final = frozenset({1, 2})
+"""Every wire format version this SDK reads; version 2 adds ``hash_salt`` and hashed values."""
 
 
 class SnapshotError(ValueError):
@@ -31,6 +35,8 @@ class Snapshot:
         environment: The environment key.
         flags: Flag configs keyed by flag key, in the shape the engine consumes.
         segments: Segment configs keyed by segment key, in the shape the engine consumes.
+        hash_salt: The salt hashed targets and clauses are matched under; ``None`` before
+            schema version 2.
     """
 
     version: int
@@ -38,6 +44,7 @@ class Snapshot:
     environment: str
     flags: Mapping[str, Mapping[str, object]]
     segments: Mapping[str, Mapping[str, object]]
+    hash_salt: str | None = None
 
 
 def _object(value: object, where: str) -> dict[str, object]:
@@ -142,8 +149,8 @@ def parse_snapshot(body: bytes | str) -> Snapshot:
         raise SnapshotError(message) from error
     document = _object(decoded, "snapshot")
     schema_version = _count(document, "schema_version")
-    if schema_version != SCHEMA_VERSION:
-        message = f"unsupported schema_version {schema_version}; this SDK reads {SCHEMA_VERSION}"
+    if schema_version not in SUPPORTED_SCHEMA_VERSIONS:
+        message = f"unsupported schema_version {schema_version}; this SDK reads 1 to {SCHEMA_VERSION}"
         raise SnapshotError(message)
     return Snapshot(
         version=_count(document, "version"),
@@ -151,4 +158,5 @@ def parse_snapshot(body: bytes | str) -> Snapshot:
         environment=_text(document, "environment"),
         flags=_keyed_objects(document.get("flags"), "flags"),
         segments=_keyed_objects(document.get("segments"), "segments"),
+        hash_salt=_text(document, "hash_salt") if schema_version >= SCHEMA_VERSION else None,
     )

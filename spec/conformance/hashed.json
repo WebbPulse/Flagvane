@@ -1,0 +1,1721 @@
+{
+  "$schema": "./schema.json",
+  "description": "Client snapshots (schema version 2, FLAG-89): targets and eq and in clauses marked hashed list HMAC-SHA256 digests under the snapshot's hash_salt, and the engine digests the context value before comparing. Each evaluation case is the client form the service renders of a flag whose unhashed evaluation gives the expected result; the malformed cases pin how a hashed list is validated. The digests pin the encoding of spec/snapshot/schema.json byte for byte.",
+  "cases": [
+    {
+      "name": "a hashed target serves its variation to a listed key",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "vip",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "982c89c38d40cf589f3e90119ef677e032ef927b9bc14af36cee8d1f2e9481b3",
+              "d8a553369773ebea1e753bc9dede0026ca68ffddeda520d87650b051be8617c9"
+            ],
+            "variation": 1,
+            "hashed": true
+          }
+        ],
+        "rules": [],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-vip"
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH"
+      }
+    },
+    {
+      "name": "a hashed target does not match an unlisted key",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "vip",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "982c89c38d40cf589f3e90119ef677e032ef927b9bc14af36cee8d1f2e9481b3",
+              "d8a553369773ebea1e753bc9dede0026ca68ffddeda520d87650b051be8617c9"
+            ],
+            "variation": 1,
+            "hashed": true
+          }
+        ],
+        "rules": [],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-3"
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a hashed target of another kind matches that kind's key",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "orgs",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "db1af4e81c85dc01160462bf8bb481506a388cde6cfdd1a85131f5e37899b853"
+            ],
+            "variation": 1,
+            "context_kind": "org",
+            "hashed": true
+          }
+        ],
+        "rules": [],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "multi",
+        "contexts": {
+          "user": {
+            "targetingKey": "bob"
+          },
+          "org": {
+            "targetingKey": "acme"
+          }
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH"
+      }
+    },
+    {
+      "name": "a hashed target ignores a context without its kind",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "orgs",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "db1af4e81c85dc01160462bf8bb481506a388cde6cfdd1a85131f5e37899b853"
+            ],
+            "variation": 1,
+            "context_kind": "org",
+            "hashed": true
+          }
+        ],
+        "rules": [],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "acme"
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a hashed in clause matches a listed string",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "email",
+                "op": "in",
+                "values": [
+                  "010cc9f0df227670c47df8c707921bd6d10534280ab404f5849e0f6e76c18c22",
+                  "b106460242a539d79c4fb5f59408697c3645790e92a7a1ab144ed2774ab02ca2"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "email": "cto@customer.example"
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "a hashed in clause does not match an unlisted string",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "email",
+                "op": "in",
+                "values": [
+                  "b106460242a539d79c4fb5f59408697c3645790e92a7a1ab144ed2774ab02ca2"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "email": "CEO@customer.example"
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a hashed in clause matches an equal number of another spelling",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "seats",
+                "op": "in",
+                "values": [
+                  "a28663c5ff566aa23a1f719bfa69474efa74e3f72ad7f4d5093320cdf7c60885",
+                  "bc301f324598b860a48e7b654f8b633a2b3297a8f2df67d3633e0a99996d7954"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "seats": 7.0
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "a hashed in clause matches negative zero to zero",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "n",
+                "op": "in",
+                "values": [
+                  "dae6bb90ed26a736e5b3ea0e28381fc1a79188adf963438abc7f34b34102d542"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "n": -0.0
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "a hashed in clause keeps booleans apart from strings",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "beta",
+                "op": "in",
+                "values": [
+                  "276f1b2a9bed3a44c6169e0bc9c20a8e0118329c5a2ae5a266d644e08cc3c811"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "beta": "true"
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a hashed in clause matches a boolean",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "beta",
+                "op": "in",
+                "values": [
+                  "276f1b2a9bed3a44c6169e0bc9c20a8e0118329c5a2ae5a266d644e08cc3c811"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "beta": true
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "a hashed in clause keeps numbers apart from strings",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "org",
+                "op": "in",
+                "values": [
+                  "916739d4b63a7090fabc313f1e26307ecf4d05193d1d2b38d173e83a07983d3d"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "org": "42"
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a hashed eq clause matches its value",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "plan",
+                "op": "eq",
+                "values": [
+                  "1a6f51efff23465125f2814688aff81d7dae9aa3c989577de865940e1b9f6869"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "plan": "pro"
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "a negated hashed in clause matches an unlisted value",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "plan",
+                "op": "in",
+                "values": [
+                  "af5f1a88c974b9ce3b4acaf59e4cd6a520379242f35e20f2b3c41ba6e3ab9170"
+                ],
+                "negate": true,
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "plan": "pro"
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "a negated hashed in clause does not match a missing attribute",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "plan",
+                "op": "in",
+                "values": [
+                  "af5f1a88c974b9ce3b4acaf59e4cd6a520379242f35e20f2b3c41ba6e3ab9170"
+                ],
+                "negate": true,
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u"
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a hashed in clause matches any element of a list attribute",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "groups",
+                "op": "in",
+                "values": [
+                  "cf0282516a971ab0049c16711dfa70534db17d06d4863e22bdba455ecbe1d8ae"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "groups": [
+            "staff",
+            "admins"
+          ]
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "a hashed in clause never matches an object attribute",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "meta",
+                "op": "in",
+                "values": [
+                  "abea1484b1475f9451b73476e9f5118a30378833ccb32826d8a8323e2995ce03"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "meta": {
+            "x": 1
+          }
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a hashed in clause matches non-ASCII text",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "name",
+                "op": "in",
+                "values": [
+                  "fc04644224dba00d2147ad77c5f899ad60533b9a180a569644e05d00b81391a6"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "name": "zoë 例え"
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "a hashed in clause on the targeting key matches it",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "key",
+                "op": "in",
+                "values": [
+                  "8efaa3b4f500da824ad9fa3733647c0c2c64f9cc2ae31532a21023875f866b63"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-9"
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "an unhashed operator keeps working beside hashed ones",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "plan",
+                "op": "in",
+                "values": [
+                  "1a6f51efff23465125f2814688aff81d7dae9aa3c989577de865940e1b9f6869"
+                ],
+                "hashed": true
+              },
+              {
+                "attribute": "email",
+                "op": "ends_with",
+                "values": [
+                  "@customer.example"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "plan": "pro",
+          "email": "a@customer.example"
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "a segment's hashed rule puts a context in the segment",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "beta"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "org": "acme"
+        }
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "rules": [
+            {
+              "id": "orgs",
+              "clauses": [
+                {
+                  "attribute": "org",
+                  "op": "in",
+                  "values": [
+                    "db1af4e81c85dc01160462bf8bb481506a388cde6cfdd1a85131f5e37899b853"
+                  ],
+                  "hashed": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "a client snapshot segment has no included list, so its rules decide",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "beta"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u-1",
+        "attributes": {
+          "org": "other"
+        }
+      },
+      "segments": {
+        "beta": {
+          "key": "beta",
+          "rules": [
+            {
+              "id": "orgs",
+              "clauses": [
+                {
+                  "attribute": "org",
+                  "op": "in",
+                  "values": [
+                    "db1af4e81c85dc01160462bf8bb481506a388cde6cfdd1a85131f5e37899b853"
+                  ],
+                  "hashed": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a segment reached through another segment matches by digest",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "outer"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "email": "ceo@customer.example"
+        }
+      },
+      "segments": {
+        "outer": {
+          "key": "outer",
+          "rules": [
+            {
+              "id": "n",
+              "clauses": [
+                {
+                  "op": "segment_match",
+                  "values": [
+                    "inner"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "inner": {
+          "key": "inner",
+          "rules": [
+            {
+              "id": "e",
+              "clauses": [
+                {
+                  "attribute": "email",
+                  "op": "eq",
+                  "values": [
+                    "b106460242a539d79c4fb5f59408697c3645790e92a7a1ab144ed2774ab02ca2"
+                  ],
+                  "hashed": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    },
+    {
+      "name": "a prerequisite on a server-only flag is absent from a client snapshot, so it is unmet",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [],
+        "prerequisites": [
+          {
+            "key": "server-only",
+            "variation": 1
+          }
+        ],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u"
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 0,
+        "reason": "DISABLED",
+        "prerequisite_key": "server-only"
+      }
+    },
+    {
+      "name": "a prerequisite on a client-side flag with a hashed target is met",
+      "hash_salt": "c0ffee-env-salt",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [],
+        "prerequisites": [
+          {
+            "key": "vip",
+            "variation": 1
+          }
+        ],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-vip"
+      },
+      "flags": {
+        "vip": {
+          "key": "vip",
+          "on": true,
+          "salt": "s1",
+          "variations": [
+            "off",
+            "on"
+          ],
+          "off_variation": 0,
+          "fallthrough": {
+            "variation": 0
+          },
+          "targets": [
+            {
+              "values": [
+                "982c89c38d40cf589f3e90119ef677e032ef927b9bc14af36cee8d1f2e9481b3",
+                "d8a553369773ebea1e753bc9dede0026ca68ffddeda520d87650b051be8617c9"
+              ],
+              "variation": 1,
+              "hashed": true
+            }
+          ],
+          "rules": [],
+          "prerequisites": [],
+          "version": 1
+        }
+      },
+      "expected": {
+        "value": "off",
+        "variation_index": 0,
+        "reason": "DEFAULT"
+      }
+    },
+    {
+      "name": "a hashed clause without a hash salt is malformed",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "a",
+                "op": "in",
+                "values": [
+                  "abea1484b1475f9451b73476e9f5118a30378833ccb32826d8a8323e2995ce03"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "a": "x"
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a hashed target without a hash salt is malformed",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "0f792c9b336d679536323e93a7f3689245e895690ab5f3b1d03bd78e672c67df"
+            ],
+            "variation": 1,
+            "hashed": true
+          }
+        ],
+        "rules": [],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u"
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a hashed clause holding a value that is not a digest is malformed",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "a",
+                "op": "in",
+                "values": [
+                  "abea1484b1475f9451b73476e9f5118a30378833ccb32826d8a8323e2995ce03",
+                  null
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "a": "x"
+        }
+      },
+      "hash_salt": "c0ffee-env-salt",
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a hashed clause holding an uppercase digest is malformed",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "a",
+                "op": "in",
+                "values": [
+                  "ABEA1484B1475F9451B73476E9F5118A30378833CCB32826D8A8323E2995CE03"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "a": "x"
+        }
+      },
+      "hash_salt": "c0ffee-env-salt",
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a hashed target holding a raw key is malformed",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [
+          {
+            "values": [
+              "u"
+            ],
+            "variation": 1,
+            "hashed": true
+          }
+        ],
+        "rules": [],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u"
+      },
+      "hash_salt": "c0ffee-env-salt",
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a hashed clause on an operator other than eq or in is malformed",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "a",
+                "op": "starts_with",
+                "values": [
+                  "abea1484b1475f9451b73476e9f5118a30378833ccb32826d8a8323e2995ce03"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "a": "x"
+        }
+      },
+      "hash_salt": "c0ffee-env-salt",
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a hashed eq clause with two digests is malformed",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "a",
+                "op": "eq",
+                "values": [
+                  "abea1484b1475f9451b73476e9f5118a30378833ccb32826d8a8323e2995ce03",
+                  "9a53a7d8216ec7ce42f593d95adf4aff440dda9c8a861b755e3707740dea7c47"
+                ],
+                "hashed": true
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "a": "x"
+        }
+      },
+      "hash_salt": "c0ffee-env-salt",
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_FLAG"
+      }
+    },
+    {
+      "name": "a hashed segment clause holding a raw value is malformed",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "op": "segment_match",
+                "values": [
+                  "s"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "a": "x"
+        }
+      },
+      "hash_salt": "c0ffee-env-salt",
+      "segments": {
+        "s": {
+          "key": "s",
+          "rules": [
+            {
+              "id": "x",
+              "clauses": [
+                {
+                  "attribute": "a",
+                  "op": "in",
+                  "values": [
+                    "x"
+                  ],
+                  "hashed": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "value": null,
+        "variation_index": null,
+        "reason": "ERROR",
+        "error_code": "MALFORMED_SEGMENT"
+      }
+    },
+    {
+      "name": "an in clause marked hashed false compares raw values",
+      "flag": {
+        "key": "f",
+        "on": true,
+        "salt": "s1",
+        "variations": [
+          "off",
+          "on"
+        ],
+        "off_variation": 0,
+        "fallthrough": {
+          "variation": 0
+        },
+        "targets": [],
+        "rules": [
+          {
+            "id": "r",
+            "clauses": [
+              {
+                "attribute": "a",
+                "op": "in",
+                "values": [
+                  "x"
+                ],
+                "hashed": false
+              }
+            ],
+            "variation": 1
+          }
+        ],
+        "prerequisites": [],
+        "version": 1
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "u",
+        "attributes": {
+          "a": "x"
+        }
+      },
+      "hash_salt": "c0ffee-env-salt",
+      "expected": {
+        "value": "on",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "r"
+      }
+    }
+  ],
+  "digests": [
+    {
+      "salt": "c0ffee-env-salt",
+      "value": "",
+      "digest": "6d4f4b61a12628432b038f6a25448f1f80c0ca5db71e4bdcd929051b9e8c8ab7"
+    },
+    {
+      "salt": "c0ffee-env-salt",
+      "value": "user-vip",
+      "digest": "982c89c38d40cf589f3e90119ef677e032ef927b9bc14af36cee8d1f2e9481b3"
+    },
+    {
+      "salt": "c0ffee-env-salt",
+      "value": "zoë 例え",
+      "digest": "fc04644224dba00d2147ad77c5f899ad60533b9a180a569644e05d00b81391a6"
+    },
+    {
+      "salt": "c0ffee-env-salt",
+      "value": 0,
+      "digest": "dae6bb90ed26a736e5b3ea0e28381fc1a79188adf963438abc7f34b34102d542"
+    },
+    {
+      "salt": "c0ffee-env-salt",
+      "value": 1,
+      "digest": "9b622b73a461599664dbcab41c369c4c0b805c32884a67274f6780b82a67d6df"
+    },
+    {
+      "salt": "c0ffee-env-salt",
+      "value": -1.5,
+      "digest": "07fe864d5afbe5597bdc97f3679c8ff61472600697114111664b2fe4ab6b5cdb"
+    },
+    {
+      "salt": "c0ffee-env-salt",
+      "value": 1e+21,
+      "digest": "b0570d60b62cd74bcddf7eae0ed76973d84abb92990350409df8c9b989e2f6ce"
+    },
+    {
+      "salt": "c0ffee-env-salt",
+      "value": 0.1,
+      "digest": "d23cdee6d26cb924d89afb982f7c05fde26dd8346e1b71d9d95411e0cd938952"
+    },
+    {
+      "salt": "c0ffee-env-salt",
+      "value": true,
+      "digest": "276f1b2a9bed3a44c6169e0bc9c20a8e0118329c5a2ae5a266d644e08cc3c811"
+    },
+    {
+      "salt": "c0ffee-env-salt",
+      "value": false,
+      "digest": "15f73449049296640fbfa9d89e0c26707e692c5099985a4286c3cec468ee0e76"
+    },
+    {
+      "salt": "ünïcode-salt",
+      "value": "user-vip",
+      "digest": "883d93a1a194abdeb3a82302d6c146b5e340b37f73ac6d7fc7be5ab5255f7790"
+    }
+  ]
+}

@@ -17,7 +17,7 @@ type Json = dict[str, Any]
 
 
 def _cases() -> list[tuple[str, Json]]:
-    """Every conformance case that evaluates a flag.
+    """Every conformance case that evaluates a flag as the API stores it, so not the client-only hashed form.
 
     Returns:
         Each case's id and body.
@@ -27,7 +27,9 @@ def _cases() -> list[tuple[str, Json]]:
         if path.name == "schema.json":
             continue
         document = json.loads(path.read_text(encoding="utf-8"))
-        cases.extend((f"{path.stem}: {case['name']}", case) for case in document.get("cases", []))
+        cases.extend(
+            (f"{path.stem}: {case['name']}", case) for case in document.get("cases", []) if "hash_salt" not in case
+        )
     return cases
 
 

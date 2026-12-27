@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, NoReturn, TypeAlias
 
 from flagvane.evaluation.bucketing import BUCKET_COUNT
+from flagvane.evaluation.hashing import is_digest, value_digest
 from flagvane.evaluation.operators import build_predicate, is_number
 from flagvane.evaluation.result import EvaluationError
 
@@ -18,6 +19,7 @@ DEFAULT_CONTEXT_KIND: Final = "user"
 TARGETING_KEY_ATTRIBUTE: Final = "key"
 MULTI_KIND: Final = "multi"
 _SEGMENT_MATCH: Final = "segment_match"
+_HASHABLE_OPS: Final = frozenset({"eq", "in"})
 
 
 @dataclass(frozen=True)
@@ -76,13 +78,15 @@ class Target:
 
     Attributes:
         context_kind: The context kind whose targeting key is checked.
-        values: The targeting keys served this variation.
+        values: The targeting keys served this variation, or their digests when ``hashed``.
         variation: The variation index served.
+        hashed: Whether ``values`` holds digests under the snapshot's ``hash_salt``.
     """
 
     context_kind: str
     values: frozenset[str]
     variation: int
+    hashed: bool = False
 
 
 @dataclass(frozen=True)
@@ -429,12 +433,49 @@ def _parse_serve(fields: _Fields, variation_count: int) -> Serve:
     return _parse_rollout(fields.get("rollout"), variation_count, fields.code)
 
 
-def _parse_clause(value: object, code: ErrorCode) -> Clause:
+def _digests(fields: _Fields, hash_salt: str | None) -> frozenset[str]:
+    """Read a hashed list of digests, which needs the snapshot's salt to be matched.
+
+    Args:
+        fields: The target or clause.
+        hash_salt: The snapshot's ``hash_salt``, if it has one.
+
+    Returns:
+        The digests.
+    """
+    values = fields.items("values", required=True)
+    if hash_salt is None or not all(is_digest(item) for item in values):
+        fields.fail()
+    return frozenset(str(item) for item in values)
+
+
+def _hashed_predicate(op: str, fields: _Fields, hash_salt: str | None) -> Callable[[object], bool]:
+    """Build the predicate of a hashed ``eq`` or ``in`` clause.
+
+    Args:
+        op: The operator.
+        fields: The clause.
+        hash_salt: The snapshot's ``hash_salt``, if it has one.
+
+    Returns:
+        A predicate true when the attribute's digest is one of the clause's digests.
+    """
+    if op not in _HASHABLE_OPS:
+        fields.fail()
+    digests = _digests(fields, hash_salt)
+    if op == "eq" and len(fields.items("values")) != 1:
+        fields.fail()
+    salt = hash_salt or ""
+    return lambda attribute: value_digest(salt, attribute) in digests
+
+
+def _parse_clause(value: object, code: ErrorCode, hash_salt: str | None) -> Clause:
     """Parse a clause and compile its predicate.
 
     Args:
         value: The raw clause.
         code: The error code for malformed input.
+        hash_salt: The snapshot's ``hash_salt``, which hashed clauses need.
 
     Returns:
         The clause.
@@ -444,6 +485,14 @@ def _parse_clause(value: object, code: ErrorCode) -> Clause:
     values = fields.items("values", required=True)
     context_kind = fields.string("context_kind", DEFAULT_CONTEXT_KIND)
     negate = fields.boolean("negate", default=False)
+    if fields.boolean("hashed", default=False):
+        return Clause(
+            context_kind=context_kind,
+            attribute=fields.string("attribute"),
+            negate=negate,
+            segment_keys=(),
+            predicate=_hashed_predicate(op, fields, hash_salt),
+        )
     if op == _SEGMENT_MATCH:
         return Clause(
             context_kind=context_kind,
@@ -461,16 +510,17 @@ def _parse_clause(value: object, code: ErrorCode) -> Clause:
     )
 
 
-def _parse_clauses(fields: _Fields) -> tuple[Clause, ...]:
+def _parse_clauses(fields: _Fields, hash_salt: str | None) -> tuple[Clause, ...]:
     """Parse a rule's required clause list.
 
     Args:
         fields: The rule.
+        hash_salt: The snapshot's ``hash_salt``, which hashed clauses need.
 
     Returns:
         The clauses.
     """
-    return tuple(_parse_clause(item, fields.code) for item in fields.items("clauses", required=True))
+    return tuple(_parse_clause(item, fields.code, hash_salt) for item in fields.items("clauses", required=True))
 
 
 def _unique_ids(ids: list[str], fields: _Fields) -> None:
@@ -484,11 +534,12 @@ def _unique_ids(ids: list[str], fields: _Fields) -> None:
         fields.fail()
 
 
-def parse_flag(value: object) -> Flag:
+def parse_flag(value: object, hash_salt: str | None = None) -> Flag:
     """Validate a flag config in full.
 
     Args:
         value: The raw flag config.
+        hash_salt: The snapshot's ``hash_salt``; a hashed target or clause without one is malformed.
 
     Returns:
         The flag.
@@ -506,17 +557,21 @@ def parse_flag(value: object) -> Flag:
     targets: list[Target] = []
     for item in fields.items("targets"):
         target = _Fields.of(item, code)
+        hashed = target.boolean("hashed", default=False)
         targets.append(
             Target(
                 context_kind=target.string("context_kind", DEFAULT_CONTEXT_KIND),
-                values=frozenset(target.strings("values")),
+                values=_digests(target, hash_salt) if hashed else frozenset(target.strings("values")),
                 variation=target.integer("variation", limit=count),
+                hashed=hashed,
             )
         )
     rules: list[Rule] = []
     for item in fields.items("rules"):
         rule = _Fields.of(item, code)
-        rules.append(Rule(id=rule.string("id"), clauses=_parse_clauses(rule), serve=_parse_serve(rule, count)))
+        rules.append(
+            Rule(id=rule.string("id"), clauses=_parse_clauses(rule, hash_salt), serve=_parse_serve(rule, count))
+        )
     _unique_ids([rule.id for rule in rules], fields)
     prerequisites: list[Prerequisite] = []
     for item in fields.items("prerequisites"):
@@ -535,11 +590,12 @@ def parse_flag(value: object) -> Flag:
     )
 
 
-def parse_segment(value: object) -> Segment:
+def parse_segment(value: object, hash_salt: str | None = None) -> Segment:
     """Validate a segment in full.
 
     Args:
         value: The raw segment.
+        hash_salt: The snapshot's ``hash_salt``; a hashed clause without one is malformed.
 
     Returns:
         The segment.
@@ -552,7 +608,7 @@ def parse_segment(value: object) -> Segment:
     rules: list[SegmentRule] = []
     for item in fields.items("rules"):
         rule = _Fields.of(item, code)
-        rules.append(SegmentRule(id=rule.string("id"), clauses=_parse_clauses(rule)))
+        rules.append(SegmentRule(id=rule.string("id"), clauses=_parse_clauses(rule, hash_salt)))
     _unique_ids([rule.id for rule in rules], fields)
     return Segment(
         context_kind=fields.string("context_kind", DEFAULT_CONTEXT_KIND),

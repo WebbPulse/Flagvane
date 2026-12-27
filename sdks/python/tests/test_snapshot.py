@@ -63,10 +63,24 @@ def test_the_client_example_strips_server_only_data() -> None:
         assert "excluded" not in segment
 
 
+def test_the_client_example_publishes_digests_not_targeted_keys() -> None:
+    """The client example is schema version 2, and its targeted key and eq value are digests."""
+    client = example("client")
+    body = json.dumps(client)
+    assert client["schema_version"] == 2
+    assert '"user-vip"' not in body
+    assert '"pro"' not in body
+    snapshot = parse_snapshot(body)
+    assert snapshot.hash_salt == client["hash_salt"]
+    assert parse_snapshot(json.dumps(example("server"))).hash_salt is None
+
+
 @pytest.mark.parametrize(
     "mutation",
     [
+        {"schema_version": 3},
         {"schema_version": 2},
+        {"hash_salt": "s"},
         {"version": -1},
         {"flags": []},
         {"project": ""},
@@ -106,7 +120,11 @@ def test_the_schema_rejects_a_rule_serving_both_a_variation_and_a_rollout() -> N
     [
         (b"not json", "not valid JSON"),
         (b"[]", "snapshot must be a JSON object"),
-        (b'{"schema_version": 2}', "unsupported schema_version 2"),
+        (b'{"schema_version": 3}', "unsupported schema_version 3; this SDK reads 1 to 2"),
+        (
+            b'{"schema_version": 2, "version": 1, "project": "p", "environment": "e", "flags": {}, "segments": {}}',
+            "hash_salt must be",
+        ),
         (b'{"schema_version": true}', "schema_version must be a non-negative integer"),
         (b'{"schema_version": 1, "version": 1.5}', "version must be a non-negative integer"),
         (b'{"schema_version": 1, "version": 1, "project": "p", "environment": ""}', "environment must be"),

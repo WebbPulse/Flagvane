@@ -1,9 +1,10 @@
 {
   "$schema": "../schema.json",
-  "schema_version": 1,
+  "schema_version": 2,
   "version": 42,
   "project": "web",
   "environment": "production",
+  "hash_salt": "2ce3219f8a1be92893a5604c82e78adf3b7a21f632055934912f88c2453a29ce",
   "flags": {
     "new-checkout": {
       "key": "new-checkout",
@@ -42,7 +43,8 @@
           ],
           "variation": 1
         }
-      ]
+      ],
+      "targets": []
     },
     "banner-text": {
       "key": "banner-text",
@@ -57,14 +59,16 @@
       "targets": [
         {
           "values": [
-            "user-vip"
+            "55b51da0d79223d7a118f5ecdbe42c9a36d38d8bcbfb5b32b547aa72a7381664"
           ],
-          "variation": 1
+          "variation": 1,
+          "hashed": true
         }
       ],
       "fallthrough": {
         "variation": 0
-      }
+      },
+      "rules": []
     },
     "max-items": {
       "key": "max-items",
@@ -92,7 +96,8 @@
       ],
       "fallthrough": {
         "variation": 0
-      }
+      },
+      "targets": []
     },
     "checkout-layout": {
       "key": "checkout-layout",
@@ -117,7 +122,9 @@
       ],
       "fallthrough": {
         "variation": 1
-      }
+      },
+      "targets": [],
+      "rules": []
     },
     "maintenance-mode": {
       "key": "maintenance-mode",
@@ -131,7 +138,9 @@
       "off_variation": null,
       "fallthrough": {
         "variation": 1
-      }
+      },
+      "targets": [],
+      "rules": []
     }
   },
   "segments": {
@@ -145,8 +154,9 @@
               "attribute": "plan",
               "op": "eq",
               "values": [
-                "pro"
-              ]
+                "571cd341cdc1b6ddfb61478be4a03d286e42048dbcb2011359b2d0d251ba9012"
+              ],
+              "hashed": true
             }
           ]
         }
