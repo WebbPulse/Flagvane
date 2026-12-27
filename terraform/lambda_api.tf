@@ -85,6 +85,8 @@ module "lambda_api" {
     DIRECTORY_TABLE = module.dynamodb.table_names["directory"]
     SDK_KEYS_TABLE  = module.dynamodb.table_names["sdk_keys"]
 
+    CORS_ALLOW_ORIGINS = join(",", local.console_origins)
+
     SNAPSHOT_BUCKET          = module.snapshots_bucket.bucket
     SNAPSHOT_CDN_URL         = "https://${aws_route53_record.cdn["A"].fqdn}"
     SNAPSHOT_DISTRIBUTION_ID = aws_cloudfront_distribution.snapshots.id
