@@ -77,7 +77,37 @@ describe('ProjectPicker', () => {
     renderConsole(new FakeFlagvaneApi(), `/orgs/${FAKE_ORG_ID}`);
 
     expect(await screen.findByText('This organization has no projects yet.')).toBeTruthy();
+    expect(
+      screen.getByText('A project holds a set of feature flags and the environments they run in.'),
+    ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Load more projects' })).toBeNull();
+  });
+
+  it('creates the first project from the empty state', async () => {
+    const api = new FakeFlagvaneApi().seedOrgs(fakeOrg(FAKE_ORG_ID, 'Acme', 'member'));
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Create your first project' }));
+    submitCreate(await screen.findByRole('dialog', { name: 'New project' }), 'Mobile App');
+
+    expect(await screen.findByRole('heading', { name: 'Flags' })).toBeTruthy();
+    expect(api.projects.get('mobile-app')?.name).toBe('Mobile App');
+  });
+
+  it('does not offer the first project to members who may only read', async () => {
+    const api = new FakeFlagvaneApi().seedOrgs(fakeOrg(FAKE_ORG_ID, 'Acme', 'viewer'));
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
+
+    expect(await screen.findByText('This organization has no projects yet.')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Organization: Acme' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Create your first project' })).toBeNull();
+  });
+
+  it('links to billing only from the navigation', async () => {
+    renderConsole(new FakeFlagvaneApi(), `/orgs/${FAKE_ORG_ID}`);
+    await screen.findByText('This organization has no projects yet.');
+
+    expect(within(screen.getByRole('main')).queryByRole('link', { name: 'Billing' })).toBeNull();
   });
 });
 

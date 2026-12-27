@@ -13,7 +13,7 @@ import { pageFetcher } from '../api/flagvane';
 import { useOrgPermission } from '../api/org-permission';
 import { queryKeys } from '../api/query-keys';
 import type { Project } from '../api/schemas';
-import { billingPath, projectPath, useRouteParam } from '../routes';
+import { projectPath, useRouteParam } from '../routes';
 import { ArchivedProjects } from './ArchivedProjects';
 import { RaisedFlag } from './Brand';
 import { ErrorList } from './ErrorList';
@@ -24,16 +24,19 @@ import { ProjectCreateDialog } from './ProjectCreateDialog';
 interface LiveProjectsProps {
   /** The org id. */
   org: string;
+  /** Whether the user may create projects. */
+  canCreate: boolean;
 }
 
 /**
  * Renders the org's live projects as links to their flag lists, a page at a
- * time with page one kept fresh.
+ * time with page one kept fresh. With none yet, it says what a project is and
+ * offers to create the first one.
  *
- * @param props - The org.
+ * @param props - The org and whether the user may create projects.
  * @returns The list.
  */
-function LiveProjects({ org }: LiveProjectsProps) {
+function LiveProjects({ org, canCreate }: LiveProjectsProps) {
   const api = useFlagvaneApi();
   const projects = usePagedList<Project>({
     queryKey: queryKeys.projects(org),
@@ -53,7 +56,17 @@ function LiveProjects({ org }: LiveProjectsProps) {
       />
       {projects.isLoading ? <SkeletonRows label="Loading projects" /> : null}
       {projects.items?.length === 0 ? (
-        <EmptyState icon={<RaisedFlag />} message="This organization has no projects yet." />
+        <EmptyState
+          size="lg"
+          icon={<RaisedFlag />}
+          title="This organization has no projects yet."
+          message="A project holds a set of feature flags and the environments they run in."
+          action={
+            canCreate ? (
+              <ProjectCreateDialog org={org} triggerLabel="Create your first project" />
+            ) : undefined
+          }
+        />
       ) : null}
       {projects.items === null || projects.items.length === 0 ? null : (
         <ul className="fv-project-list" aria-label="Active projects">
@@ -75,8 +88,7 @@ function LiveProjects({ org }: LiveProjectsProps) {
 
 /**
  * Renders the org's projects under an active and an archived tab, with a
- * button creating one for members who may write, and a link to the org's
- * billing.
+ * button creating one for members who may write.
  *
  * @returns The page.
  */
@@ -88,13 +100,16 @@ export function ProjectPicker() {
     <section>
       <PageHeader
         title="Projects"
-        description={<Link to={billingPath(org)}>Billing</Link>}
         actions={canWrite ? <ProjectCreateDialog org={org} /> : undefined}
       />
       <Tabs
         label="Projects by state"
         tabs={[
-          { value: 'active', label: 'Active', content: <LiveProjects org={org} /> },
+          {
+            value: 'active',
+            label: 'Active',
+            content: <LiveProjects org={org} canCreate={canWrite === true} />,
+          },
           {
             value: 'archived',
             label: 'Archived',

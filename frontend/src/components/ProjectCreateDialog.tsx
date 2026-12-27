@@ -23,10 +23,16 @@ import {
   type ProjectFieldValues,
 } from './ProjectFields';
 
-/** Props of {@link ProjectCreateDialog}. */
-export interface ProjectCreateDialogProps {
+/** Props of {@link ProjectCreateForm}. */
+interface ProjectCreateFormProps {
   /** The org id. */
   org: string;
+}
+
+/** Props of {@link ProjectCreateDialog}. */
+export interface ProjectCreateDialogProps extends ProjectCreateFormProps {
+  /** The words on the button opening the dialog; defaults to "New project". */
+  triggerLabel?: string;
 }
 
 /** The fields the form shows an error beside. */
@@ -53,7 +59,7 @@ function createFieldErrors(error: unknown): FieldErrors {
  * @param props - The org.
  * @returns The form.
  */
-function ProjectCreateForm({ org }: ProjectCreateDialogProps) {
+function ProjectCreateForm({ org }: ProjectCreateFormProps) {
   const api = useFlagvaneApi();
   const navigate = useNavigate();
   const [values, setValues] = useState<ProjectFieldValues>({ name: '', description: '' });
@@ -143,18 +149,21 @@ function ProjectCreateForm({ org }: ProjectCreateDialogProps) {
 }
 
 /**
- * Renders the "New project" button, which opens the create form in a dialog.
- * Each opening starts from an empty form.
+ * Renders a button which opens the create form in a dialog. Each opening
+ * starts from an empty form.
  *
- * @param props - The org.
+ * @param props - The org and the button's words.
  * @returns The button and its dialog.
  */
-export function ProjectCreateDialog({ org }: ProjectCreateDialogProps) {
+export function ProjectCreateDialog({
+  org,
+  triggerLabel = 'New project',
+}: ProjectCreateDialogProps) {
   return (
     <Dialog
       title="New project"
       description="A project holds its own flags and environments."
-      trigger={<Button>New project</Button>}
+      trigger={<Button>{triggerLabel}</Button>}
     >
       <ProjectCreateForm org={org} />
     </Dialog>

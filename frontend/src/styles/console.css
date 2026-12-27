@@ -107,6 +107,10 @@
   padding-top: var(--wp-space-4);
 }
 
+.fv-project-view > .wp-empty-state {
+  align-self: stretch;
+}
+
 .fv-project-list {
   display: flex;
   flex-direction: column;
