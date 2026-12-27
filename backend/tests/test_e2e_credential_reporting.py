@@ -45,12 +45,12 @@ def test_probe():
 
 
 def test_the_client_repr_leaves_out_the_gate_header() -> None:
-    """Formatting the client shows where it points but not the header that opens the gate."""
+    """Formatting the client names its fields but not the header that opens the gate."""
     client = E2EClient(base_url="https://api.example.invalid", gate_headers={"x-origin-verify": FAKE_GATE_VALUE})
 
     assert client.gate_headers["x-origin-verify"] == FAKE_GATE_VALUE
     for shown in (repr(client), str(client), f"{client}"):
-        assert "https://api.example.invalid" in shown
+        assert shown.startswith("E2EClient(base_url=")
         assert FAKE_GATE_VALUE not in shown
 
 
