@@ -128,6 +128,18 @@ variable "staging_access_users" {
   }
 }
 
+variable "staging_gate_origin_verify_version" {
+  description = "Version of the staging access gate's origin-verify value. Raise it in env/staging.tfvars to generate a fresh value in SSM and recycle the gate authorizer in the same apply. Production has no gate and ignores it."
+  type        = number
+  default     = 1
+  nullable    = false
+
+  validation {
+    condition     = var.staging_gate_origin_verify_version >= 1 && floor(var.staging_gate_origin_verify_version) == var.staging_gate_origin_verify_version
+    error_message = "staging_gate_origin_verify_version must be a whole number of one or more."
+  }
+}
+
 variable "ses_verified_recipients" {
   description = "Addresses verified as SES recipient identities, so the account can mail them while SES is still in the sandbox. Each receives a confirmation link on the first apply. Leave empty once the account has SES production access."
   type        = list(string)
