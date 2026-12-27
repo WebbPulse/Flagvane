@@ -12,7 +12,7 @@ import { pageFetcher } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
 import type { Project } from '../api/schemas';
 import { billingPath, projectPath, useRouteParam } from '../routes';
-import { SignalFlag } from './Brand';
+import { RaisedFlag } from './Brand';
 import { ErrorList } from './ErrorList';
 
 /**
@@ -46,10 +46,7 @@ export function ProjectPicker() {
       />
       {projects.isLoading ? <Spinner label="Loading projects" /> : null}
       {projects.items?.length === 0 ? (
-        <EmptyState
-          icon={<SignalFlag rollout={0} />}
-          message="This organization has no projects yet."
-        />
+        <EmptyState icon={<RaisedFlag />} message="This organization has no projects yet." />
       ) : null}
       <ul>
         {projects.items?.map((project) => (

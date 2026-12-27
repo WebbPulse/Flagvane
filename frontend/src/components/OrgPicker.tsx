@@ -11,7 +11,7 @@ import { Link } from 'react-router-dom';
 import { useFlagvaneApi } from '../api/context';
 import { queryKeys } from '../api/query-keys';
 import { orgPath } from '../routes';
-import { SignalFlag } from './Brand';
+import { RaisedFlag } from './Brand';
 import { ErrorList } from './ErrorList';
 import { OrgCreateForm } from './OrgCreateForm';
 
@@ -44,7 +44,7 @@ export function OrgPicker() {
       {orgs.isLoading ? <Spinner label="Loading organizations" /> : null}
       {orgs.data?.length === 0 ? (
         <EmptyState
-          icon={<SignalFlag rollout={0} />}
+          icon={<RaisedFlag />}
           message="You are not a member of any organization yet. Create one to get started."
         />
       ) : null}

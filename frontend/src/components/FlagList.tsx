@@ -12,7 +12,7 @@ import { pageFetcher } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
 import type { Environment, Flag } from '../api/schemas';
 import { flagPath, newFlagPath, useRouteParam } from '../routes';
-import { ProductionPennant, SignalFlag } from './Brand';
+import { ProductionPennant, RaisedFlag } from './Brand';
 import { isProductionEnvironment } from './environments';
 import { ErrorList } from './ErrorList';
 import { formatFlagKind } from './flag-kind';
@@ -149,7 +149,18 @@ export function FlagList() {
       <ErrorList messages={errors} />
       {environments.isLoading || flags.isLoading ? <Spinner label="Loading flags" /> : null}
       {flags.items?.length === 0 ? (
-        <EmptyState icon={<SignalFlag rollout={0} />} message="This project has no flags yet." />
+        <EmptyState
+          className="fv-no-flags"
+          size="lg"
+          icon={<RaisedFlag />}
+          title="This project has no flags yet."
+          message="A flag turns a feature on or off in each environment, without a deploy."
+          action={
+            <Button asChild>
+              <Link to={newFlagPath(org, project)}>Create your first flag</Link>
+            </Button>
+          }
+        />
       ) : null}
       {environments.items !== null && flags.items !== null && flags.items.length > 0 ? (
         <Table
