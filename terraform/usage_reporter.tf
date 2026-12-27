@@ -34,6 +34,18 @@ locals {
       },
     ]
   })
+
+  usage_reporter_stripe_policy_json = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ReadStripeApiKey"
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = ["${local.stripe_parameter_arn_prefix}${local.stripe_api_key_parameter_name}"]
+      },
+    ]
+  })
 }
 
 resource "aws_iam_role_policy" "usage_reporter_tables" {
@@ -43,9 +55,9 @@ resource "aws_iam_role_policy" "usage_reporter_tables" {
 }
 
 resource "aws_iam_role_policy" "usage_reporter_stripe" {
-  name   = "stripe-parameters"
+  name   = "stripe-api-key"
   role   = module.lambda_api.worker_role_name
-  policy = local.lambda_api_stripe_policy_json
+  policy = local.usage_reporter_stripe_policy_json
 }
 
 resource "aws_cloudwatch_event_rule" "usage_reporter" {

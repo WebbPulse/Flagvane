@@ -12,6 +12,7 @@ that and returns without sending anything or failing.
 """
 
 import asyncio
+import os
 from collections.abc import Callable, Mapping
 from functools import cache
 
@@ -23,7 +24,7 @@ from webbpulse.billing.metering import (
     StripeMeterEventGateway,
     report_usage_handler,
 )
-from webbpulse.billing.stripe import load_billing_stripe_settings
+from webbpulse.billing.stripe import WEBHOOK_SECRET_PARAMETER_ENV, SsmParameterClient, load_billing_stripe_settings
 from webbpulse.dynamodb import Repository
 from webbpulse.integrations.stripe import StripeNotConfigured, stripe_client
 from webbpulse.logging import get_logger
@@ -35,8 +36,18 @@ from app.usage import METERS, usage_counter
 _log = get_logger(__name__)
 
 
-def build_meter_gateway() -> MeterEventGateway:
-    """Build the Stripe meter event gateway from the Stripe settings in SSM.
+def build_meter_gateway(
+    *, environ: Mapping[str, str] | None = None, ssm_client: SsmParameterClient | None = None
+) -> MeterEventGateway:
+    """Build the Stripe meter event gateway from the Stripe API key in SSM.
+
+    The reporter inherits the API's environment, which also names the webhook signing secret's
+    parameter. That name is dropped before loading, so the reporter reads only the API key and its
+    role needs no access to the signing secret.
+
+    Args:
+        environ: The environment naming the parameters; ``os.environ`` by default.
+        ssm_client: The SSM client to read with; a boto3 client by default.
 
     Returns:
         The gateway.
@@ -44,8 +55,10 @@ def build_meter_gateway() -> MeterEventGateway:
     Raises:
         StripeNotConfigured: When a Stripe parameter is unset, missing, unreadable or invalid.
     """
+    source = os.environ if environ is None else environ
+    reporter_environ = {name: value for name, value in source.items() if name != WEBHOOK_SECRET_PARAMETER_ENV}
     try:
-        settings = load_billing_stripe_settings()
+        settings = load_billing_stripe_settings(environ=reporter_environ, ssm_client=ssm_client)
     except (BotoCoreError, ClientError) as exc:
         msg = "the Stripe parameters could not be read"
         raise StripeNotConfigured(msg) from exc

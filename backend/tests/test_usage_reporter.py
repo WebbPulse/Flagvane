@@ -1,6 +1,7 @@
 """Tests for the usage reporter: counted evaluations go to Stripe once per org and hour."""
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Final
@@ -8,6 +9,7 @@ from typing import Final
 import pytest
 from webbpulse.billing.core import BillingState
 from webbpulse.billing.metering import MeteringRuntime, UsageBatch
+from webbpulse.billing.stripe import API_KEY_PARAMETER_ENV, WEBHOOK_SECRET_PARAMETER_ENV
 from webbpulse.integrations.stripe import StripeNotConfigured
 from webbpulse.tenancy.core import OrgId
 
@@ -220,3 +222,37 @@ def test_the_handler_answers_unconfigured_without_stripe(monkeypatch: pytest.Mon
     monkeypatch.setattr(usage_reporter, "deployed_runtime", unconfigured)
 
     assert usage_reporter.handler({}, None) == {"configured": False}
+
+
+@dataclass
+class RecordingSsm:
+    """An SSM client answering every parameter with a test Stripe key and recording each read."""
+
+    names: list[str] = field(default_factory=list)
+
+    def get_parameter(self, *, Name: str, WithDecryption: bool) -> Mapping[str, object]:  # noqa: N803
+        """Record the read and answer a test key.
+
+        Args:
+            Name: The parameter name.
+            WithDecryption: Whether the value is decrypted.
+
+        Returns:
+            The parameter, as boto3 answers it.
+        """
+        assert WithDecryption
+        self.names.append(Name)
+        return {"Parameter": {"Value": "sk_test_reporter"}}
+
+
+def test_the_reporter_reads_only_the_stripe_api_key() -> None:
+    """The reporter never reads the webhook signing secret, even though its environment names it."""
+    ssm = RecordingSsm()
+    environ = {
+        API_KEY_PARAMETER_ENV: "/flagvane/stripe/api-key",
+        WEBHOOK_SECRET_PARAMETER_ENV: "/flagvane/stripe/webhook-secret",
+    }
+
+    usage_reporter.build_meter_gateway(environ=environ, ssm_client=ssm)
+
+    assert ssm.names == ["/flagvane/stripe/api-key"]
