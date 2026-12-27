@@ -26,6 +26,14 @@ locals {
     },
   ] : []
 
+  e2e_mint_policy_statements = local.ephemeral_users_enabled ? [
+    {
+      sid       = "MintStagingE2eAdminToken"
+      actions   = ["kms:Sign", "kms:GetPublicKey"]
+      resources = module.identity.signing_key_arns
+    },
+  ] : []
+
   github_ci_subjects = flatten([
     for prefix in local.github_subject_prefixes : [
       "${prefix}:pull_request",
@@ -56,6 +64,7 @@ module "github_actions_role" {
 
   policy_statements = concat(
     local.e2e_user_seed_policy_statements,
+    local.e2e_mint_policy_statements,
     flatten(module.staging_access_gate[*].ci_reader_policy_statements),
     module.api.e2e_reader_policy_statements,
   )
