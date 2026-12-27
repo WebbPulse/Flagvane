@@ -123,6 +123,7 @@ jobs:
       pytest-args: "-o addopts="
       codeartifact-domain: webbpulse
       terraform-workspaces: Flagvane-staging
+      gate-ssm-parameter: /flagvane-staging/access-gate/origin-verify
 
   production:
     name: Suite (production)
