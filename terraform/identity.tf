@@ -110,7 +110,7 @@ variable "ephemeral_users_enabled" {
 
 module "identity" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/identity"
-  version = "2.95.2"
+  version = "2.97.1"
 
   name_prefix        = local.prefix
   issuer             = local.identity_issuer
@@ -134,7 +134,7 @@ module "identity" {
 
 module "app_secrets" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/app-secrets"
-  version = "2.95.2"
+  version = "2.97.1"
 
   name_prefix = local.prefix
 
@@ -156,7 +156,7 @@ module "app_secrets" {
 
 module "ses" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/ses-identity"
-  version = "2.95.2"
+  version = "2.97.1"
 
   configuration_set_name = "${local.prefix}-transactional"
 

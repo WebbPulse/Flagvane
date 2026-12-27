@@ -84,7 +84,7 @@ module "stripe_billing" {
   count = local.stripe_billing_count
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/stripe-billing"
-  version = "2.95.2"
+  version = "2.97.1"
 
   product           = "flag"
   environment       = var.environment
