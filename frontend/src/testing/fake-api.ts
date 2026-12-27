@@ -9,6 +9,7 @@
 import { ApiError, createApiClient, type ApiClient } from '@webbpulse/api-client';
 import type { BillingSummary, PlanView } from '@webbpulse/billing';
 import {
+  isOrgRole,
   parseOrgId,
   type OrgDeletionReceipt,
   type OrgRole,
@@ -16,6 +17,7 @@ import {
 } from '@webbpulse/tenancy';
 
 import type { FlagvaneApi, ListOptions } from '../api/flagvane';
+import type { OrgMember } from '../api/members';
 import type {
   Environment,
   Evaluation,
@@ -28,6 +30,7 @@ import type {
   SdkKeyKind,
   Targeting,
 } from '../api/schemas';
+import { FAKE_USER_ID } from './fake-auth';
 
 /** The timestamp every fake record carries. */
 const NOW = '2026-12-09T12:00:00Z';
@@ -242,6 +245,37 @@ function lookupKeyOf(body: RequestInit['body']): string | null {
   return typeof parsed.lookup_key === 'string' ? parsed.lookup_key : null;
 }
 
+/**
+ * Reads the role of a member role change's body.
+ *
+ * @param body - The request body.
+ * @returns The role, or null when the body has none.
+ */
+function roleOf(body: RequestInit['body']): OrgRole | null {
+  if (typeof body !== 'string') {
+    return null;
+  }
+  const parsed: unknown = JSON.parse(body);
+  if (typeof parsed !== 'object' || parsed === null || !('role' in parsed)) {
+    return null;
+  }
+  return isOrgRole(parsed.role) ? parsed.role : null;
+}
+
+/** The message the API refuses to leave an org without an owner with. */
+export const LAST_OWNER_MESSAGE = 'An org must keep at least one owner; transfer ownership first.';
+
+/**
+ * Builds a member record.
+ *
+ * @param userId - The member's user id.
+ * @param role - Their role.
+ * @returns The member.
+ */
+export function fakeMember(userId: string, role: OrgRole): OrgMember {
+  return { user_id: userId, role, created_at: NOW };
+}
+
 /** The Free plan, as the API reports it. */
 export const FREE_PLAN: PlanView = {
   lookupKey: 'flag_free_monthly',
@@ -422,6 +456,10 @@ export function fakeFlag(project: string, key: string, name: string): Flag {
 export class FakeFlagvaneApi implements FlagvaneApi {
   /** The signed-in user's orgs, in the order the API lists them. */
   readonly orgs: OrgSummary[] = [];
+  /** The org's members, oldest first; {@link FAKE_USER_ID} is the signed-in user. */
+  readonly members: OrgMember[] = [];
+  /** The status every member route fails with, or undefined to answer normally. */
+  memberFailure: number | undefined = undefined;
   /** Projects by key. */
   readonly projects = new Map<string, Project>();
   /** Environments by `project/environment`. */
@@ -497,7 +535,85 @@ export class FakeFlagvaneApi implements FlagvaneApi {
       this.portalSessions += 1;
       return jsonResponse({ url: FAKE_PORTAL_URL });
     }
+    const membersPrefix = `/v1/orgs/${FAKE_ORG_ID}/members`;
+    if (url.pathname === membersPrefix || url.pathname.startsWith(`${membersPrefix}/`)) {
+      const userId = decodeURIComponent(url.pathname.slice(membersPrefix.length + 1));
+      return this.serveMembers(method, userId, init?.body);
+    }
+    if (method === 'DELETE' && url.pathname === `/v1/orgs/${FAKE_ORG_ID}/membership`) {
+      const left = this.replaceMember(FAKE_USER_ID, null);
+      if (left.ok) {
+        this.orgs.splice(
+          this.orgs.findIndex(({ orgId }) => orgId === FAKE_ORG_ID),
+          1,
+        );
+      }
+      return left;
+    }
     return jsonResponse({ detail: 'Not found.' }, 404);
+  }
+
+  /**
+   * Answers one request to the member routes, by the API's rules: only owners
+   * and admins manage members, and only an owner may touch or make an owner.
+   *
+   * @param method - The HTTP method.
+   * @param userId - The member the path names, or empty for the collection.
+   * @param body - The request body.
+   * @returns The response.
+   */
+  private serveMembers(method: string, userId: string, body: RequestInit['body']): Response {
+    if (this.memberFailure !== undefined) {
+      return jsonResponse({ detail: 'The members are unavailable.' }, this.memberFailure);
+    }
+    if (method === 'GET') {
+      return jsonResponse(this.members);
+    }
+    const target = this.members.find((member) => member.user_id === userId);
+    if (target === undefined) {
+      return jsonResponse({ detail: 'No such member in this org.', error_code: 'not_found' }, 404);
+    }
+    const role = method === 'PATCH' ? roleOf(body) : null;
+    if (method === 'PATCH' && role === null) {
+      return jsonResponse({ detail: 'role is required.' }, 422);
+    }
+    const caller = this.members.find((member) => member.user_id === FAKE_USER_ID)?.role;
+    const touchesOwner = target.role === 'owner' || role === 'owner';
+    if (caller !== 'owner' && (caller !== 'admin' || touchesOwner)) {
+      return jsonResponse({ detail: 'Forbidden.', error_code: 'forbidden' }, 403);
+    }
+    return this.replaceMember(userId, role);
+  }
+
+  /**
+   * Changes a member's role or removes them, refusing to leave no owner.
+   *
+   * @param userId - The member's user id.
+   * @param role - The new role, or null to remove them.
+   * @returns The changed member, a 204 for a removal, or the refusal.
+   */
+  private replaceMember(userId: string, role: OrgRole | null): Response {
+    const index = this.members.findIndex((member) => member.user_id === userId);
+    const current = this.members[index];
+    if (current === undefined) {
+      return jsonResponse({ detail: 'No such member in this org.', error_code: 'not_found' }, 404);
+    }
+    const owners = this.members.filter((member) => member.role === 'owner').length;
+    if (current.role === 'owner' && role !== 'owner' && owners === 1) {
+      return jsonResponse({ detail: LAST_OWNER_MESSAGE, error_code: 'last_owner' }, 409);
+    }
+    if (role === null) {
+      this.members.splice(index, 1);
+      return new Response(null, { status: 204 });
+    }
+    const changed: OrgMember = { ...current, role };
+    this.members[index] = changed;
+    this.orgs.forEach((summary, position) => {
+      if (userId === FAKE_USER_ID && summary.orgId === FAKE_ORG_ID) {
+        this.orgs[position] = { ...summary, role };
+      }
+    });
+    return jsonResponse(changed);
   }
 
   /**
@@ -586,6 +702,17 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    */
   seedOrgs(...orgs: OrgSummary[]): this {
     this.orgs.push(...orgs);
+    return this;
+  }
+
+  /**
+   * Adds members to the org the fake serves.
+   *
+   * @param members - The members, oldest first.
+   * @returns This API, for chaining.
+   */
+  seedMembers(...members: OrgMember[]): this {
+    this.members.push(...members);
     return this;
   }
 

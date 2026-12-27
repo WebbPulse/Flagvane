@@ -14,6 +14,13 @@ export const queryKeys = {
    */
   myOrgs: (): QueryKey => ['my-orgs'],
   /**
+   * An org's members.
+   *
+   * @param org - The org id.
+   * @returns The key.
+   */
+  members: (org: string): QueryKey => ['members', org],
+  /**
    * An org's projects.
    *
    * @param org - The org id.
