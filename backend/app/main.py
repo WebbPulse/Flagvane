@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 from webbpulse.billing.stripe import BillingDirectory, BillingService
-from webbpulse.dynamodb import InvalidStartKey, Repository
+from webbpulse.dynamodb import InvalidStartKey
 from webbpulse.http import ErrorSpec, ExceptionMap
 from webbpulse.http import create_app as create_service_app
 from webbpulse.identity import DeviceGrantStores
@@ -34,6 +34,7 @@ from app.routes import CLAIMS_STATE, SDK_KEYS_STATE, STORE_STATE, build_claims_d
 from app.sdk_keys import SdkKeyService
 from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
 from app.store import AlreadyExistsError, ArchivedError, FlagStore, NotFoundError, VersionConflictError
+from app.tables import physical_repository
 from app.write_guard import management_context_dependency
 
 API_VERSION = "1.0.0"
@@ -101,9 +102,9 @@ def create_app(  # noqa: PLR0913, PLR0917
         pydantic.ValidationError: When identity is enabled and the ``IDENTITY_*`` environment is incomplete.
     """
     settings = get_settings()
-    flags = Repository(settings.flags_table)
+    flags = physical_repository(settings.flags_table)
     resolved_store = store or FlagStore(OrgScopedRepository(flags))
-    resolved_directory = directory or DynamoOrgDirectory(Repository(settings.directory_table), flags)
+    resolved_directory = directory or DynamoOrgDirectory(physical_repository(settings.directory_table), flags)
     application = create_service_app(
         [],
         title="Flagvane API",
@@ -120,7 +121,7 @@ def create_app(  # noqa: PLR0913, PLR0917
         redoc_url=None,
     )
     setattr(application.state, STORE_STATE, resolved_store)
-    resolved_keys = sdk_keys or DynamoApiKeyStore(Repository(settings.sdk_keys_table))
+    resolved_keys = sdk_keys or DynamoApiKeyStore(physical_repository(settings.sdk_keys_table))
     setattr(application.state, SDK_KEYS_STATE, SdkKeyService(resolved_keys, resolved_store))
     setattr(application.state, DIRECTORY_STATE, resolved_directory)
     setattr(application.state, EVALUATOR_STATE, FlagEvaluator(resolved_store))
