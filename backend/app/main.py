@@ -1,4 +1,4 @@
-"""The Flagvane FastAPI application: health, sign-in, org creation, billing, the management API and the SDK routes."""
+"""The Flagvane FastAPI application: health, sign-in, orgs and members, billing, the management and SDK routes."""
 
 from functools import cache
 from typing import Literal
@@ -12,9 +12,9 @@ from webbpulse.http import ErrorSpec, ExceptionMap
 from webbpulse.http import create_app as create_service_app
 from webbpulse.identity import DeviceGrantStores
 from webbpulse.identity.api_keys import ApiKeyStore, DynamoApiKeyStore
-from webbpulse.tenancy.core import SlugUnavailable
+from webbpulse.tenancy.core import Forbidden, LastOwnerError, MembershipConflict, SlugUnavailable
 from webbpulse.tenancy.crypto import TenantKeyring
-from webbpulse.tenancy.fastapi import org_context_dependency
+from webbpulse.tenancy.fastapi import FORBIDDEN_ERROR_CODE, org_context_dependency
 from webbpulse.tenancy.store import DynamoOrgDirectory, OrgScopedRepository
 
 from app.billing import build_billing_router, build_billing_service
@@ -25,6 +25,7 @@ from app.evaluate_routes import evaluate_router
 from app.evaluation import FlagEvaluator
 from app.identity import build_device_grant_stores, build_identity_router
 from app.me_routes import me_router
+from app.member_routes import member_router
 from app.org_deletion import (
     ERASER_STATE,
     KEYRING_STATE,
@@ -52,6 +53,13 @@ EXCEPTIONS: ExceptionMap = {
     ArchivedError: ErrorSpec(409, message="The resource or its parent is archived.", error_code="archived"),
     InvalidStartKey: ErrorSpec(400, message="The cursor is not valid.", error_code="invalid_cursor"),
     SlugUnavailable: ErrorSpec(409, message="That slug is already taken.", error_code="slug_unavailable"),
+    Forbidden: ErrorSpec(403, error_code=FORBIDDEN_ERROR_CODE),
+    LastOwnerError: ErrorSpec(
+        409, message="An org must keep at least one owner; transfer ownership first.", error_code="last_owner"
+    ),
+    MembershipConflict: ErrorSpec(
+        409, message="The org's membership changed concurrently; retry.", error_code="membership_conflict"
+    ),
 }
 """How the store's refusals render."""
 
@@ -159,6 +167,7 @@ def create_app(  # noqa: PLR0913, PLR0917
     application.include_router(router, dependencies=[writable_context])
     application.include_router(build_billing_router(resolved_billing, settings))
     application.include_router(evaluate_router, dependencies=[org_context])
+    application.include_router(member_router, dependencies=[org_context])
     if resolved_keyring is not None:
         deletion_context = Depends(deletion_context_dependency(resolved_directory, claims_dependency=caller_claims))
         application.include_router(org_deletion_router, dependencies=[deletion_context])
