@@ -30,7 +30,6 @@ from pydantic import ValidationError
 from webbpulse.billing.core import Limit, Plan, PlanCatalogue
 from webbpulse.billing.fastapi import BillingUrls, billing_router
 from webbpulse.billing.stripe import BillingDirectory, BillingService, load_billing_stripe_settings
-from webbpulse.dynamodb import Repository
 from webbpulse.integrations.stripe import (
     BillingGateway,
     CheckoutLineItem,
@@ -46,6 +45,7 @@ from webbpulse.tenancy.store import DynamoWebhookEventStore
 
 from app.config import Settings
 from app.routes import caller_claims
+from app.tables import physical_repository
 
 PRODUCT: Final = "flag"
 """The product key Stripe objects carry in ``metadata.product``, as the stripe-billing module tags them."""
@@ -528,7 +528,7 @@ def build_billing_service(settings: Settings, directory: BillingDirectory) -> Bi
         LazyStripeGateway(build_stripe_gateway),
         directory,
         CATALOGUE,
-        events=DynamoWebhookEventStore(Repository(settings.directory_table)),
+        events=DynamoWebhookEventStore(physical_repository(settings.directory_table)),
         audit=LoggedAuditSink(),
     )
 
