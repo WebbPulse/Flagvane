@@ -9,7 +9,7 @@ import { Button, Field, Input } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 
-import { SIGN_IN_PATH } from '../routes';
+import { PRIVACY_PATH, SIGN_IN_PATH, TERMS_PATH } from '../routes';
 import { ErrorList } from './ErrorList';
 import { ResendVerificationForm } from './ResendVerificationForm';
 
@@ -133,6 +133,10 @@ export function RegisterPage() {
             />
           )}
         </Field>
+        <p>
+          By creating an account you agree to the <Link to={TERMS_PATH}>Terms of Service</Link> and
+          acknowledge the <Link to={PRIVACY_PATH}>Privacy Policy</Link>.
+        </p>
         <Button type="submit" loading={isBusy || submitting}>
           Create account
         </Button>
