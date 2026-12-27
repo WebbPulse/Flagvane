@@ -1,13 +1,20 @@
 /**
  * The typed client of the Flagvane management API: the signed-in user's orgs,
  * and the projects, environments, flags and per-environment flag configuration
- * under `/v1/orgs/{org}`. Billing goes through `@webbpulse/billing` on the
- * same HTTP client.
+ * under `/v1/orgs/{org}`, the environments' SDK keys, management evaluation
+ * and org deletion. Billing goes through `@webbpulse/billing` on the same HTTP
+ * client.
  */
 
 import type { ApiClient, QueryParams } from '@webbpulse/api-client';
 import type { PageFetcher } from '@webbpulse/api-client/react';
-import { parseOrgSummary, type OrgSummary } from '@webbpulse/tenancy';
+import {
+  parseOrgDeletionReceipt,
+  parseOrgSummary,
+  TenancyResponseError,
+  type OrgDeletionReceipt,
+  type OrgSummary,
+} from '@webbpulse/tenancy';
 import type { z } from 'zod';
 
 import {
@@ -15,20 +22,29 @@ import {
   environmentSchema,
   flagEnvironmentSchema,
   flagPageSchema,
+  evaluationSchema,
   flagSchema,
+  mintedSdkKeySchema,
   projectPageSchema,
   projectSchema,
+  sdkKeyPageSchema,
+  sdkKeySchema,
   type Environment,
+  type Evaluation,
+  type EvaluationRequest,
   type Flag,
   type FlagCreate,
   type FlagEnvironment,
   type FlagEnvironmentUpdate,
   type FlagUpdate,
+  type MintedSdkKey,
   type OrgCreate,
   type Page,
   type Project,
   type ResourceCreate,
   type ResourceUpdate,
+  type SdkKey,
+  type SdkKeyCreate,
 } from './schemas';
 
 /** The paging options of a list call. */
@@ -42,6 +58,9 @@ export interface ListOptions {
   /** Aborts the request. */
   signal?: AbortSignal;
 }
+
+/** The paging options of the SDK key list, which has no archived filter. */
+export type SdkKeyListOptions = Omit<ListOptions, 'includeArchived'>;
 
 /** Options of a single read. */
 export interface ReadOptions {
@@ -123,6 +142,34 @@ export interface FlagvaneApi {
     environment: string,
     body: FlagEnvironmentUpdate,
   ): Promise<FlagEnvironment>;
+  /**
+   * Mints a server or client SDK key for a live environment. The answer is the
+   * only time the secret is ever shown, so it comes back apart from the key.
+   */
+  mintSdkKey(
+    org: string,
+    project: string,
+    environment: string,
+    body: SdkKeyCreate,
+  ): Promise<MintedSdkKey>;
+  /** Lists one page of an environment's SDK keys, revoked ones included, without secrets. */
+  listSdkKeys(
+    org: string,
+    project: string,
+    environment: string,
+    options?: SdkKeyListOptions,
+  ): Promise<Page<SdkKey>>;
+  /** Revokes an SDK key at once; revoking a revoked key changes nothing. */
+  revokeSdkKey(org: string, project: string, environment: string, keyId: string): Promise<SdkKey>;
+  /** Evaluates one flag for one context in an environment, as a signed-in org member. */
+  evaluate(
+    org: string,
+    project: string,
+    environment: string,
+    body: EvaluationRequest,
+  ): Promise<Evaluation>;
+  /** Deletes an org: shreds its key, marks it deleted and erases its data. Owners only. */
+  deleteOrg(org: string): Promise<OrgDeletionReceipt>;
 }
 
 /**
@@ -203,6 +250,26 @@ function parse<T extends z.ZodType>(schema: T, path: string, body: unknown): z.i
 }
 
 /**
+ * Parses an org deletion receipt with the shared tenancy contract, reporting a
+ * mismatch as the console's own shape error.
+ *
+ * @param path - The request path, for the error.
+ * @param body - The response body.
+ * @returns The receipt.
+ * @throws {@link ApiResponseShapeError} When the body breaks the contract.
+ */
+function parseDeletionReceipt(path: string, body: unknown): OrgDeletionReceipt {
+  try {
+    return parseOrgDeletionReceipt(body);
+  } catch (error) {
+    if (error instanceof TenancyResponseError) {
+      throw new ApiResponseShapeError(path, error.message);
+    }
+    throw error;
+  }
+}
+
+/**
  * Builds the management API client over a configured {@link ApiClient}.
  *
  * @param client - The HTTP client, carrying the base URL and the token provider.
@@ -235,6 +302,8 @@ export function createFlagvaneApi(client: ApiClient): FlagvaneApi {
   };
   const list = <T extends z.ZodType>(schema: T, path: string, options: ListOptions = {}) =>
     read(schema, path, { query: listQuery(options), signal: options.signal });
+  const sdkKeysPath = (org: string, project: string, environment: string, ...rest: string[]) =>
+    orgPath(org, 'projects', project, 'environments', environment, 'sdk-keys', ...rest);
 
   return {
     http: client,
@@ -310,6 +379,27 @@ export function createFlagvaneApi(client: ApiClient): FlagvaneApi {
         orgPath(org, 'projects', project, 'flags', flag, 'environments', environment),
         body,
       ),
+    mintSdkKey: (org, project, environment, body) =>
+      write('post', mintedSdkKeySchema, sdkKeysPath(org, project, environment), body),
+    listSdkKeys: (org, project, environment, options) =>
+      list(sdkKeyPageSchema, sdkKeysPath(org, project, environment), options),
+    revokeSdkKey: async (org, project, environment, keyId) => {
+      const path = sdkKeysPath(org, project, environment, keyId, 'revoke');
+      const response = await client.post(path);
+      return parse(sdkKeySchema, path, response.data);
+    },
+    evaluate: (org, project, environment, body) =>
+      write(
+        'post',
+        evaluationSchema,
+        orgPath(org, 'projects', project, 'environments', environment, 'evaluate'),
+        body,
+      ),
+    deleteOrg: async (org) => {
+      const path = orgPath(org);
+      const response = await client.delete(path);
+      return parseDeletionReceipt(path, response.data);
+    },
   };
 }
 

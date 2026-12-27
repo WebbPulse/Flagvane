@@ -1,16 +1,33 @@
 /**
  * An in-memory management API for component tests: it keeps the signed-in
  * user's orgs, projects, environments, flags, per-environment
- * configuration and billing, and enforces the version checks the real API does.
+ * configuration, SDK keys and billing, and enforces the version checks the real
+ * API does.
  * Its HTTP client serves the org list and billing routes the shared packages call.
  */
 
 import { ApiError, createApiClient, type ApiClient } from '@webbpulse/api-client';
 import type { BillingSummary, PlanView } from '@webbpulse/billing';
-import { parseOrgId, type OrgRole, type OrgSummary } from '@webbpulse/tenancy';
+import {
+  parseOrgId,
+  type OrgDeletionReceipt,
+  type OrgRole,
+  type OrgSummary,
+} from '@webbpulse/tenancy';
 
 import type { FlagvaneApi, ListOptions } from '../api/flagvane';
-import type { Environment, Flag, FlagEnvironment, Page, Project, Targeting } from '../api/schemas';
+import type {
+  Environment,
+  Evaluation,
+  Flag,
+  FlagEnvironment,
+  MintedSdkKey,
+  Page,
+  Project,
+  SdkKey,
+  SdkKeyKind,
+  Targeting,
+} from '../api/schemas';
 
 /** The timestamp every fake record carries. */
 const NOW = '2026-12-09T12:00:00Z';
@@ -100,6 +117,21 @@ function billingLapsed(): ApiError {
     url: 'fake',
     method: 'POST',
   });
+}
+
+/**
+ * Runs a synchronous fake call as the real client would answer it: a thrown
+ * error becomes a rejection.
+ *
+ * @param run - The call.
+ * @returns Its result, or a rejection with what it threw.
+ */
+function answer<T>(run: () => T): Promise<T> {
+  try {
+    return Promise.resolve(run());
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
 }
 
 /** The origin the fake HTTP client answers on. */
@@ -277,6 +309,51 @@ export function fakeOrg(orgId: string, name: string, role: OrgRole = 'owner'): O
   };
 }
 
+/** The placeholder secret the fake mints for a server key; never a real key. */
+export const FAKE_SERVER_SDK_SECRET = 'fv_srv_EXAMPLE';
+
+/** The placeholder secret the fake mints for a client key; never a real key. */
+export const FAKE_CLIENT_SDK_SECRET = 'fv_cli_EXAMPLE';
+
+/** The placeholder secret of each kind of key. */
+const FAKE_SDK_SECRETS: Record<SdkKeyKind, string> = {
+  server: FAKE_SERVER_SDK_SECRET,
+  client: FAKE_CLIENT_SDK_SECRET,
+};
+
+/**
+ * Builds an SDK key record as the list route answers it, without a secret.
+ *
+ * @param project - The project key.
+ * @param environment - The environment key.
+ * @param id - The key's 32 hex digit id.
+ * @param kind - Whether it is a server or a client key.
+ * @param name - Its label.
+ * @returns The SDK key.
+ */
+export function fakeSdkKey(
+  project: string,
+  environment: string,
+  id: string,
+  kind: SdkKeyKind = 'server',
+  name = 'Backend',
+): SdkKey {
+  return {
+    id,
+    kind,
+    name,
+    prefix: FAKE_SDK_SECRETS[kind].slice(0, 7),
+    project_key: project,
+    environment_key: environment,
+    created_at: NOW,
+    created_by: 'user-1',
+    revoked_at: null,
+  };
+}
+
+/** The deletion receipt times the fake answers with. */
+const FAKE_UNRECOVERABLE_BY = '2027-01-08T12:00:00Z';
+
 /** Targeting that serves the default on variation to everyone. */
 export const DEFAULT_TARGETING: Targeting = {
   off_variation: null,
@@ -367,6 +444,12 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   orgListPending = false;
   /** Whether the org's subscription lapsed, so flag writes answer 402 `billing_lapsed`. */
   lapsed = false;
+  /** SDK keys by `project/environment/id`, in minting order, never with a secret. */
+  readonly sdkKeys = new Map<string, SdkKey>();
+  /** The orgs deleted, in order. */
+  readonly deletedOrgs: string[] = [];
+  /** The answer `evaluate` gives, or undefined to serve the flag's default on variation. */
+  evaluation: Evaluation | undefined = undefined;
   /** The HTTP client, answering the org list and billing routes from this fake. */
   readonly http: ApiClient = createApiClient({
     baseUrl: FAKE_HTTP_ORIGIN,
@@ -812,5 +895,118 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     };
     this.configs.set(`${project}/${flag}/${environment}`, next);
     return next;
+  };
+
+  /**
+   * Mints an SDK key for a live environment, answering a placeholder secret.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param environment - The environment key.
+   * @param body - The key's kind and name.
+   * @returns The minted key and its placeholder secret.
+   */
+  mintSdkKey: FlagvaneApi['mintSdkKey'] = (_org, project, environment, body) =>
+    answer(() => {
+      if (this.lapsed) {
+        throw billingLapsed();
+      }
+      this.found(this.environments, `${project}/${environment}`);
+      const id = (this.sdkKeys.size + 1).toString(16).padStart(32, '0');
+      const sdkKey = fakeSdkKey(project, environment, id, body.kind, body.name);
+      this.sdkKeys.set(`${project}/${environment}/${id}`, sdkKey);
+      const minted: MintedSdkKey = { sdk_key: sdkKey, secret: FAKE_SDK_SECRETS[body.kind] };
+      return minted;
+    });
+
+  /**
+   * Lists one page of an environment's SDK keys, revoked ones included.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param environment - The environment key.
+   * @param options - The paging options.
+   * @returns The page.
+   */
+  listSdkKeys: FlagvaneApi['listSdkKeys'] = (_org, project, environment, options) =>
+    Promise.resolve(
+      page(
+        [...this.sdkKeys.values()].filter(
+          (key) => key.project_key === project && key.environment_key === environment,
+        ),
+        this.pageSize,
+        options?.cursor,
+      ),
+    );
+
+  /**
+   * Revokes an SDK key; revoking a revoked key keeps its first revocation time.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param environment - The environment key.
+   * @param keyId - The key's id.
+   * @returns The key as it now stands.
+   */
+  revokeSdkKey: FlagvaneApi['revokeSdkKey'] = (_org, project, environment, keyId) =>
+    answer(() => {
+      const storageKey = `${project}/${environment}/${keyId}`;
+      const current = this.found(this.sdkKeys, storageKey);
+      const revoked: SdkKey = { ...current, revoked_at: current.revoked_at ?? NOW };
+      this.sdkKeys.set(storageKey, revoked);
+      return revoked;
+    });
+
+  /**
+   * Evaluates a flag: answers {@link FakeFlagvaneApi.evaluation} when set, or
+   * the flag's default on variation as a static result.
+   *
+   * @param _org - The org id; the fake holds one org.
+   * @param project - The project key.
+   * @param environment - The environment key.
+   * @param body - The flag key and the context.
+   * @returns The evaluation.
+   */
+  evaluate: FlagvaneApi['evaluate'] = (_org, project, environment, body) =>
+    answer(() => {
+      this.found(this.environments, `${project}/${environment}`);
+      const flag = this.found(this.flags, `${project}/${body.flag_key}`);
+      if (this.evaluation !== undefined) {
+        return this.evaluation;
+      }
+      const index = flag.defaults.on_variation;
+      const result: Evaluation = {
+        flag_key: flag.key,
+        value: flag.variations[index]?.value ?? null,
+        variation_index: index,
+        reason: 'STATIC',
+        rule_id: null,
+        error_code: null,
+        prerequisite_key: null,
+        flag_version: 0,
+      };
+      return result;
+    });
+
+  /**
+   * Deletes an org the signed-in user belongs to and answers its receipt.
+   *
+   * @param org - The org id.
+   * @returns The deletion receipt.
+   */
+  deleteOrg: FlagvaneApi['deleteOrg'] = (org) => {
+    const index = this.orgs.findIndex((summary) => summary.orgId === org);
+    const deleted = this.orgs[index];
+    if (deleted === undefined) {
+      return Promise.reject(notFound(org));
+    }
+    this.orgs.splice(index, 1);
+    this.deletedOrgs.push(org);
+    const receipt: OrgDeletionReceipt = {
+      orgId: deleted.orgId,
+      shreddedAt: NOW,
+      unrecoverableBy: FAKE_UNRECOVERABLE_BY,
+    };
+    return Promise.resolve(receipt);
   };
 }
