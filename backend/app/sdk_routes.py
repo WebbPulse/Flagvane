@@ -124,7 +124,7 @@ async def _verified_caller(
     credentials: HTTPAuthorizationCredentials | None,
     method: str,
 ) -> SdkCaller | None:
-    """Verify the presented SDK key, counting a verified one against its rate limit.
+    """Verify the presented SDK key, counting a verified one against its key and org rate limits.
 
     Args:
         keys: The SDK key service.
@@ -141,7 +141,7 @@ async def _verified_caller(
     principal = await keys.resolve(credentials.credentials)
     if principal is None:
         return None
-    await limits.check_key(credentials.credentials, method)
+    await limits.check_key(credentials.credentials, principal, method)
     org = await directory.get_org(principal.org_id)
     if org is None or not can_in_org(SDK_ROLE, org.status, "data:read"):
         return None
@@ -171,8 +171,8 @@ async def sdk_caller(
         The caller.
 
     Raises:
-        HTTPException: 429 when the client address has spent its failed authentications or the
-            key its quota for the route; 401 when the key is missing, unknown or revoked, its
+        HTTPException: 429 when the client address has spent its failed authentications, or the
+            key or its org its quota for the route; 401 when the key is missing, unknown or revoked, its
             org may no longer read data, or its environment or project is archived or gone.
     """
     limits.guard_address(request)

@@ -1,10 +1,13 @@
 """Rate limits on the SDK routes, so one caller cannot spend the API's budget for every tenant.
 
-Two limits share the ``rate-limits`` table through `webbpulse.ratelimit.TieredRateLimiter`:
+Three limits share the ``rate-limits`` table through `webbpulse.ratelimit.TieredRateLimiter`:
 
 - A verified SDK key is counted per key hash: ``GET /v1/config`` against `CONFIG_QUOTA` and
   ``POST /v1/evaluate`` against `EVALUATE_QUOTA`, so one tenant's busy key never spends
   another's.
+- A verified server key's ``POST /v1/evaluate`` is also counted per org against
+  `ORG_EVALUATE_QUOTA`, across all of the org's server keys, so every org keeps a fair share of
+  the route. A client key may not evaluate, so it never spends its org's share.
 - A failed authentication is counted per client IP, IPv6 grouped by its /64, against
   `FAILED_AUTH_QUOTA`. Once an address is refused, this container refuses it from memory until
   the window ends, before any DynamoDB key lookup. The shared layer has no limiter that counts
@@ -39,6 +42,7 @@ from webbpulse.ratelimit import (
 )
 
 from app.config import Settings
+from app.sdk_keys import SERVER_KIND, SdkPrincipal
 
 SDK_RATE_LIMITS_STATE: Final = "sdk_rate_limits"
 """The `app.state` attribute holding the `SdkRateLimits`."""
@@ -51,6 +55,9 @@ CONFIG_QUOTA: Final = Quota(per_minute=1200)
 
 EVALUATE_QUOTA: Final = Quota(per_minute=1200)
 """Server-side evaluations one SDK key may make a minute: a fifth of the route's gateway throttle."""
+
+ORG_EVALUATE_QUOTA: Final = Quota(per_minute=1800)
+"""Server-side evaluations one org may make a minute across its keys: 30% of the route's gateway throttle."""
 
 FAILED_AUTH_QUOTA: Final = Quota(per_minute=60)
 """Failed SDK authentications one client address may make a minute before it is refused."""
@@ -75,19 +82,24 @@ def _no_subject(_request: Request) -> None:
     """
 
 
-def sdk_tiers(config: Quota = CONFIG_QUOTA, evaluate: Quota = EVALUATE_QUOTA) -> TieredLimits:
-    """The per-key limits of the SDK routes.
+def sdk_tiers(
+    config: Quota = CONFIG_QUOTA, evaluate: Quota = EVALUATE_QUOTA, org_evaluate: Quota = ORG_EVALUATE_QUOTA
+) -> TieredLimits:
+    """The per-key and per-org limits of the SDK routes.
 
     Args:
         config: The per-key quota of ``GET /v1/config``, a read.
         evaluate: The per-key quota of ``POST /v1/evaluate``, a write.
+        org_evaluate: The quota of ``POST /v1/evaluate`` one org's server keys share.
 
     Returns:
-        One plan limiting each key's reads and writes on separate counters.
+        One plan limiting each key's reads and writes on separate counters, and each org's writes.
     """
     return TieredLimits(
         resolver=_no_subject,
-        plans={SDK_PLAN: PlanLimits(token=ScopeLimits(read=config, write=evaluate))},
+        plans={
+            SDK_PLAN: PlanLimits(token=ScopeLimits(read=config, write=evaluate), tenant=ScopeLimits(write=org_evaluate))
+        },
         default_plan=SDK_PLAN,
     )
 
@@ -122,7 +134,7 @@ class _Block:
 
 
 class SdkRateLimits:
-    """The SDK routes' per-key and failed-authentication limits."""
+    """The SDK routes' per-key, per-org and failed-authentication limits."""
 
     def __init__(
         self,
@@ -135,7 +147,7 @@ class SdkRateLimits:
         """Build the limits over one limiter.
 
         Args:
-            limiter: Counts keys and failures in the rate-limits table.
+            limiter: Counts keys, orgs and failures in the rate-limits table.
             enabled: Whether anything is limited; off, every check allows.
             failed_auth: The per-address quota of failed authentications.
             clock: The current epoch time.
@@ -218,19 +230,21 @@ class SdkRateLimits:
             self._blocked.popitem(last=False)
         raise _too_many_requests(decision)
 
-    async def check_key(self, secret: str, method: str) -> None:
-        """Count one request against a verified SDK key.
+    async def check_key(self, secret: str, principal: SdkPrincipal, method: str) -> None:
+        """Count one request against a verified SDK key and, for a server key, its org.
 
         Args:
             secret: The verified key, which is counted by its hash and never stored.
+            principal: What the key authenticates as, which names the org.
             method: The request method, which picks the read or the write quota.
 
         Raises:
-            HTTPException: 429 when the key has spent its quota for the route.
+            HTTPException: 429 when the key or its org has spent its quota for the route.
         """
         if not self._enabled:
             return
-        subject = RateLimitSubject(plan=SDK_PLAN, token=hash_key(secret))
+        tenant = principal.org_id if principal.kind == SERVER_KIND else None
+        subject = RateLimitSubject(plan=SDK_PLAN, tenant=tenant, token=hash_key(secret))
         decision = await asyncio.to_thread(self._limiter.check_subject, subject, method)
         if decision is not None and not decision.allowed:
             raise _too_many_requests(decision)
