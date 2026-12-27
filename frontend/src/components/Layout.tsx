@@ -8,7 +8,7 @@ import { isOrgId } from '@webbpulse/tenancy';
 import { Button } from '@webbpulse/ui';
 import { NavLink, Outlet, useMatch } from 'react-router-dom';
 
-import { billingPath, projectPath } from '../routes';
+import { billingPath, membersPath, projectPath } from '../routes';
 import { Brand } from './Brand';
 import { OrgSwitcher, ProjectSwitcher } from './ScopeSwitcher';
 
@@ -87,6 +87,7 @@ export function Layout() {
               {project === undefined ? null : (
                 <NavLink to={projectPath(org, project)}>Flags</NavLink>
               )}
+              <NavLink to={membersPath(org)}>Members</NavLink>
               <NavLink to={billingPath(org)}>Billing</NavLink>
             </nav>
           ) : null}

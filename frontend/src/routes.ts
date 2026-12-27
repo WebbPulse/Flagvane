@@ -54,6 +54,16 @@ export function billingPath(org: string): string {
 }
 
 /**
+ * The path of an org's members page.
+ *
+ * @param org - The org id.
+ * @returns The path.
+ */
+export function membersPath(org: string): string {
+  return `${orgPath(org)}/members`;
+}
+
+/**
  * The path of a project's flag list.
  *
  * @param org - The org id.

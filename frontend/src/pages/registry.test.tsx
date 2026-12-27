@@ -74,6 +74,7 @@ describe('the page registry', () => {
       '/login',
       '/orgs/:org',
       '/orgs/:org/billing',
+      '/orgs/:org/members',
       '/orgs/:org/projects/:project',
       '/orgs/:org/projects/:project/flags/:flag',
       '/orgs/:org/projects/:project/flags/new',
@@ -154,7 +155,9 @@ describe('the page registry', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Flagvane');
   });
 
-  it('has no navigation links yet', () => {
-    expect(consoleNav('org')).toEqual([]);
+  it('links the org pages that declare navigation', () => {
+    expect(consoleNav('org').map(({ label, pattern }) => [label, pattern])).toEqual([
+      ['Members', '/orgs/:org/members'],
+    ]);
   });
 });

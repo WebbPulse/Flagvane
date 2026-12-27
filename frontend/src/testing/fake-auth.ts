@@ -14,6 +14,9 @@ export const FAKE_EMAIL = 'ada@example.com';
 /** The password of {@link FAKE_EMAIL}. */
 export const FAKE_PASSWORD = 'correct horse battery staple';
 
+/** The user id of {@link FAKE_EMAIL}'s account, the subject of every token the fake issues. */
+export const FAKE_USER_ID = 'user-1';
+
 /** The verification token the fake accepts, once. */
 export const FAKE_VERIFICATION_TOKEN = 'verification-token';
 
@@ -59,6 +62,18 @@ function json(status: number, body: unknown): Response {
     status,
     headers: { 'content-type': 'application/json' },
   });
+}
+
+/**
+ * Builds an unsigned token shaped like the access tokens the identity service
+ * issues, unique per serial number.
+ *
+ * @param serial - The token's serial number.
+ * @returns The token.
+ */
+function fakeAccessToken(serial: number): string {
+  const claims = btoa(JSON.stringify({ sub: FAKE_USER_ID, jti: String(serial) }));
+  return `fake.${claims.replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')}.unsigned`;
 }
 
 /**
@@ -166,7 +181,7 @@ export class FakeIdentity {
     this.issued += 1;
     this.hasSession = true;
     return json(200, {
-      access_token: `token-${String(this.issued)}`,
+      access_token: fakeAccessToken(this.issued),
       token_type: 'Bearer',
       expires_in: TOKEN_LIFETIME_SECONDS,
     });
@@ -218,7 +233,7 @@ export class FakeIdentity {
       return refusal(400, 'INVALID_LINK', FAKE_INVALID_LINK_MESSAGE);
     }
     this.verificationSpent = true;
-    return json(200, { verified: true, user_id: 'user-1' });
+    return json(200, { verified: true, user_id: FAKE_USER_ID });
   }
 
   /**
