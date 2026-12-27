@@ -99,6 +99,66 @@
   overflow: visible;
 }
 
+.fv-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--wp-space-2) var(--wp-space-8);
+  max-width: var(--fv-content-max-width);
+  margin: 0 auto;
+  padding: var(--wp-space-4);
+  border-top: var(--wp-border-width) solid var(--wp-color-border);
+  color: var(--wp-color-muted-foreground);
+  font-size: var(--wp-font-size-xs);
+}
+
+.fv-footer-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wp-space-4);
+}
+
+.fv-legal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wp-space-8);
+  max-width: var(--fv-form-max-width);
+}
+
+.fv-legal-header,
+.fv-legal-section,
+.fv-legal-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wp-space-2);
+}
+
+.fv-legal-date {
+  color: var(--wp-color-muted-foreground);
+  font-size: var(--wp-font-size-xs);
+}
+
+.fv-legal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wp-space-8);
+}
+
+.fv-legal-heading {
+  font-size: var(--fv-font-size-lg);
+}
+
+.fv-legal-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wp-space-2);
+  padding-left: var(--wp-space-4);
+}
+
+.fv-legal-list a {
+  text-decoration: underline;
+}
+
 .fv-project-view {
   display: flex;
   flex-direction: column;

@@ -17,6 +17,12 @@ export const DEVICE_HAND_OFF_PATHS: readonly string[] = [DEVICE_APPROVAL_PATH];
 /** The registration page's path. */
 export const REGISTER_PATH = '/register';
 
+/** The privacy policy's path. */
+export const PRIVACY_PATH = '/privacy';
+
+/** The terms of service's path. */
+export const TERMS_PATH = '/terms';
+
 /** The path an invite email links to, with the invite's token in the fragment. */
 export const INVITES_PATH = '/invites';
 
