@@ -3,7 +3,7 @@
  * joining the org.
  */
 
-import { errorMessage, getErrorCode } from '@webbpulse/api-client';
+import { errorMessage, getErrorCode, type ErrorMessageOptions } from '@webbpulse/api-client';
 import { useMutationWithRefetch } from '@webbpulse/api-client/react';
 import { useAuth } from '@webbpulse/auth/react';
 import type { OrgSummary } from '@webbpulse/tenancy';
@@ -34,15 +34,15 @@ const WRONG_ACCOUNT_CODE = 'invite_wrong_account';
 const NOT_VERIFIED_CODE = 'email_not_verified';
 
 /** What each refusal means to the invitee, by `error_code`. */
-const REFUSALS: Record<string, string> = {
-  invite_not_found:
+const REFUSALS: NonNullable<ErrorMessageOptions['overrides']> = {
+  invite_not_found: () =>
     'This invite is no longer valid. It was already used, withdrawn, or replaced by a newer email. Ask for a new one.',
-  invite_expired: 'This invite has expired. Ask the person who invited you to send it again.',
-  already_member: 'You already belong to this organization.',
-  [WRONG_ACCOUNT_CODE]:
+  invite_expired: () => 'This invite has expired. Ask the person who invited you to send it again.',
+  already_member: () => 'You already belong to this organization.',
+  [WRONG_ACCOUNT_CODE]: () =>
     'This invite was sent to a different email address. Sign in with the address it was sent to.',
-  [NOT_VERIFIED_CODE]: 'Verify your email address, then accept the invite.',
-  seat_limit_reached:
+  [NOT_VERIFIED_CODE]: () => 'Verify your email address, then accept the invite.',
+  seat_limit_reached: () =>
     'The organization’s plan has no free seat. Ask an owner or admin to free a seat or upgrade, then try again.',
 };
 
