@@ -162,7 +162,7 @@ def _resolution(details: EvaluationDetails[U], value: T) -> FlagResolutionDetail
     return FlagResolutionDetails(
         value=value,
         error_code=error_code,
-        error_message=details.error_code,
+        error_message=details.error_message or details.error_code,
         reason=Reason(details.reason),
         variant=None if details.variation_index is None else str(details.variation_index),
         flag_metadata={} if details.rule_id is None else {"rule_id": details.rule_id},

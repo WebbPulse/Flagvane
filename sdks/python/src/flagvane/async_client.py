@@ -52,7 +52,8 @@ class AsyncFlagvaneClient(Evaluator):
             poll_interval: Seconds between the end of one poll and the start of the next.
             request_timeout: Seconds to wait for each request.
             transport: How requests are sent; defaults to ``urllib`` in a worker thread.
-            logger: Where connection problems are reported; defaults to the ``flagvane`` logger.
+            logger: Where connection problems and refused patterns are reported; defaults to the
+                ``flagvane`` logger.
 
         Raises:
             ValueError: When a setting is invalid.

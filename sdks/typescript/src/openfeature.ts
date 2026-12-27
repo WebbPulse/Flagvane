@@ -192,7 +192,7 @@ function resolution<T>(details: EvaluationDetails<unknown>, value: T): Resolutio
   }
   if (details.errorCode !== null) {
     resolved.errorCode = openFeatureErrorCode(details.errorCode);
-    resolved.errorMessage = details.errorCode;
+    resolved.errorMessage = details.errorMessage ?? details.errorCode;
   }
   return resolved;
 }

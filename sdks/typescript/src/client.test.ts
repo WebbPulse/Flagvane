@@ -22,6 +22,21 @@ const EXAMPLES = new URL('../../../spec/snapshot/examples/', import.meta.url);
 const SERVER_SNAPSHOT = readFileSync(new URL('server.json', EXAMPLES), 'utf8');
 const SDK_KEY = 'srv-test-key';
 
+/** What an SDK says when it refuses the pattern in {@link refusing}. */
+const REFUSAL = 'matches pattern "(a+)+" is outside the portable dialect or too slow to search';
+
+/**
+ * Adds a rule holding a refused `matches` pattern to the `banner-text` flag of a snapshot.
+ *
+ * @param snapshot - The snapshot document.
+ * @returns The changed document.
+ */
+function refusing(snapshot: string): string {
+  const rule =
+    '{"id":"slow","variation":1,"clauses":[{"attribute":"email","op":"matches","values":["(a+)+"]}]}';
+  return snapshot.replace('"key": "banner-text",', `"key": "banner-text", "rules": [${rule}],`);
+}
+
 /**
  * A response the test config service sends; `hang` never answers.
  */
@@ -283,6 +298,25 @@ describe('FlagvaneClient over HTTP', () => {
       ruleId: null,
       errorCode,
     });
+  });
+
+  it('reports a refused pattern once and in the details', async () => {
+    service.reply({ status: 200, body: refusing(SERVER_SNAPSHOT) });
+    const flagvane = client();
+    await flagvane.waitUntilReady();
+    const context = { targetingKey: 'user-1', attributes: { email: 'aaa' } };
+    expect(flagvane.stringValue('banner-text', 'none', context)).toBe('none');
+    expect(flagvane.stringValue('banner-text', 'none', context)).toBe('none');
+    expect(flagvane.stringDetails('banner-text', 'none', context)).toMatchObject({
+      value: 'none',
+      reason: 'ERROR',
+      errorCode: 'MALFORMED_FLAG',
+      errorMessage: REFUSAL,
+    });
+    expect(flagvane.stringDetails('no-such-flag', 'none').errorMessage).toBeUndefined();
+    expect(logger.at('warn')).toEqual([
+      `Flagvane served the default for flag "banner-text": ${REFUSAL}`,
+    ]);
   });
 
   it('returns the engine error code for an invalid context', async () => {

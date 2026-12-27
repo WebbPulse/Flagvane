@@ -28,6 +28,7 @@ class EvaluationDetails(Generic[T]):
         reason: The OpenFeature resolution reason.
         rule_id: The id of the matching rule, when a rule decided the result.
         error_code: Why the default was returned, set only when ``reason`` is ``ERROR``.
+        error_message: What to fix, when the error code alone does not say, as for a refused ``matches`` pattern.
     """
 
     flag_key: str
@@ -36,3 +37,4 @@ class EvaluationDetails(Generic[T]):
     reason: Reason
     rule_id: str | None = None
     error_code: ErrorCode | None = None
+    error_message: str | None = None

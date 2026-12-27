@@ -32,6 +32,7 @@ class EvaluationResult:
         rule_id: The id of the matching rule, when a rule decided the result.
         error_code: Why evaluation failed, set only when ``reason`` is ``ERROR``.
         prerequisite_key: The first prerequisite that was not met, when one turned the flag off.
+        error_message: What to fix, when the error code alone does not say, as for a refused ``matches`` pattern.
     """
 
     value: JSONValue
@@ -40,6 +41,7 @@ class EvaluationResult:
     rule_id: str | None = None
     error_code: ErrorCode | None = None
     prerequisite_key: str | None = None
+    error_message: str | None = None
 
 
 class EvaluationError(Exception):
@@ -49,16 +51,19 @@ class EvaluationError(Exception):
 
     Attributes:
         code: The error code reported on the result.
+        message: The error message reported on the result, if any.
     """
 
-    def __init__(self, code: ErrorCode) -> None:
+    def __init__(self, code: ErrorCode, message: str | None = None) -> None:
         """Create the error.
 
         Args:
             code: The error code reported on the result.
+            message: The error message reported on the result, if any.
         """
         super().__init__(code)
         self.code: ErrorCode = code
+        self.message = message
 
 
 def fail(code: ErrorCode) -> NoReturn:

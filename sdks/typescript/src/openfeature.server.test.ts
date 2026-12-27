@@ -33,6 +33,21 @@ function serving(status: number, body = ''): Fetch {
   };
 }
 
+/** What an SDK says when it refuses the pattern in {@link refusing}. */
+const REFUSAL = 'matches pattern "(a+)+" is outside the portable dialect or too slow to search';
+
+/**
+ * Adds a rule holding a refused `matches` pattern to the `banner-text` flag of a snapshot.
+ *
+ * @param snapshot - The snapshot document.
+ * @returns The changed document.
+ */
+function refusing(snapshot: string): string {
+  const rule =
+    '{"id":"slow","variation":1,"clauses":[{"attribute":"email","op":"matches","values":["(a+)+"]}]}';
+  return snapshot.replace('"key": "banner-text",', `"key": "banner-text", "rules": [${rule}],`);
+}
+
 /**
  * Creates a quiet client against an injected fetch.
  *
@@ -106,6 +121,17 @@ describe('FlagvaneServerProvider', () => {
     );
     const details = await OpenFeature.getClient().getBooleanDetails(flagKey, true);
     expect(details).toMatchObject({ value: true, reason: 'ERROR', errorCode });
+  });
+
+  it('names a refused pattern in the error message', async () => {
+    await OpenFeature.setProviderAndWait(
+      new FlagvaneServerProvider(flagvane(serving(200, refusing(SNAPSHOT)))),
+    );
+    const details = await OpenFeature.getClient().getStringDetails('banner-text', 'none', {
+      targetingKey: 'user-1',
+      email: 'aaa',
+    });
+    expect(details).toMatchObject({ value: 'none', reason: 'ERROR', errorMessage: REFUSAL });
   });
 
   it('resolves the object default when the served value is of another kind', async () => {

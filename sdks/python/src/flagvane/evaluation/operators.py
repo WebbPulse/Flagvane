@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Final, TypeAlias, TypeGuard
 
-from flagvane.evaluation.regex import portable_source
+from flagvane.evaluation.regex import MAX_SUBJECT_LENGTH, portable_source
 from flagvane.evaluation.result import EvaluationError
 
 if TYPE_CHECKING:
@@ -272,6 +273,20 @@ def _build_string_test(op: str, values: Sequence[object], code: ErrorCode) -> Ca
     return lambda attribute: isinstance(attribute, str) and any(test(attribute, value) for value in strings)
 
 
+def _refused(pattern: str, code: ErrorCode) -> EvaluationError:
+    """Build the error that names a refused ``matches`` pattern.
+
+    Args:
+        pattern: The pattern as written in the flag.
+        code: The error code to report.
+
+    Returns:
+        The error, whose message is the same in every SDK.
+    """
+    quoted = json.dumps(pattern, ensure_ascii=False).encode("utf-8", "backslashreplace").decode()
+    return EvaluationError(code, f"matches pattern {quoted} is outside the portable dialect or too slow to search")
+
+
 def _compile(pattern: str, code: ErrorCode) -> re.Pattern[str]:
     """Compile a ``matches`` pattern in the portable dialect.
 
@@ -287,11 +302,11 @@ def _compile(pattern: str, code: ErrorCode) -> re.Pattern[str]:
     """
     source = portable_source(pattern)
     if source is None:
-        raise EvaluationError(code)
+        raise _refused(pattern, code)
     try:
         return re.compile(source, re.ASCII | re.DOTALL)
     except re.error as error:
-        raise EvaluationError(code) from error
+        raise _refused(pattern, code) from error
 
 
 def _build_matches(_op: str, values: Sequence[object], code: ErrorCode) -> Callable[[object], bool]:
@@ -303,14 +318,17 @@ def _build_matches(_op: str, values: Sequence[object], code: ErrorCode) -> Calla
         code: The error code for malformed values.
 
     Returns:
-        A predicate true when a string attribute contains a match for any pattern.
+        A predicate true when a string attribute contains a match for any pattern. It is false for an
+        attribute longer than ``MAX_SUBJECT_LENGTH`` code points, which is never searched.
 
     Raises:
         EvaluationError: A pattern is not a string or is outside the portable dialect.
     """
     patterns = [_compile(value, code) for value in _strings(values, code)]
     return lambda attribute: (
-        isinstance(attribute, str) and any(pattern.search(attribute) is not None for pattern in patterns)
+        isinstance(attribute, str)
+        and len(attribute) <= MAX_SUBJECT_LENGTH
+        and any(pattern.search(attribute) is not None for pattern in patterns)
     )
 
 

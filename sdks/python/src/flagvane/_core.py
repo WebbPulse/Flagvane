@@ -71,7 +71,7 @@ class ConfigState:
             sdk_key: The environment's SDK key, sent as a bearer token.
             base_url: The config service's base URL.
             request_timeout: Seconds to wait for each request.
-            logger: Where connection problems are reported.
+            logger: Where connection problems and refused patterns are reported.
         """
         self._url = base_url.rstrip("/") + CONFIG_PATH
         self._sdk_key = sdk_key
@@ -83,6 +83,7 @@ class ConfigState:
         self._snapshot_url: str | None = None
         self._cdn_etag: str | None = None
         self._offline_reported = False
+        self._refusals: set[tuple[str, str]] = set()
 
     @property
     def snapshot(self) -> Snapshot | None:
@@ -229,6 +230,20 @@ class ConfigState:
             self._logger.warning("Flagvane is offline because %s; serving %s until it recovers", cause, serving)
         else:
             self._logger.debug("Flagvane is still offline because %s", cause)
+
+    def report_refusal(self, flag_key: str, message: str) -> None:
+        """Warn that a flag served the caller's default because its config is refused, once for each cause.
+
+        Args:
+            flag_key: The flag key.
+            message: Why the config is refused.
+        """
+        refusal = (flag_key, message)
+        with self._lock:
+            first = refusal not in self._refusals
+            self._refusals.add(refusal)
+        if first:
+            self._logger.warning('Flagvane served the default for flag "%s": %s', flag_key, message)
 
     def _recovered(self) -> None:
         """Log the end of an outage, once."""
@@ -446,7 +461,11 @@ class Evaluator:
             flag, {} if context is None else context, snapshot.segments, snapshot.flags, snapshot.hash_salt
         )
         if result.reason == "ERROR":
-            return EvaluationDetails(flag_key, default, None, "ERROR", error_code=result.error_code)
+            if result.error_message is not None:
+                self._state.report_refusal(flag_key, result.error_message)
+            return EvaluationDetails(
+                flag_key, default, None, "ERROR", error_code=result.error_code, error_message=result.error_message
+            )
         if result.variation_index is None:
             return EvaluationDetails(flag_key, default, None, result.reason, rule_id=result.rule_id)
         value = result.value

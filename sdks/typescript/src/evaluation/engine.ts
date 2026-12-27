@@ -31,7 +31,8 @@ import { EvaluationError, fail, type EvaluationResult, type Reason } from './res
  *
  * The flag and context are validated in full before evaluation. Segments and prerequisite flags
  * are validated when evaluation first reaches them. This never throws: malformed input, cycles
- * and any unexpected failure yield an `ERROR` result carrying an error code.
+ * and any unexpected failure yield an `ERROR` result carrying an error code, with a message naming
+ * any refused `matches` pattern.
  *
  * @param flag - The flag config, shaped like `FlagConfig`.
  * @param context - The evaluation context, shaped like `EvaluationContext`.
@@ -60,13 +61,15 @@ export function evaluate(
       parsedFlag.key,
     ]);
   } catch (error) {
+    const known = error instanceof EvaluationError ? error : null;
     return {
       value: null,
       variation_index: null,
       reason: 'ERROR',
       rule_id: null,
-      error_code: error instanceof EvaluationError ? error.code : 'GENERAL',
+      error_code: known?.code ?? 'GENERAL',
       prerequisite_key: null,
+      ...(known?.detail !== undefined && { error_message: known.detail }),
     };
   }
 }

@@ -39,6 +39,8 @@ export interface EvaluationResult {
   readonly error_code: ErrorCode | null;
   /** The first prerequisite that was not met, when one turned the flag off. */
   readonly prerequisite_key: string | null;
+  /** What to fix, set only when `error_code` alone does not say, as for a refused `matches` pattern. */
+  readonly error_message?: string;
 }
 
 /**
@@ -47,14 +49,18 @@ export interface EvaluationResult {
 export class EvaluationError extends Error {
   /** The error code reported on the result. */
   readonly code: ErrorCode;
+  /** The error message reported on the result, if any. */
+  readonly detail: string | undefined;
 
   /**
    * Creates the error.
    *
    * @param code - The error code reported on the result.
+   * @param detail - The error message reported on the result, if any.
    */
-  constructor(code: ErrorCode) {
+  constructor(code: ErrorCode, detail?: string) {
     super(code);
+    this.detail = detail;
     this.name = 'EvaluationError';
     this.code = code;
   }
