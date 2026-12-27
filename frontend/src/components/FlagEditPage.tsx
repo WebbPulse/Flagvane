@@ -9,7 +9,6 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
-import { forgetPagedList } from '../api/paged-cache';
 import { queryKeys } from '../api/query-keys';
 import { flagSchema, flagUpdateSchema, type Flag, type FlagUpdate } from '../api/schemas';
 import { projectPath, useRouteParam } from '../routes';
@@ -48,9 +47,8 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
     keys,
   );
 
-  /** Drops the flag list's held rows and returns to it. */
+  /** Returns to the project's flag list. */
   const backToList = () => {
-    forgetPagedList(queryKeys.flags(org, project));
     void navigate(projectPath(org, project));
   };
 

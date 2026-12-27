@@ -9,7 +9,6 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
-import { forgetPagedList } from '../api/paged-cache';
 import { queryKeys } from '../api/query-keys';
 import { flagCreateSchema, type FlagCreate } from '../api/schemas';
 import { projectPath, useRouteParam } from '../routes';
@@ -65,7 +64,6 @@ export function FlagCreatePage() {
     setProblems([]);
     create.mutate(parsed.data).then(
       () => {
-        forgetPagedList(queryKeys.flags(org, project));
         void navigate(projectPath(org, project));
       },
       () => undefined,
