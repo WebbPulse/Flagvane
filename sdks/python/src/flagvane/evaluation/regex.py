@@ -5,14 +5,22 @@ that Python ``re`` (with ``re.ASCII | re.DOTALL``) and JavaScript ``RegExp`` (wi
 identically: ``$`` is the end of the string only, ``.`` matches any character, ``\d``, ``\w`` and ``\b`` are
 ASCII-only, and named groups, inline flags, lookbehind, backreferences, ``\s`` and identity escapes of
 non-syntax characters are outside it. The TypeScript SDK's ``regex.ts`` implements the same tokenizer.
+
+The dialect also refuses the shapes that make a backtracking engine run in exponential time: a repeating
+quantifier (anything but ``?``, ``{0,1}`` or ``{1}``) on a group that already holds a quantifier or an
+alternation, such as ``(a+)+``, ``(a|a)*`` or ``(a{1000}){1000}``. With no repeat nested in another, the
+product of nested repeat bounds never exceeds ``MAX_REPEAT``. A pattern longer than ``MAX_PATTERN_LENGTH``
+code points is refused too.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Final
 
 SYNTAX_CHARACTERS: Final = frozenset("^$\\.*+?()[]{}|/")
 MAX_REPEAT: Final = 1000
+MAX_PATTERN_LENGTH: Final = 1024
 
 _CLASS_SHORTHANDS: Final = frozenset("dDwW")
 _BOUNDARIES: Final = frozenset("bB")
@@ -46,6 +54,20 @@ def _is_surrogate(code_point: int) -> bool:
     return _FIRST_SURROGATE <= code_point <= _LAST_SURROGATE
 
 
+@dataclass
+class _Group:
+    """An open group while the tokenizer reads its contents.
+
+    Attributes:
+        lookahead: Whether the group is a lookahead, which no quantifier may follow.
+        complex: Whether the group holds a quantifier or an alternation, so repeating it can backtrack
+            exponentially.
+    """
+
+    lookahead: bool
+    complex: bool = False
+
+
 class _Tokenizer:
     """Reads a pattern token by token and emits the equivalent Python ``re`` source."""
 
@@ -58,6 +80,8 @@ class _Tokenizer:
         self._pattern = pattern
         self._position = 0
         self._output: list[str] = []
+        self._groups: list[_Group] = []
+        self._complex_atom = False
 
     def _peek(self, offset: int = 0) -> str | None:
         """Look ahead without consuming.
@@ -215,6 +239,11 @@ class _Tokenizer:
             return True
         raise _RejectedError
 
+    def _mark_complex(self) -> None:
+        """Record that the innermost open group holds a quantifier or an alternation."""
+        if self._groups:
+            self._groups[-1].complex = True
+
     def _repeat_bound(self) -> int:
         """Consume the decimal digits of a brace quantifier.
 
@@ -232,19 +261,27 @@ class _Tokenizer:
             raise _RejectedError
         return int(digits)
 
-    def _braces(self) -> None:
+    def _braces(self) -> int | None:
         """Read a ``{n}``, ``{n,}`` or ``{n,m}`` quantifier, after its opening brace.
+
+        Returns:
+            The upper bound, or ``None`` when the quantifier has none.
 
         Raises:
             _RejectedError: The quantifier is malformed, out of range or has its bounds reversed.
         """
         low = self._repeat_bound()
+        high: int | None = low
         if self._peek() == ",":
             self._take()
-            if self._peek() != "}" and self._repeat_bound() < low:
-                raise _RejectedError
+            high = None
+            if self._peek() != "}":
+                high = self._repeat_bound()
+                if high < low:
+                    raise _RejectedError
         if self._take() != "}":
             raise _RejectedError
+        return high
 
     def _quantifier(self, char: str) -> None:
         """Read the rest of a quantifier and its optional lazy marker.
@@ -253,19 +290,38 @@ class _Tokenizer:
             char: The quantifier's first character.
 
         Raises:
-            _RejectedError: A brace quantifier is malformed.
+            _RejectedError: A brace quantifier is malformed, or the quantifier repeats a group that holds a
+                quantifier or an alternation.
         """
-        if char == "{":
-            self._braces()
+        high = self._braces() if char == "{" else None if char in "*+" else 1
+        if self._complex_atom and (high is None or high > 1):
+            raise _RejectedError
         if self._peek() == "?":
             self._take()
+        self._mark_complex()
 
-    def _token(self, char: str, groups: list[bool], *, quantifiable: bool) -> bool:
+    def _close_group(self) -> bool:
+        """Close the innermost group, after its closing parenthesis.
+
+        Returns:
+            Whether a quantifier may follow the group.
+
+        Raises:
+            _RejectedError: No group is open.
+        """
+        if not self._groups:
+            raise _RejectedError
+        group = self._groups.pop()
+        if group.complex:
+            self._mark_complex()
+        self._complex_atom = group.complex
+        return not group.lookahead
+
+    def _token(self, char: str, *, quantifiable: bool) -> bool:
         """Read one token outside a character class, after its first character.
 
         Args:
             char: The token's first character.
-            groups: For each open group, whether it is a lookahead; updated in place.
             quantifiable: Whether a quantifier may follow the previous token.
 
         Returns:
@@ -274,25 +330,27 @@ class _Tokenizer:
         Raises:
             _RejectedError: The token is outside the subset.
         """
+        if char == ")":
+            return self._close_group()
+        if char in _QUANTIFIERS or char == "{":
+            if not quantifiable:
+                raise _RejectedError
+            self._quantifier(char)
+            self._complex_atom = False
+            return False
+        self._complex_atom = False
         if char == "\\":
             return self._escape()
         if char == "[":
             self._character_class()
             return True
         if char == "(":
-            groups.append(self._group_opening())
-            return False
-        if char == ")":
-            if not groups:
-                raise _RejectedError
-            return not groups.pop()
-        if char in _QUANTIFIERS or char == "{":
-            if not quantifiable:
-                raise _RejectedError
-            self._quantifier(char)
+            self._groups.append(_Group(lookahead=self._group_opening()))
             return False
         if char in {"]", "}"}:
             raise _RejectedError
+        if char == "|":
+            self._mark_complex()
         return char not in {"|", "^", "$"}
 
     def run(self) -> str:
@@ -304,16 +362,15 @@ class _Tokenizer:
         Raises:
             _RejectedError: The pattern is outside the subset.
         """
-        if any(_is_surrogate(ord(char)) for char in self._pattern):
+        if len(self._pattern) > MAX_PATTERN_LENGTH or any(_is_surrogate(ord(char)) for char in self._pattern):
             raise _RejectedError
-        groups: list[bool] = []
         quantifiable = False
         while self._peek() is not None:
             start = self._position
             char = self._take()
-            quantifiable = self._token(char, groups, quantifiable=quantifiable)
+            quantifiable = self._token(char, quantifiable=quantifiable)
             self._output.append(_PYTHON_END if char == "$" else self._pattern[start : self._position])
-        if groups:
+        if self._groups:
             raise _RejectedError
         return "".join(self._output)
 

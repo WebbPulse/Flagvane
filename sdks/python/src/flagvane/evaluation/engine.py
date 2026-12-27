@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from flagvane.evaluation.bucketing import bucket
+from flagvane.evaluation.hashing import value_digest
 from flagvane.evaluation.model import (
     ContextPart,
     Flag,
@@ -19,7 +20,7 @@ from flagvane.evaluation.operators import is_number
 from flagvane.evaluation.result import EvaluationError, EvaluationResult, fail
 
 if TYPE_CHECKING:
-    from flagvane.evaluation.model import Clause, Prerequisite, Serve
+    from flagvane.evaluation.model import Clause, Prerequisite, Serve, Target
     from flagvane.evaluation.result import Reason
 
 
@@ -28,6 +29,7 @@ def evaluate(
     context: Mapping[str, object],
     segments: Mapping[str, Mapping[str, object]],
     flags_by_key: Mapping[str, Mapping[str, object]],
+    hash_salt: str | None = None,
 ) -> EvaluationResult:
     """Evaluate a flag for a context.
 
@@ -40,18 +42,21 @@ def evaluate(
         context: The evaluation context, shaped like ``EvaluationContext``.
         segments: Segment configs keyed by segment key.
         flags_by_key: Flag configs keyed by flag key, used to resolve prerequisites.
+        hash_salt: The snapshot's ``hash_salt``, which hashed targets and clauses are matched
+            under; a hashed target or clause without one is malformed.
 
     Returns:
         The served value with its variation index, reason and, where applicable, rule id.
     """
     try:
-        parsed_flag = parse_flag(flag)
+        parsed_flag = parse_flag(flag, hash_salt)
         parsed_context = parse_context(context)
         if not isinstance(segments, Mapping):
             fail("MALFORMED_SEGMENT")
         if not isinstance(flags_by_key, Mapping):
             fail("MALFORMED_FLAG")
-        return _Evaluation(parsed_context, segments, flags_by_key).flag(parsed_flag, (parsed_flag.key,))
+        evaluation = _Evaluation(parsed_context, segments, flags_by_key, hash_salt)
+        return evaluation.flag(parsed_flag, (parsed_flag.key,))
     except EvaluationError as error:
         return EvaluationResult(value=None, variation_index=None, reason="ERROR", error_code=error.code)
     except RecursionError:
@@ -66,6 +71,7 @@ class _Evaluation:
         context: Mapping[str, ContextPart],
         segments: Mapping[str, object],
         flags_by_key: Mapping[str, object],
+        hash_salt: str | None,
     ) -> None:
         """Create the evaluation.
 
@@ -73,10 +79,12 @@ class _Evaluation:
             context: The parsed context.
             segments: Raw segments keyed by segment key.
             flags_by_key: Raw flags keyed by flag key.
+            hash_salt: The snapshot's ``hash_salt``, if it has one.
         """
         self._context = context
         self._segments = segments
         self._flags_by_key = flags_by_key
+        self._hash_salt = hash_salt
         self._parsed_segments: dict[str, Segment] = {}
 
     def flag(self, flag: Flag, path: tuple[str, ...]) -> EvaluationResult:
@@ -99,13 +107,29 @@ class _Evaluation:
                 return self._off(flag, prerequisite.key)
         for target in flag.targets:
             part = self._context.get(target.context_kind)
-            if part is not None and part.targeting_key in target.values:
+            if part is not None and self._targeted(part.targeting_key, target):
                 return self._serve_index(flag, target.variation, "TARGETING_MATCH", None)
         for rule in flag.rules:
             if self._all_match(rule.clauses, ()):
                 return self._serve(flag, rule.serve, "TARGETING_MATCH", rule.id)
         static = not (flag.prerequisites or flag.targets or flag.rules)
         return self._serve(flag, flag.fallthrough, "STATIC" if static else "DEFAULT", None)
+
+    def _targeted(self, targeting_key: str | None, target: Target) -> bool:
+        """Report whether a targeting key is in a target list.
+
+        Args:
+            targeting_key: The context part's targeting key.
+            target: The target list, of keys or of their digests.
+
+        Returns:
+            Whether the key, or its digest for a hashed list, is listed.
+        """
+        if targeting_key is None:
+            return False
+        if target.hashed:
+            return value_digest(self._hash_salt or "", targeting_key) in target.values
+        return targeting_key in target.values
 
     def _off(self, flag: Flag, prerequisite_key: str | None) -> EvaluationResult:
         """Serve the off variation.
@@ -146,7 +170,7 @@ class _Evaluation:
         raw = self._flags_by_key.get(prerequisite.key)
         if raw is None:
             return False
-        parsed = parse_flag(raw)
+        parsed = parse_flag(raw, self._hash_salt)
         if not parsed.on:
             return False
         result = self.flag(parsed, (*path, prerequisite.key))
@@ -236,7 +260,7 @@ class _Evaluation:
         raw = self._segments.get(key)
         if raw is None:
             return None
-        segment = parse_segment(raw)
+        segment = parse_segment(raw, self._hash_salt)
         self._parsed_segments[key] = segment
         return segment
 

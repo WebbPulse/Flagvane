@@ -32,7 +32,7 @@ from webbpulse.logging import get_logger
 
 from app.config import get_settings
 from app.models import Flag, FlagEnvironment
-from app.snapshot import SNAPSHOT_VARIANTS, SnapshotVariant, encode_snapshot, environment_snapshot
+from app.snapshot import SNAPSHOT_VARIANTS, SnapshotVariant, client_hash_salt, encode_snapshot, environment_snapshot
 
 SNAPSHOT_PREFIX: Final = "snapshots/v1"
 """The key prefix every snapshot object is written under."""
@@ -302,7 +302,14 @@ def snapshot_objects(
     flags = list(flags)
     objects: list[SnapshotObject] = []
     for variant in SNAPSHOT_VARIANTS:
-        encoded = encode_snapshot(environment_snapshot(project_key, environment_key, flags, variant))
+        snapshot = environment_snapshot(
+            project_key,
+            environment_key,
+            flags,
+            variant,
+            hash_salt=client_hash_salt(org_id, project_key, environment_key),
+        )
+        encoded = encode_snapshot(snapshot)
         prefix = snapshot_prefix(org_id, project_key, environment_key, variant, tokens.for_variant(variant))
         objects.append(
             SnapshotObject(

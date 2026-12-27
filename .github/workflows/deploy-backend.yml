@@ -95,7 +95,8 @@ jobs:
           set -euo pipefail
           FUNCTION="flagvane-${ENVIRONMENT}-api"
           REPORTER="flagvane-${ENVIRONMENT}-usage-reporter"
-          DEPLOY_TARGETS=$(jq -cn --arg fn "$FUNCTION" --arg reporter "$REPORTER" '{($fn): ["live"], ($reporter): ["live"]}')
+          SWEEP="flagvane-${ENVIRONMENT}-erasure-sweep"
+          DEPLOY_TARGETS=$(jq -cn --arg fn "$FUNCTION" --arg reporter "$REPORTER" --arg sweep "$SWEEP" '{($fn): ["live"], ($reporter): ["live"], ($sweep): ["live"]}')
           {
             echo "environment=${ENVIRONMENT}"
             echo "api-function=${FUNCTION}"
@@ -103,7 +104,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Configure AWS credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-west-2

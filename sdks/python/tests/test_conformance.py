@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Final, TypedDict
 import pytest
 
 from flagvane.evaluation import bucket, evaluate
+from flagvane.evaluation.hashing import value_digest
 
 if TYPE_CHECKING:
     from flagvane.evaluation import JSONValue
@@ -33,6 +34,7 @@ class Case(_CaseRequired, total=False):
 
     segments: JSONValue
     flags: JSONValue
+    hash_salt: str
 
 
 class BucketCase(TypedDict):
@@ -44,12 +46,21 @@ class BucketCase(TypedDict):
     bucket: int
 
 
+class DigestCase(TypedDict):
+    """One client snapshot value digest golden value."""
+
+    salt: str
+    value: str | float | bool
+    digest: str
+
+
 class FixtureFile(TypedDict, total=False):
     """A fixture file: either evaluation cases or bucketing golden values."""
 
     description: str
     cases: list[Case]
     buckets: list[BucketCase]
+    digests: list[DigestCase]
 
 
 def _load() -> dict[str, FixtureFile]:
@@ -73,6 +84,12 @@ BUCKETS: Final = [
     pytest.param(entry, id=f"{entry['flag_key']}.{entry['salt']}.{entry['bucket_by_value']}")
     for data in FILES.values()
     for entry in data.get("buckets", [])
+]
+
+DIGESTS: Final = [
+    pytest.param(entry, id=f"{entry['salt']}.{entry['value']!r}")
+    for data in FILES.values()
+    for entry in data.get("digests", [])
 ]
 
 
@@ -106,6 +123,7 @@ def test_engine_conforms(case: Case) -> None:
         case["context"],  # pyright: ignore[reportArgumentType]
         case.get("segments", {}),  # pyright: ignore[reportArgumentType]
         case.get("flags", {}),  # pyright: ignore[reportArgumentType]
+        case.get("hash_salt"),
     )
     assert _canonical(asdict(result)) == _canonical({**RESULT_DEFAULTS, **case["expected"]})
 
@@ -114,3 +132,14 @@ def test_engine_conforms(case: Case) -> None:
 def test_bucketing_matches_golden_values(entry: BucketCase) -> None:
     """The engine's bucket equals the independently computed golden bucket."""
     assert bucket(entry["flag_key"], entry["salt"], entry["bucket_by_value"]) == entry["bucket"]
+
+
+def test_digest_golden_values_are_present() -> None:
+    """The shared fixtures pin client snapshot digests."""
+    assert DIGESTS
+
+
+@pytest.mark.parametrize("entry", DIGESTS)
+def test_value_digests_match_golden_values(entry: DigestCase) -> None:
+    """The engine digests a value exactly as the service does when it renders a client snapshot."""
+    assert value_digest(entry["salt"], entry["value"]) == entry["digest"]

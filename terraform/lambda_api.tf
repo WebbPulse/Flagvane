@@ -59,7 +59,7 @@ locals {
 
 module "lambda_api" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-api"
-  version = "2.95.2"
+  version = "2.97.1"
 
   name = local.prefix
 
@@ -84,6 +84,8 @@ module "lambda_api" {
     FLAGS_TABLE     = module.dynamodb.table_names["flags"]
     DIRECTORY_TABLE = module.dynamodb.table_names["directory"]
     SDK_KEYS_TABLE  = module.dynamodb.table_names["sdk_keys"]
+
+    RATE_LIMITS_TABLE = module.dynamodb.table_names["rate-limits"]
 
     CORS_ALLOW_ORIGINS = join(",", local.console_origins)
 

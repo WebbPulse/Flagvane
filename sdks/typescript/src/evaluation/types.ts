@@ -51,6 +51,8 @@ export interface ClauseConfig {
   context_kind?: string;
   /** Whether a match is inverted. */
   negate?: boolean;
+  /** Whether `values` are digests under the client snapshot's `hash_salt`; `eq` and `in` only. */
+  hashed?: boolean;
 }
 
 /**
@@ -95,6 +97,8 @@ export interface TargetConfig {
   variation: number;
   /** The context kind whose targeting key is checked; defaults to `user`. */
   context_kind?: string;
+  /** Whether `values` are digests under the client snapshot's `hash_salt`. */
+  hashed?: boolean;
 }
 
 /**

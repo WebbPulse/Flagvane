@@ -7,13 +7,14 @@ import logging
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 
 import boto3
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from flagvane import parse_snapshot
+from flagvane.evaluation import SegmentConfig
 from httpx2 import Response
 from jsonschema import Draft202012Validator
 from webbpulse.tenancy.core import OrgId
@@ -32,13 +33,10 @@ from app.publisher import (
     SnapshotTokens,
 )
 from app.sdk_routes import SNAPSHOT_URL_HEADER
-from app.snapshot import encode_snapshot, environment_snapshot
+from app.snapshot import ConfigSnapshot, client_hash_salt, encode_snapshot, environment_snapshot, value_digest
 from app.store import FlagStore
 from tests.conformance import SPEC
 from tests.conftest import OWNER, Tenancy
-
-if TYPE_CHECKING:
-    from flagvane.evaluation import SegmentConfig
 
 type Json = dict[str, Any]
 
@@ -800,22 +798,198 @@ def _configuration(key: str, version: int) -> FlagEnvironment:
     )
 
 
-def test_the_client_snapshot_strips_segment_member_lists() -> None:
-    """A client snapshot keeps a segment's rules but not who is included or excluded."""
-    segment: SegmentConfig = {
+SALT: Final = client_hash_salt("org-1", "web", "production")
+PII: Final = ("ceo@customer.example", "user-vip", "acme-corp", "u-1", "u-2")
+
+
+def _targeted(key: str, *, client_side: bool, targeting: Json) -> tuple[Flag, FlagEnvironment]:
+    """A flag with the given targeting in production.
+
+    Args:
+        key: The flag key.
+        client_side: Whether client keys may read it.
+        targeting: The targeting, as the API accepts it.
+
+    Returns:
+        The flag and its configuration.
+    """
+    configuration = _configuration(key, 1).model_copy(update={"targeting": Targeting.model_validate(targeting)})
+    return _stored_flag(key, client_side=client_side), configuration
+
+
+SEGMENT_RULE: Final[Json] = {
+    "id": "allowlist",
+    "clauses": [{"attribute": "org", "op": "in", "values": ["acme-corp"]}],
+}
+SEGMENTS: Final[list[SegmentConfig]] = [
+    {
         "key": "beta",
         "context_kind": "user",
         "included": ["u-1"],
         "excluded": ["u-2"],
-        "rules": [{"id": "staff", "clauses": [{"attribute": "email", "op": "ends_with", "values": ["@x.io"]}]}],
+        "rules": [{"id": "nested", "clauses": [{"op": "segment_match", "values": ["orgs"]}]}],
+    },
+    {"key": "orgs", "rules": [SEGMENT_RULE]},
+    {"key": "server-only", "rules": [SEGMENT_RULE]},  # pyright: ignore[reportAssignmentType]
+]
+CLIENT_TARGETING: Final[Json] = {
+    "off_variation": 1,
+    "fallthrough": {"variation": 0},
+    "targets": [{"values": ["user-vip"], "variation": 0}],
+    "rules": [
+        {
+            "id": "vip",
+            "clauses": [
+                {"attribute": "email", "op": "in", "values": ["ceo@customer.example", 7, True]},
+                {"attribute": "plan", "op": "eq", "values": ["pro"]},
+                {"attribute": "email", "op": "ends_with", "values": ["@customer.example"]},
+            ],
+            "variation": 0,
+        },
+        {"id": "beta", "clauses": [{"op": "segment_match", "values": ["beta"]}], "variation": 0},
+    ],
+}
+
+
+def _client_and_server() -> tuple[ConfigSnapshot, ConfigSnapshot]:
+    """Render one environment with a client-side and a server-only flag as both variants.
+
+    Returns:
+        The client snapshot and the server snapshot.
+    """
+    flags = [
+        _targeted("banner", client_side=True, targeting=CLIENT_TARGETING),
+        _targeted(
+            "internal",
+            client_side=False,
+            targeting={
+                **TARGETING,
+                "rules": [{"id": "s", "clauses": [{"op": "segment_match", "values": ["server-only"]}], "variation": 0}],
+            },
+        ),
+    ]
+    client = environment_snapshot("web", "production", flags, "client", SEGMENTS, hash_salt=SALT)
+    server = environment_snapshot("web", "production", flags, "server", SEGMENTS)
+    return client, server
+
+
+def test_the_client_snapshot_holds_only_segments_client_side_flags_reach() -> None:
+    """Directly and transitively referenced segments stay, without member lists; the rest go."""
+    client, server = _client_and_server()
+
+    assert sorted(client["segments"]) == ["beta", "orgs"]
+    assert "included" not in client["segments"]["beta"]
+    assert "excluded" not in client["segments"]["beta"]
+    assert sorted(server["segments"]) == ["beta", "orgs", "server-only"]
+    assert server["segments"]["beta"] == SEGMENTS[0]
+
+
+def test_the_client_snapshot_publishes_no_raw_target_or_in_clause_value() -> None:
+    """Targets and eq and in values become digests; no raw identifier survives in the body."""
+    client, _ = _client_and_server()
+    body = encode_snapshot(client).body.decode()
+
+    for value in PII:
+        assert f'"{value}"' not in body
+    assert "ceo@" not in body
+    assert '"pro"' not in body
+    banner = client["flags"]["banner"]
+    assert banner.get("targets") == [{"values": [value_digest(SALT, "user-vip")], "variation": 0, "hashed": True}]
+    clauses = banner.get("rules", [])[0]["clauses"]
+    assert clauses[0] == {
+        "attribute": "email",
+        "op": "in",
+        "values": sorted(str(value_digest(SALT, value)) for value in ("ceo@customer.example", 7, True)),
+        "hashed": True,
     }
+    assert clauses[1]["values"] == [value_digest(SALT, "pro")]
+    assert clauses[2] == {"attribute": "email", "op": "ends_with", "values": ["@customer.example"]}
 
-    client = environment_snapshot("web", "production", [], "client", [segment])
-    server = environment_snapshot("web", "production", [], "server", [segment])
 
-    assert client["segments"] == {"beta": {"key": "beta", "context_kind": "user", "rules": segment["rules"]}}
-    assert server["segments"] == {"beta": segment}
+def test_the_client_snapshot_is_schema_version_2_and_valid() -> None:
+    """The client variant carries its salt at schema version 2; the server variant is unchanged."""
+    client, server = _client_and_server()
+
     VALIDATOR.validate(client)
+    VALIDATOR.validate(server)
+    assert (client["schema_version"], client.get("hash_salt")) == (2, SALT)
+    assert server["schema_version"] == 1
+    assert "hash_salt" not in server
+    assert server["flags"]["banner"].get("targets") == [{"values": ["user-vip"], "variation": 0}]
+    assert sorted(server["flags"]) == ["banner", "internal"]
+
+
+def test_a_client_snapshot_needs_a_hash_salt() -> None:
+    """Rendering a client snapshot without a salt is a programming error, not a leak."""
+    with pytest.raises(ValueError, match="hash salt"):
+        environment_snapshot("web", "production", [], "client")
+
+
+def test_an_unhashable_value_stays_malformed_without_being_published() -> None:
+    """An object in an in clause becomes null, which SDKs refuse just as they refuse the object."""
+    targeting = {
+        **TARGETING,
+        "rules": [
+            {
+                "id": "r",
+                "clauses": [{"attribute": "a", "op": "in", "values": [{"secret": 1}, "x", "x"]}],
+                "variation": 0,
+            },
+            {"id": "e", "clauses": [{"attribute": "a", "op": "eq", "values": ["x", "x"]}], "variation": 0},
+        ],
+    }
+    client = environment_snapshot(
+        "web", "production", [_targeted("f", client_side=True, targeting=targeting)], "client", hash_salt=SALT
+    )
+
+    rules = client["flags"]["f"].get("rules", [])
+    assert rules[0]["clauses"][0]["values"] == [value_digest(SALT, "x"), None]
+    assert rules[1]["clauses"][0]["values"] == [value_digest(SALT, "x")] * 2
+    assert "secret" not in encode_snapshot(client).body.decode()
+
+
+def test_digests_are_type_tagged_and_numbers_compare_by_value() -> None:
+    """Equal numbers share a digest; a string, a boolean and a number never do."""
+    assert value_digest(SALT, 1) == value_digest(SALT, 1.0)
+    assert value_digest(SALT, 0.0) == value_digest(SALT, -0.0)
+    assert len({value_digest(SALT, "1"), value_digest(SALT, 1), value_digest(SALT, value=True)}) == 3
+    assert value_digest(SALT, {"a": 1}) is None
+    assert value_digest(SALT, float("inf")) is None
+
+
+def test_digests_match_the_sdk_golden_values() -> None:
+    """The backend digests exactly as both SDKs do, pinned by the values in spec/conformance."""
+    golden = json.loads((SPEC / "conformance" / "hashed.json").read_text(encoding="utf-8"))["digests"]
+    for entry in golden:
+        assert value_digest(entry["salt"], entry["value"]) == entry["digest"], entry
+
+
+def test_the_hash_salt_differs_per_environment_and_is_stable() -> None:
+    """Each environment has its own salt, and rendering again gives the same one."""
+    assert client_hash_salt("org-1", "web", "production") == SALT
+    assert client_hash_salt("org-1", "web", "staging") != SALT
+    assert client_hash_salt("org-2", "web", "production") != SALT
+
+
+def test_a_client_key_reads_hashed_targets_over_the_api(project: Project, sdk: TestClient) -> None:
+    """The served client snapshot holds the digest of a targeted key, never the key."""
+    project.flag("banner", client_side=True)
+    path = f"{project.path}/flags/banner/environments/production"
+    version = project.owner.get(path).json()["version"]
+    targeting = {**TARGETING, "targets": [{"values": ["ceo@customer.example"], "variation": 0}]}
+    saved = project.owner.put(path, json={"version": version, "on": True, "targeting": targeting})
+    assert saved.status_code == HTTPStatus.OK, saved.text
+
+    client = sdk.get(CONFIG, headers=_bearer(project.key("client")))
+    server = sdk.get(CONFIG, headers=_bearer(project.key("server")))
+
+    assert "ceo@customer.example" not in client.text
+    assert "ceo@customer.example" in server.text
+    document = client.json()
+    VALIDATOR.validate(document)
+    assert document["flags"]["banner"]["targets"][0]["values"] == [
+        value_digest(document["hash_salt"], "ceo@customer.example")
+    ]
 
 
 def test_the_snapshot_version_sums_every_flag_version_archived_ones_included() -> None:

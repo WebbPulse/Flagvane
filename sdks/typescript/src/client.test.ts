@@ -421,8 +421,8 @@ describe('FlagvaneClient over HTTP', () => {
     ],
     [
       'an unknown schema version',
-      { status: 200, body: '{"schema_version": 2}' },
-      'the config snapshot is invalid: unsupported schema_version 2; this SDK reads 1',
+      { status: 200, body: '{"schema_version": 3}' },
+      'the config snapshot is invalid: unsupported schema_version 3; this SDK reads 1 to 2',
     ],
   ])('serves defaults after %s', async (_name, reply: Reply, cause) => {
     service.reply(reply);
@@ -437,7 +437,7 @@ describe('FlagvaneClient over HTTP', () => {
   it('keeps the last good snapshot when a later one is invalid', async () => {
     service.reply(
       { status: 200, body: SERVER_SNAPSHOT, etag: '"v42"' },
-      { status: 200, body: '{"schema_version": 2}', etag: '"v2"' },
+      { status: 200, body: '{"schema_version": 3}', etag: '"v2"' },
     );
     const flagvane = client({ pollIntervalMs: 10 });
     await until(() => logger.at('warn').length === 1);
@@ -689,5 +689,50 @@ describe('FlagvaneClient settings', () => {
           ...overrides,
         }),
     ).toThrow(error);
+  });
+});
+
+describe('FlagvaneClient base URL', () => {
+  /**
+   * Starts a client and returns the URL of its first config request.
+   *
+   * @param baseUrl - The base URL to configure.
+   * @returns The URL the client fetched.
+   */
+  async function firstRequestUrl(baseUrl: string): Promise<string> {
+    const urls: string[] = [];
+    const fetch: Fetch = (url) => {
+      urls.push(url);
+      return Promise.reject(new TypeError('fetch failed'));
+    };
+    const flagvane = new FlagvaneClient({
+      sdkKey: SDK_KEY,
+      baseUrl,
+      fetch,
+      logger: new RecordingLogger(),
+    });
+    await flagvane.close();
+    expect(urls).toHaveLength(1);
+    return urls[0] ?? '';
+  }
+
+  it('trims trailing slashes from the base URL', async () => {
+    expect(await firstRequestUrl('https://config.test///')).toBe('https://config.test/v1/config');
+  });
+
+  it('keeps a base URL that has no trailing slash', async () => {
+    expect(await firstRequestUrl('https://config.test/flags')).toBe(
+      'https://config.test/flags/v1/config',
+    );
+  });
+
+  it('handles a very long run of slashes quickly', async () => {
+    const slashes = '/'.repeat(100_000);
+    const started = performance.now();
+    const inner = await firstRequestUrl(`https://config.test${slashes}flags`);
+    const trailing = await firstRequestUrl(`https://config.test${slashes}`);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(inner).toBe(`https://config.test${slashes}flags/v1/config`);
+    expect(trailing).toBe('https://config.test/v1/config');
   });
 });

@@ -442,7 +442,9 @@ class Evaluator:
         flag = snapshot.flags.get(flag_key)
         if flag is None:
             return EvaluationDetails(flag_key, default, None, "ERROR", error_code="FLAG_NOT_FOUND")
-        result = evaluate(flag, {} if context is None else context, snapshot.segments, snapshot.flags)
+        result = evaluate(
+            flag, {} if context is None else context, snapshot.segments, snapshot.flags, snapshot.hash_salt
+        )
         if result.reason == "ERROR":
             return EvaluationDetails(flag_key, default, None, "ERROR", error_code=result.error_code)
         if result.variation_index is None:

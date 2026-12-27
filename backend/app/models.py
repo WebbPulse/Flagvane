@@ -12,11 +12,21 @@ from datetime import datetime
 from typing import Annotated, Final, Literal, Self
 
 from flagvane.evaluation import ErrorCode, Reason
-from flagvane.evaluation.regex import portable_source
 from flagvane.evaluation.types import Operator
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StringConstraints,
+    model_validator,
+)
 from pydantic.config import JsonDict
 from pydantic.json_schema import SkipJsonSchema
+
+from app.matching import MAX_PATTERN_LENGTH, is_bounded_pattern
 
 KEY_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 """A project, environment or flag key: 1 to 128 letters, digits, dots, underscores and hyphens.
@@ -399,8 +409,12 @@ class Clause(_Body):
         if self.op != "matches":
             return self
         for index, value in enumerate(self.values):
-            if not isinstance(value, str) or portable_source(value) is None:
-                msg = f"values.{index}: a matches pattern must be a string in the portable regex dialect."
+            if not isinstance(value, str) or not is_bounded_pattern(value):
+                msg = (
+                    f"values.{index}: a matches pattern must be a string in the portable regex dialect, "
+                    f"at most {MAX_PATTERN_LENGTH} characters, with no repeated group that holds a "
+                    "quantifier or an alternation."
+                )
                 raise ValueError(msg)
         return self
 
@@ -751,6 +765,50 @@ class SdkKeyPage(BaseModel):
 MAX_CONTEXT_ATTRIBUTES: Final = 200
 """The most top-level attributes an evaluation context may carry."""
 
+MAX_CONTEXT_STRING_BYTES: Final = 1024
+"""The most UTF-8 bytes any string in an evaluation context, key or value, may hold."""
+
+
+def _oversized_string(value: JsonValue) -> bool:
+    """Report whether a JSON value holds a string, key or value, over the context cap.
+
+    Args:
+        value: The JSON value.
+
+    Returns:
+        Whether any string in it is longer than ``MAX_CONTEXT_STRING_BYTES`` in UTF-8.
+    """
+    pending: list[JsonValue] = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, str):
+            if len(current.encode()) > MAX_CONTEXT_STRING_BYTES:
+                return True
+        elif isinstance(current, list):
+            pending.extend(current)
+        elif isinstance(current, dict):
+            pending.extend(current.keys())
+            pending.extend(current.values())
+    return False
+
+
+def _cap_context_strings(context: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    """Refuse an evaluation context that carries an oversized string.
+
+    Args:
+        context: The evaluation context.
+
+    Returns:
+        The context, unchanged.
+
+    Raises:
+        ValueError: When a string in the context is over ``MAX_CONTEXT_STRING_BYTES``.
+    """
+    if _oversized_string(context):
+        msg = f"Every string in an evaluation context must be at most {MAX_CONTEXT_STRING_BYTES} bytes."
+        raise ValueError(msg)
+    return context
+
 
 class EvaluationRequest(_Body):
     """A request to evaluate one flag for one context in the SDK key's environment.
@@ -758,11 +816,16 @@ class EvaluationRequest(_Body):
     Attributes:
         flag_key: The flag to evaluate.
         context: The evaluation context, shaped like the SDKs' ``EvaluationContext``. The
-            engine validates it, so a malformed context yields an ``ERROR`` result, not a 422.
+            engine validates it, so a malformed context yields an ``ERROR`` result, not a 422,
+            but a string over ``MAX_CONTEXT_STRING_BYTES`` is refused with a 422.
     """
 
     flag_key: ResourceKey
-    context: Annotated[dict[str, JsonValue], Field(max_length=MAX_CONTEXT_ATTRIBUTES)]
+    context: Annotated[
+        dict[str, JsonValue],
+        Field(max_length=MAX_CONTEXT_ATTRIBUTES),
+        AfterValidator(_cap_context_strings),
+    ]
 
 
 class Evaluation(BaseModel):

@@ -5,6 +5,7 @@
  */
 
 import { BUCKET_COUNT } from './bucketing.js';
+import { isDigest, valueDigest } from './hashing.js';
 import { buildPredicate, isNumber, type Predicate } from './operators.js';
 import { EvaluationError, type ErrorCode } from './result.js';
 import type { JSONValue } from './types.js';
@@ -13,6 +14,7 @@ const DEFAULT_CONTEXT_KIND = 'user';
 const TARGETING_KEY_ATTRIBUTE = 'key';
 const MULTI_KIND = 'multi';
 const SEGMENT_MATCH = 'segment_match';
+const HASHABLE_OPS: ReadonlySet<string> = new Set(['eq', 'in']);
 
 /**
  * A JSON object with string keys, as untrusted input arrives.
@@ -70,8 +72,10 @@ export interface Clause {
 export interface Target {
   /** The context kind whose targeting key is checked. */
   readonly contextKind: string;
-  /** The targeting keys served this variation. */
+  /** The targeting keys served this variation, or their digests when `hashed`. */
   readonly values: ReadonlySet<string>;
+  /** Whether `values` holds digests under the snapshot's `hash_salt`. */
+  readonly hashed: boolean;
   /** The variation index served. */
   readonly variation: number;
 }
@@ -427,18 +431,66 @@ function parseServe(fields: Fields, variationCount: number): Serve {
 }
 
 /**
+ * Reads a hashed list of digests, which needs the snapshot's salt to be matched.
+ *
+ * @param fields - The target or clause.
+ * @param hashSalt - The snapshot's `hash_salt`, if it has one.
+ * @returns The digests.
+ */
+function parseDigests(fields: Fields, hashSalt: string | null): ReadonlySet<string> {
+  const values = fields.items('values', true);
+  if (hashSalt === null) {
+    return fields.fail();
+  }
+  return new Set(values.map((item) => (isDigest(item) ? item : fields.fail())));
+}
+
+/**
+ * Builds the predicate of a hashed `eq` or `in` clause.
+ *
+ * @param op - The operator.
+ * @param fields - The clause.
+ * @param hashSalt - The snapshot's `hash_salt`, if it has one.
+ * @returns A predicate true when the attribute's digest is one of the clause's digests.
+ */
+function hashedPredicate(op: string, fields: Fields, hashSalt: string | null): Predicate {
+  if (!HASHABLE_OPS.has(op)) {
+    return fields.fail();
+  }
+  const digests = parseDigests(fields, hashSalt);
+  if (op === 'eq' && fields.items('values').length !== 1) {
+    return fields.fail();
+  }
+  const salt = hashSalt ?? '';
+  return (attribute) => {
+    const digest = valueDigest(salt, attribute);
+    return digest !== null && digests.has(digest);
+  };
+}
+
+/**
  * Parses a clause and compiles its predicate.
  *
  * @param value - The raw clause.
  * @param code - The error code for malformed input.
+ * @param hashSalt - The snapshot's `hash_salt`, which hashed clauses need.
  * @returns The clause.
  */
-function parseClause(value: unknown, code: ErrorCode): Clause {
+function parseClause(value: unknown, code: ErrorCode, hashSalt: string | null): Clause {
   const fields = new Fields(value, code);
   const op = fields.string('op');
   const values = fields.items('values', true);
   const contextKind = fields.string('context_kind', DEFAULT_CONTEXT_KIND);
   const negate = fields.boolean('negate', false);
+  if (fields.boolean('hashed', false)) {
+    return {
+      contextKind,
+      attribute: fields.string('attribute'),
+      negate,
+      segmentKeys: [],
+      predicate: hashedPredicate(op, fields, hashSalt),
+    };
+  }
   if (op === SEGMENT_MATCH) {
     return {
       contextKind,
@@ -461,10 +513,11 @@ function parseClause(value: unknown, code: ErrorCode): Clause {
  * Parses a rule's required clause list.
  *
  * @param fields - The rule.
+ * @param hashSalt - The snapshot's `hash_salt`, if it has one.
  * @returns The clauses.
  */
-function parseClauses(fields: Fields): Clause[] {
-  return fields.items('clauses', true).map((item) => parseClause(item, fields.code));
+function parseClauses(fields: Fields, hashSalt: string | null): Clause[] {
+  return fields.items('clauses', true).map((item) => parseClause(item, fields.code, hashSalt));
 }
 
 /**
@@ -483,10 +536,11 @@ function requireUniqueIds(ids: readonly string[], fields: Fields): void {
  * Validates a flag config in full.
  *
  * @param value - The raw flag config.
+ * @param hashSalt - The snapshot's `hash_salt`, which hashed targets and clauses need.
  * @returns The flag.
  * @throws {@link EvaluationError} `MALFORMED_FLAG` when any part of the flag is invalid.
  */
-export function parseFlag(value: unknown): Flag {
+export function parseFlag(value: unknown, hashSalt: string | null = null): Flag {
   const code: ErrorCode = 'MALFORMED_FLAG';
   const fields = new Fields(value, code);
   const variations = fields.items('variations', true).map((item) => jsonValue(item, code));
@@ -498,15 +552,21 @@ export function parseFlag(value: unknown): Flag {
     fields.get('off_variation') === undefined ? null : fields.integer('off_variation', count);
   const targets = fields.items('targets').map((item): Target => {
     const target = new Fields(item, code);
+    const hashed = target.boolean('hashed', false);
     return {
       contextKind: target.string('context_kind', DEFAULT_CONTEXT_KIND),
-      values: new Set(target.strings('values')),
+      values: hashed ? parseDigests(target, hashSalt) : new Set(target.strings('values')),
+      hashed,
       variation: target.integer('variation', count),
     };
   });
   const rules = fields.items('rules').map((item): Rule => {
     const rule = new Fields(item, code);
-    return { id: rule.string('id'), clauses: parseClauses(rule), serve: parseServe(rule, count) };
+    return {
+      id: rule.string('id'),
+      clauses: parseClauses(rule, hashSalt),
+      serve: parseServe(rule, count),
+    };
   });
   requireUniqueIds(
     rules.map((rule) => rule.id),
@@ -533,15 +593,16 @@ export function parseFlag(value: unknown): Flag {
  * Validates a segment in full.
  *
  * @param value - The raw segment.
+ * @param hashSalt - The snapshot's `hash_salt`, which hashed clauses need.
  * @returns The segment.
  * @throws {@link EvaluationError} `MALFORMED_SEGMENT` when any part of the segment is invalid.
  */
-export function parseSegment(value: unknown): Segment {
+export function parseSegment(value: unknown, hashSalt: string | null = null): Segment {
   const code: ErrorCode = 'MALFORMED_SEGMENT';
   const fields = new Fields(value, code);
   const rules = fields.items('rules').map((item): SegmentRule => {
     const rule = new Fields(item, code);
-    return { id: rule.string('id'), clauses: parseClauses(rule) };
+    return { id: rule.string('id'), clauses: parseClauses(rule, hashSalt) };
   });
   requireUniqueIds(
     rules.map((rule) => rule.id),

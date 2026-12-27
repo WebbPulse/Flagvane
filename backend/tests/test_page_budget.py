@@ -43,3 +43,13 @@ def test_the_login_form_signs_in_on_the_console_sign_in_route() -> None:
     """The form path is the console's sign-in route, which an anonymous visitor is also sent to."""
     assert CONSOLE_LOGIN_FORM.path == "/login"
     assert CONSOLE_LOGIN_FORM.protected_redirect == CONSOLE_LOGIN_FORM.path
+
+
+def test_the_login_submit_matches_only_the_form_holding_the_password_field() -> None:
+    """The signed-in home page has a create-organization form, so the submit must not match it.
+
+    The shared sign-in waits for the submit button to detach. A selector matching any form's
+    submit button also matches the create-organization button the org picker renders once the
+    org list loads, and the sign-in then times out whenever that list loads first.
+    """
+    assert CONSOLE_LOGIN_FORM.submit == f"form:has({CONSOLE_LOGIN_FORM.password}) button[type=submit]"

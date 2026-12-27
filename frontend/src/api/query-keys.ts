@@ -61,4 +61,19 @@ export const queryKeys = {
     flag,
     environment,
   ],
+  /**
+   * An environment's SDK keys, as listed: ids, names and prefixes, never a
+   * minted secret.
+   *
+   * @param org - The org id.
+   * @param project - The project key.
+   * @param environment - The environment key.
+   * @returns The key.
+   */
+  sdkKeys: (org: string, project: string, environment: string): QueryKey => [
+    'sdk-keys',
+    org,
+    project,
+    environment,
+  ],
 };

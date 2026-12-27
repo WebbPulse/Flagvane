@@ -14,6 +14,8 @@ import { VERSION } from './version.js';
  */
 export const CONFIG_PATH = '/v1/config';
 
+const SLASH = '/'.charCodeAt(0);
+
 /**
  * The default time between the end of one poll and the start of the next, in milliseconds.
  */
@@ -175,6 +177,20 @@ function validateOptions(
 }
 
 /**
+ * Removes every trailing slash from a URL in linear time.
+ *
+ * @param url - The URL to trim.
+ * @returns The URL without trailing slashes.
+ */
+function trimTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url.charCodeAt(end - 1) === SLASH) {
+    end -= 1;
+  }
+  return url.slice(0, end);
+}
+
+/**
  * Describes a thrown value for a log message.
  *
  * @param error - The thrown value.
@@ -270,7 +286,7 @@ export class FlagvaneClient {
     const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     validateOptions(options.sdkKey, options.baseUrl, pollIntervalMs, requestTimeoutMs);
-    this.url = options.baseUrl.replace(/\/+$/, '') + CONFIG_PATH;
+    this.url = trimTrailingSlashes(options.baseUrl) + CONFIG_PATH;
     this.sdkKey = options.sdkKey;
     this.pollIntervalMs = pollIntervalMs;
     this.requestTimeoutMs = requestTimeoutMs;
@@ -510,6 +526,7 @@ export class FlagvaneClient {
       context ?? {},
       snapshot.segments,
       snapshot.flags,
+      snapshot.hashSalt,
     );
     if (result.reason === 'ERROR') {
       return fallback('ERROR', result.error_code);

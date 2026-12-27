@@ -10,9 +10,14 @@
  */
 
 /**
- * The snapshot wire format version this SDK reads.
+ * The newest snapshot wire format version this SDK reads.
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+/**
+ * The first version this SDK reads; version 2 adds the client snapshot's hashed values.
+ */
+const OLDEST_SCHEMA_VERSION = 1;
 
 /**
  * A decoded JSON object.
@@ -33,6 +38,8 @@ export interface Snapshot {
   readonly flags: Readonly<Record<string, ConfigObject>>;
   /** Segment configs keyed by segment key, in the shape the engine consumes. */
   readonly segments: Readonly<Record<string, ConfigObject>>;
+  /** The salt hashed targets and clauses are digested under; `null` before schema version 2. */
+  readonly hashSalt: string | null;
 }
 
 /**
@@ -157,9 +164,9 @@ export function parseSnapshot(body: string): Snapshot {
   }
   const document = object(decoded, 'snapshot');
   const schemaVersion = count(document, 'schema_version');
-  if (schemaVersion !== SCHEMA_VERSION) {
+  if (schemaVersion < OLDEST_SCHEMA_VERSION || schemaVersion > SCHEMA_VERSION) {
     throw new SnapshotError(
-      `unsupported schema_version ${schemaVersion}; this SDK reads ${SCHEMA_VERSION}`,
+      `unsupported schema_version ${schemaVersion}; this SDK reads ${OLDEST_SCHEMA_VERSION} to ${SCHEMA_VERSION}`,
     );
   }
   return {
@@ -168,5 +175,6 @@ export function parseSnapshot(body: string): Snapshot {
     environment: text(document, 'environment'),
     flags: keyedObjects(member(document, 'flags'), 'flags'),
     segments: keyedObjects(member(document, 'segments'), 'segments'),
+    hashSalt: schemaVersion >= SCHEMA_VERSION ? text(document, 'hash_salt') : null,
   };
 }

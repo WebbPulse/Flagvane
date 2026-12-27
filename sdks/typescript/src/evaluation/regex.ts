@@ -8,6 +8,12 @@
  * backreferences, `\s` and identity escapes of non-syntax characters are outside it. The Python
  * SDK's `regex.py` implements the same tokenizer.
  *
+ * The dialect also refuses the shapes that make a backtracking engine run in exponential time: a
+ * repeating quantifier (anything but `?`, `{0,1}` or `{1}`) on a group that already holds a
+ * quantifier or an alternation, such as `(a+)+`, `(a|a)*` or `(a{1000}){1000}`. With no repeat
+ * nested in another, the product of nested repeat bounds never exceeds {@link MAX_REPEAT}. A
+ * pattern longer than {@link MAX_PATTERN_LENGTH} code points is refused too.
+ *
  * @packageDocumentation
  */
 
@@ -16,6 +22,9 @@ export const SYNTAX_CHARACTERS: ReadonlySet<string> = new Set('^$\\.*+?()[]{}|/'
 
 /** The largest bound a brace quantifier may name. */
 export const MAX_REPEAT = 1000;
+
+/** The most code points a pattern may hold. */
+export const MAX_PATTERN_LENGTH = 1024;
 
 const CLASS_SHORTHANDS: ReadonlySet<string> = new Set('dDwW');
 const BOUNDARIES: ReadonlySet<string> = new Set('bB');
@@ -63,11 +72,23 @@ function codePoint(char: string): number {
 }
 
 /**
+ * An open group while the tokenizer reads its contents.
+ */
+interface Group {
+  /** Whether the group is a lookahead, which no quantifier may follow. */
+  readonly lookahead: boolean;
+  /** Whether the group holds a quantifier or an alternation, so repeating it can backtrack exponentially. */
+  complex: boolean;
+}
+
+/**
  * Reads a pattern token by token, code point by code point.
  */
 class Tokenizer {
   private readonly chars: readonly string[];
   private position = 0;
+  private readonly groups: Group[] = [];
+  private complexAtom = false;
 
   /**
    * Starts reading a pattern.
@@ -256,6 +277,16 @@ class Tokenizer {
   }
 
   /**
+   * Records that the innermost open group holds a quantifier or an alternation.
+   */
+  private markComplex(): void {
+    const innermost = this.groups.at(-1);
+    if (innermost !== undefined) {
+      innermost.complex = true;
+    }
+  }
+
+  /**
    * Consumes the decimal digits of a brace quantifier.
    *
    * @returns Their value.
@@ -280,47 +311,91 @@ class Tokenizer {
   /**
    * Reads a `{n}`, `{n,}` or `{n,m}` quantifier, after its opening brace.
    *
+   * @returns The upper bound, or `null` when the quantifier has none.
    * @throws {@link RejectedError} The quantifier is malformed, out of range or has its bounds
    * reversed.
    */
-  private braces(): void {
+  private braces(): number | null {
     const low = this.repeatBound();
+    let high: number | null = low;
     if (this.peek() === ',') {
       this.take();
-      if (this.peek() !== '}' && this.repeatBound() < low) {
-        throw new RejectedError();
+      high = null;
+      if (this.peek() !== '}') {
+        high = this.repeatBound();
+        if (high < low) {
+          throw new RejectedError();
+        }
       }
     }
     if (this.take() !== '}') {
       throw new RejectedError();
     }
+    return high;
   }
 
   /**
    * Reads the rest of a quantifier and its optional lazy marker.
    *
    * @param char - The quantifier's first character.
-   * @throws {@link RejectedError} A brace quantifier is malformed.
+   * @throws {@link RejectedError} A brace quantifier is malformed, or the quantifier repeats a
+   * group that holds a quantifier or an alternation.
    */
   private quantifier(char: string): void {
+    let high: number | null = 1;
     if (char === '{') {
-      this.braces();
+      high = this.braces();
+    } else if (char === '*' || char === '+') {
+      high = null;
+    }
+    if (this.complexAtom && (high === null || high > 1)) {
+      throw new RejectedError();
     }
     if (this.peek() === '?') {
       this.take();
     }
+    this.markComplex();
+  }
+
+  /**
+   * Closes the innermost group, after its closing parenthesis.
+   *
+   * @returns Whether a quantifier may follow the group.
+   * @throws {@link RejectedError} No group is open.
+   */
+  private closeGroup(): boolean {
+    const group = this.groups.pop();
+    if (group === undefined) {
+      throw new RejectedError();
+    }
+    if (group.complex) {
+      this.markComplex();
+    }
+    this.complexAtom = group.complex;
+    return !group.lookahead;
   }
 
   /**
    * Reads one token outside a character class, after its first character.
    *
    * @param char - The token's first character.
-   * @param groups - For each open group, whether it is a lookahead; updated in place.
    * @param quantifiable - Whether a quantifier may follow the previous token.
    * @returns Whether a quantifier may follow this token.
    * @throws {@link RejectedError} The token is outside the subset.
    */
-  private token(char: string, groups: boolean[], quantifiable: boolean): boolean {
+  private token(char: string, quantifiable: boolean): boolean {
+    if (char === ')') {
+      return this.closeGroup();
+    }
+    if (QUANTIFIERS.has(char) || char === '{') {
+      if (!quantifiable) {
+        throw new RejectedError();
+      }
+      this.quantifier(char);
+      this.complexAtom = false;
+      return false;
+    }
+    this.complexAtom = false;
     if (char === '\\') {
       return this.escape();
     }
@@ -329,25 +404,14 @@ class Tokenizer {
       return true;
     }
     if (char === '(') {
-      groups.push(this.groupOpening());
-      return false;
-    }
-    if (char === ')') {
-      const lookahead = groups.pop();
-      if (lookahead === undefined) {
-        throw new RejectedError();
-      }
-      return !lookahead;
-    }
-    if (QUANTIFIERS.has(char) || char === '{') {
-      if (!quantifiable) {
-        throw new RejectedError();
-      }
-      this.quantifier(char);
+      this.groups.push({ lookahead: this.groupOpening(), complex: false });
       return false;
     }
     if (char === ']' || char === '}') {
       throw new RejectedError();
+    }
+    if (char === '|') {
+      this.markComplex();
     }
     return char !== '|' && char !== '^' && char !== '$';
   }
@@ -358,16 +422,18 @@ class Tokenizer {
    * @throws {@link RejectedError} The pattern is outside the subset.
    */
   run(): void {
-    if (this.chars.some((char) => isSurrogate(codePoint(char)))) {
+    if (
+      this.chars.length > MAX_PATTERN_LENGTH ||
+      this.chars.some((char) => isSurrogate(codePoint(char)))
+    ) {
       throw new RejectedError();
     }
-    const groups: boolean[] = [];
     let quantifiable = false;
     for (let char = this.peek(); char !== undefined; char = this.peek()) {
       this.take();
-      quantifiable = this.token(char, groups, quantifiable);
+      quantifiable = this.token(char, quantifiable);
     }
-    if (groups.length > 0) {
+    if (this.groups.length > 0) {
       throw new RejectedError();
     }
   }

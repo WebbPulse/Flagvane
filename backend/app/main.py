@@ -1,4 +1,4 @@
-"""The Flagvane FastAPI application: health, sign-in, org creation, billing, the management API and the SDK routes."""
+"""The Flagvane FastAPI application: health, sign-in, orgs and members, billing, the management and SDK routes."""
 
 from functools import cache
 from typing import Literal
@@ -12,22 +12,25 @@ from webbpulse.http import ErrorSpec, ExceptionMap
 from webbpulse.http import create_app as create_service_app
 from webbpulse.identity import DeviceGrantStores
 from webbpulse.identity.api_keys import ApiKeyStore, DynamoApiKeyStore
-from webbpulse.tenancy.core import SlugUnavailable
+from webbpulse.tenancy.core import Forbidden, LastOwnerError, MembershipConflict, SlugUnavailable
 from webbpulse.tenancy.crypto import TenantKeyring
-from webbpulse.tenancy.fastapi import org_context_dependency
+from webbpulse.tenancy.fastapi import FORBIDDEN_ERROR_CODE, org_context_dependency
 from webbpulse.tenancy.store import DynamoOrgDirectory, OrgScopedRepository
 
 from app.billing import build_billing_router, build_billing_service
 from app.config import get_settings
 from app.cors import RouteCorsMiddleware
 from app.erasure import OrgEraser
+from app.erasure_sweep import PendingErasures
 from app.evaluate_routes import evaluate_router
 from app.evaluation import FlagEvaluator
 from app.identity import build_device_grant_stores, build_identity_router
 from app.me_routes import me_router
+from app.member_routes import member_router
 from app.org_deletion import (
     ERASER_STATE,
     KEYRING_STATE,
+    PENDING_ERASURES_STATE,
     default_keyring,
     deletion_context_dependency,
     org_deletion_router,
@@ -35,6 +38,7 @@ from app.org_deletion import (
 from app.org_routes import org_router
 from app.routes import CLAIMS_STATE, SDK_KEYS_STATE, STORE_STATE, build_claims_dependency, caller_claims, router
 from app.sdk_keys import SdkKeyService
+from app.sdk_rate_limit import SDK_RATE_LIMITS_STATE, SdkRateLimits
 from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
 from app.store import AlreadyExistsError, ArchivedError, FlagStore, NotFoundError, VersionConflictError
 from app.tables import physical_repository
@@ -51,6 +55,13 @@ EXCEPTIONS: ExceptionMap = {
     ArchivedError: ErrorSpec(409, message="The resource or its parent is archived.", error_code="archived"),
     InvalidStartKey: ErrorSpec(400, message="The cursor is not valid.", error_code="invalid_cursor"),
     SlugUnavailable: ErrorSpec(409, message="That slug is already taken.", error_code="slug_unavailable"),
+    Forbidden: ErrorSpec(403, error_code=FORBIDDEN_ERROR_CODE),
+    LastOwnerError: ErrorSpec(
+        409, message="An org must keep at least one owner; transfer ownership first.", error_code="last_owner"
+    ),
+    MembershipConflict: ErrorSpec(
+        409, message="The org's membership changed concurrently; retry.", error_code="membership_conflict"
+    ),
 }
 """How the store's refusals render."""
 
@@ -132,12 +143,14 @@ def create_app(  # noqa: PLR0913, PLR0917
     setattr(application.state, SDK_KEYS_STATE, SdkKeyService(resolved_keys, resolved_store))
     setattr(application.state, DIRECTORY_STATE, resolved_directory)
     setattr(application.state, EVALUATOR_STATE, FlagEvaluator(resolved_store))
+    setattr(application.state, SDK_RATE_LIMITS_STATE, SdkRateLimits.from_settings(settings))
     resolved_device_stores = device_grant_stores or build_device_grant_stores(settings)
     device_grants = resolved_device_stores.grants if resolved_device_stores is not None else None
     setattr(application.state, CLAIMS_STATE, build_claims_dependency(device_grants))
     resolved_keyring = keyring or default_keyring(settings)
     setattr(application.state, KEYRING_STATE, resolved_keyring)
     setattr(application.state, ERASER_STATE, eraser or OrgEraser.from_settings(settings))
+    setattr(application.state, PENDING_ERASURES_STATE, PendingErasures(flags))
     counter = usage_counter(flags)
     setattr(application.state, METER_STATE, EvaluationMeter(counter))
 
@@ -157,6 +170,7 @@ def create_app(  # noqa: PLR0913, PLR0917
     application.include_router(router, dependencies=[writable_context])
     application.include_router(build_billing_router(resolved_billing, settings))
     application.include_router(evaluate_router, dependencies=[org_context])
+    application.include_router(member_router, dependencies=[org_context])
     if resolved_keyring is not None:
         deletion_context = Depends(deletion_context_dependency(resolved_directory, claims_dependency=caller_claims))
         application.include_router(org_deletion_router, dependencies=[deletion_context])

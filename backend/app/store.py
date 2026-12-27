@@ -56,7 +56,7 @@ from app.models import (
     variation_problems,
 )
 from app.publisher import SnapshotPublisher, SnapshotTokens
-from app.snapshot import SNAPSHOT_VARIANTS, ConfigSnapshot, SnapshotVariant, environment_snapshot
+from app.snapshot import SNAPSHOT_VARIANTS, ConfigSnapshot, SnapshotVariant, client_hash_salt, environment_snapshot
 
 PROJECT: Final = "PROJECT"
 ENVIRONMENT: Final = "ENVIRONMENT"
@@ -914,6 +914,9 @@ class FlagStore:
     ) -> ConfigSnapshot:
         """Assemble an environment's config snapshot for a server or a client key.
 
+        A client snapshot is hashed under the environment's salt, the one its published copy
+        uses, so both carry the same document and ETag.
+
         Args:
             ctx: The request's org context.
             project_key: The project.
@@ -924,7 +927,10 @@ class FlagStore:
             The snapshot.
         """
         flags = await self.environment_flags(ctx, project_key, environment_key)
-        return environment_snapshot(project_key, environment_key, flags, variant)
+        if variant == "server":
+            return environment_snapshot(project_key, environment_key, flags, variant)
+        salt = client_hash_salt(ctx.org_id, project_key, environment_key)
+        return environment_snapshot(project_key, environment_key, flags, variant, hash_salt=salt)
 
     async def _stored_tokens(self, ctx: OrgContext, project_key: str, environment_key: str) -> SnapshotTokens | None:
         """Read an environment's snapshot tokens.

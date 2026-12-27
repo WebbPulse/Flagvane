@@ -27,6 +27,7 @@ ENVIRONMENT: Final = f"{PROJECT}/environments/{{environment_key}}"
 FLAG: Final = f"{PROJECT}/flags/{{flag_key}}"
 SDK_KEYS: Final = f"{ENVIRONMENT}/sdk-keys"
 BILLING: Final = f"{ORG_PATH}/billing"
+MEMBERS: Final = f"{ORG_PATH}/members"
 
 EXCLUDED_ROUTES: Final[Mapping[tuple[str, str], str]] = {}
 """Org-scoped routes the staging run leaves to the unit walk, each with the reason."""
@@ -63,7 +64,8 @@ class SeededOrg:
     """The resources the seeding requests created in one org.
 
     Attributes:
-        params: The path parameters naming them: project, environment and flag keys, and the SDK key id.
+        params: The path parameters naming them: project, environment and flag keys, the SDK key id,
+            and the owner's user id.
         markers: Text that belongs to the org's resources and must never reach another org.
         project_name: The project's display name.
         flag_name: The flag's display name.
@@ -142,8 +144,32 @@ def flag_body(key: str, name: str) -> dict[str, JsonValue]:
     }
 
 
+def owner_user_id(requester: Requester, org_id: str) -> str:
+    """Read the user id of the org's sole member, its owner, from the members list.
+
+    Args:
+        requester: The org owner's client.
+        org_id: The org.
+
+    Returns:
+        The owner's user id.
+
+    Raises:
+        SeedingError: When the list is refused or does not hold exactly one owner.
+    """
+    response = requester.request("GET", f"/v1/orgs/{org_id}/members")
+    if response.status_code != HTTPStatus.OK:
+        msg = f"Listing the members answered {response.status_code}: {response.text[:300]}"
+        raise SeedingError(msg)
+    owners = [str(member["user_id"]) for member in json.loads(response.text) if member["role"] == "owner"]
+    if len(owners) != 1:
+        msg = f"Expected one owner in a fresh org, found {len(owners)}."
+        raise SeedingError(msg)
+    return owners[0]
+
+
 def seed_org(requester: Requester, org_id: str, suffix: str | None = None) -> SeededOrg:
-    """Create a project, an environment, a flag and an SDK key in one org as its owner.
+    """Create a project, an environment, a flag and an SDK key in one org as its owner, and read its owner's id.
 
     Args:
         requester: The org owner's client.
@@ -167,7 +193,13 @@ def seed_org(requester: Requester, org_id: str, suffix: str | None = None) -> Se
     keys = f"{project}/environments/{environment_key}/sdk-keys"
     minted = _created(requester.request("POST", keys, json={"kind": "server", "name": f"Backend {tag}"}), "SDK key")
     key_id = str(json.loads(minted.text)["id"])
-    params = {"project_key": project_key, "environment_key": environment_key, "flag_key": flag_key, "key_id": key_id}
+    params = {
+        "project_key": project_key,
+        "environment_key": environment_key,
+        "flag_key": flag_key,
+        "key_id": key_id,
+        "user_id": owner_user_id(requester, org_id),
+    }
     return SeededOrg(
         params=params,
         markers=(f"Web {tag}", f"Prod {tag}", f"Checkout {tag}", f"Backend {tag}"),
@@ -209,6 +241,11 @@ def _sdk_key(_: SeededResource) -> JsonValue:
 def _evaluation(resource: SeededResource) -> JsonValue:
     """The body of an in-environment evaluation of the owner's flag."""
     return {"flag_key": resource.path_params.get("flag_key", ""), "context": {"targetingKey": "u-1"}}
+
+
+def _role_change(_: SeededResource) -> JsonValue:
+    """The body of a member role change, demoting the owner org's owner."""
+    return {"role": "member"}
 
 
 def _checkout(_: SeededResource) -> JsonValue:
@@ -262,6 +299,10 @@ CASE_SHAPES: Final[tuple[CaseShape, ...]] = (
     CaseShape("GET", BILLING, owner_statuses=OK),
     CaseShape("POST", f"{BILLING}/checkout-session", _checkout),
     CaseShape("POST", f"{BILLING}/portal-session"),
+    CaseShape("GET", MEMBERS, owner_statuses=OK),
+    CaseShape("PATCH", f"{MEMBERS}/{{user_id}}", _role_change),
+    CaseShape("DELETE", f"{MEMBERS}/{{user_id}}"),
+    CaseShape("DELETE", f"{ORG_PATH}/membership"),
     CaseShape("DELETE", ORG_PATH),
 )
 """Every probed route, the org delete last so no later case targets a deleted org.

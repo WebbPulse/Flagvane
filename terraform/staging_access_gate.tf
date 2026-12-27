@@ -11,8 +11,6 @@ locals {
   ungated_route = { integration = "api", authorization_type = "NONE" }
 
   ungated_routes = local.staging_gate_enabled ? {
-    "GET /v1/config"               = local.ungated_route
-    "POST /v1/evaluate"            = local.ungated_route
     "POST /billing/stripe/webhook" = local.ungated_route
   } : {}
 }
@@ -21,7 +19,7 @@ module "staging_access_gate" {
   count = local.staging_gate_count
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-access-gate"
-  version = "2.95.2"
+  version = "2.97.1"
 
   name              = local.prefix
   cookie_domain     = local.domain_name

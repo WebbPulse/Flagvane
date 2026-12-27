@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { portableSource } from './regex.js';
+import { MAX_PATTERN_LENGTH, portableSource } from './regex.js';
 
 const ACCEPTED: readonly string[] = [
   '',
@@ -25,7 +25,12 @@ const ACCEPTED: readonly string[] = [
   'a{2,}',
   'a{2,3}?',
   'a*?b+?c??',
-  '(?:a|b)*',
+  '(?:a|b)?',
+  '(a+)?',
+  '(a+){0,1}',
+  '(a*){1}',
+  '(ab){3}',
+  '(?:ab)+',
   '(a)(b)',
   '(?=a)a',
   '(?!b)a',
@@ -33,6 +38,23 @@ const ACCEPTED: readonly string[] = [
   'x$|y',
   'caf\u00e9',
   '\ud83d\ude00+',
+  'x'.repeat(MAX_PATTERN_LENGTH),
+];
+
+const CATASTROPHIC: readonly string[] = [
+  '^(a+)+$',
+  '(a|a)*$',
+  '(a*)*$',
+  '(a{1000}){1000}',
+  '(?:a|b)*',
+  '(a+)*',
+  '(a+){2}',
+  '(a+){1,}',
+  '(a?){2,3}',
+  '((a+)?)+',
+  '((a)+)+',
+  '(?:(?:a|b)c)+',
+  '(?=a)(a+)+',
 ];
 
 const REJECTED: readonly string[] = [
@@ -94,6 +116,7 @@ const REJECTED: readonly string[] = [
   '[\\b]',
   '[\\q]',
   'x\ud800',
+  'x'.repeat(MAX_PATTERN_LENGTH + 1),
 ];
 
 describe('portableSource', () => {
@@ -106,6 +129,24 @@ describe('portableSource', () => {
   it.each(REJECTED)('rejects %j, which is outside the dialect', (pattern) => {
     expect(portableSource(pattern)).toBeNull();
   });
+
+  it.each(CATASTROPHIC)('rejects %j, which can backtrack catastrophically', (pattern) => {
+    expect(portableSource(pattern)).toBeNull();
+  });
+
+  it.each(['^(a+)+$', '(a|a)*$', '(a*)*$', '^(a+)?(a+)?$', '^(?:ab)+$'])(
+    'refuses %j or searches a long adversarial input with it in under 100 ms',
+    (pattern) => {
+      const source = portableSource(pattern);
+      if (source === null) {
+        return;
+      }
+      const compiled = new RegExp(source, 'su');
+      const started = performance.now();
+      compiled.test(`${'a'.repeat(1024)}b`);
+      expect(performance.now() - started).toBeLessThan(100);
+    },
+  );
 
   it.each([
     ['^user-[0-9]+$', 'user-42\n', false],

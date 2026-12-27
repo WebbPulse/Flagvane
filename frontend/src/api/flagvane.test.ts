@@ -8,9 +8,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_TARGETING,
   FAKE_ORG_ID,
+  FAKE_SERVER_SDK_SECRET,
   fakeFlag,
   fakeOrg,
   fakeProject,
+  fakeSdkKey,
 } from '../testing/fake-api';
 import { ApiResponseShapeError, createFlagvaneApi, pageFetcher } from './flagvane';
 
@@ -160,6 +162,217 @@ describe('createFlagvaneApi', () => {
     const { api } = apiAnswering({ detail: 'Not found.' }, 404);
 
     await expect(api.getProject('org-1', 'web')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+/** The id of the SDK key the SDK key tests read. */
+const KEY_ID = 'a'.repeat(32);
+
+/** The SDK key the SDK key tests read. */
+const SDK_KEY = fakeSdkKey('web', 'prod', KEY_ID);
+
+/** The SDK key routes' collection path. */
+const SDK_KEYS_URL = 'https://api.test/v1/orgs/org-1/projects/web/environments/prod/sdk-keys';
+
+describe('createFlagvaneApi SDK keys', () => {
+  it('mints a key and returns the secret apart from the listable key', async () => {
+    const { api, seen } = apiAnswering({ ...SDK_KEY, secret: FAKE_SERVER_SDK_SECRET }, 201);
+
+    const minted = await api.mintSdkKey('org-1', 'web', 'prod', {
+      kind: 'server',
+      name: 'Backend',
+    });
+
+    expect(minted).toEqual({ sdk_key: SDK_KEY, secret: FAKE_SERVER_SDK_SECRET });
+    expect(minted.sdk_key).not.toHaveProperty('secret');
+    expect(seen).toEqual([
+      {
+        method: 'POST',
+        url: SDK_KEYS_URL,
+        body: { kind: 'server', name: 'Backend' },
+        authorization: 'Bearer token-1',
+      },
+    ]);
+  });
+
+  it('refuses a minted key without its secret', async () => {
+    const { api } = apiAnswering(SDK_KEY, 201);
+
+    await expect(
+      api.mintSdkKey('org-1', 'web', 'prod', { kind: 'server', name: 'Backend' }),
+    ).rejects.toBeInstanceOf(ApiResponseShapeError);
+  });
+
+  it('keeps the secret out of the shape error of a malformed minted key', async () => {
+    const { api } = apiAnswering({ ...SDK_KEY, kind: 'admin', secret: FAKE_SERVER_SDK_SECRET });
+
+    const error: unknown = await api
+      .mintSdkKey('org-1', 'web', 'prod', { kind: 'server', name: 'Backend' })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ApiResponseShapeError);
+    expect(String(error)).not.toContain(FAKE_SERVER_SDK_SECRET);
+  });
+
+  it('rejects with the API error when minting is refused', async () => {
+    const { api } = apiAnswering({ detail: 'Too many keys.' }, 422);
+
+    await expect(
+      api.mintSdkKey('org-1', 'web', 'prod', { kind: 'client', name: 'Web' }),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it('lists keys with paging and strips a secret the list should never carry', async () => {
+    const { api, seen } = apiAnswering({
+      items: [{ ...SDK_KEY, secret: FAKE_SERVER_SDK_SECRET }],
+      cursor: KEY_ID,
+    });
+
+    const page = await api.listSdkKeys('org-1', 'web', 'prod', {
+      cursor: 'b'.repeat(32),
+      limit: 5,
+    });
+
+    expect(page).toEqual({ items: [SDK_KEY], cursor: KEY_ID });
+    expect(JSON.stringify(page)).not.toContain(FAKE_SERVER_SDK_SECRET);
+    const url = new URL(seen[0]?.url ?? '');
+    expect(`${url.origin}${url.pathname}`).toBe(SDK_KEYS_URL);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ cursor: 'b'.repeat(32), limit: '5' });
+    expect(seen[0]?.method).toBe('GET');
+  });
+
+  it('refuses a listed key with a malformed id', async () => {
+    const { api } = apiAnswering({ items: [{ ...SDK_KEY, id: 'not-hex' }], cursor: null });
+
+    await expect(api.listSdkKeys('org-1', 'web', 'prod')).rejects.toBeInstanceOf(
+      ApiResponseShapeError,
+    );
+  });
+
+  it('revokes a key by id with an empty POST', async () => {
+    const revoked = { ...SDK_KEY, revoked_at: '2026-12-10T08:00:00+00:00' };
+    const { api, seen } = apiAnswering(revoked);
+
+    expect(await api.revokeSdkKey('org-1', 'web', 'prod', KEY_ID)).toEqual(revoked);
+    expect(seen[0]).toMatchObject({
+      method: 'POST',
+      url: `${SDK_KEYS_URL}/${KEY_ID}/revoke`,
+      body: undefined,
+    });
+  });
+
+  it('refuses a revoked key that does not match the schema', async () => {
+    const { api } = apiAnswering({ ...SDK_KEY, revoked_at: 'yesterday' });
+
+    await expect(api.revokeSdkKey('org-1', 'web', 'prod', KEY_ID)).rejects.toBeInstanceOf(
+      ApiResponseShapeError,
+    );
+  });
+
+  it('rejects with the API error for an unknown key', async () => {
+    const { api } = apiAnswering({ detail: 'Not found.' }, 404);
+
+    await expect(api.revokeSdkKey('org-1', 'web', 'prod', KEY_ID)).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+});
+
+/** An evaluation result served by a targeting rule. */
+const EVALUATION = {
+  flag_key: 'dark',
+  value: true,
+  variation_index: 0,
+  reason: 'TARGETING_MATCH',
+  rule_id: 'rule-1',
+  error_code: null,
+  prerequisite_key: null,
+  flag_version: 4,
+};
+
+describe('createFlagvaneApi evaluate', () => {
+  it('posts the flag key and context to the environment evaluate route', async () => {
+    const { api, seen } = apiAnswering(EVALUATION);
+    const body = { flag_key: 'dark', context: { kind: 'user', key: 'user-1' } };
+
+    expect(await api.evaluate('org-1', 'web', 'prod', body)).toEqual(EVALUATION);
+    expect(seen).toEqual([
+      {
+        method: 'POST',
+        url: 'https://api.test/v1/orgs/org-1/projects/web/environments/prod/evaluate',
+        body,
+        authorization: 'Bearer token-1',
+      },
+    ]);
+  });
+
+  it('accepts an error result that serves no variation', async () => {
+    const failed = {
+      ...EVALUATION,
+      value: null,
+      variation_index: null,
+      reason: 'ERROR',
+      rule_id: null,
+      error_code: 'INVALID_CONTEXT',
+      flag_version: 0,
+    };
+    const { api } = apiAnswering(failed);
+
+    expect(await api.evaluate('org-1', 'web', 'prod', { flag_key: 'dark', context: {} })).toEqual(
+      failed,
+    );
+  });
+
+  it('refuses a result with an unknown reason', async () => {
+    const { api } = apiAnswering({ ...EVALUATION, reason: 'MAGIC' });
+
+    await expect(
+      api.evaluate('org-1', 'web', 'prod', { flag_key: 'dark', context: {} }),
+    ).rejects.toBeInstanceOf(ApiResponseShapeError);
+  });
+
+  it('rejects with the API error for an archived flag', async () => {
+    const { api } = apiAnswering({ detail: 'Not found.' }, 404);
+
+    await expect(
+      api.evaluate('org-1', 'web', 'prod', { flag_key: 'dark', context: {} }),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('createFlagvaneApi deleteOrg', () => {
+  it('deletes the org with DELETE /v1/orgs/{org} and returns the receipt', async () => {
+    const { api, seen } = apiAnswering({
+      org_id: FAKE_ORG_ID,
+      shredded_at: '2026-12-09T12:00:00+00:00',
+      unrecoverable_by: '2027-01-08T12:00:00+00:00',
+    });
+
+    expect(await api.deleteOrg(FAKE_ORG_ID)).toEqual({
+      orgId: FAKE_ORG_ID,
+      shreddedAt: '2026-12-09T12:00:00+00:00',
+      unrecoverableBy: '2027-01-08T12:00:00+00:00',
+    });
+    expect(seen).toEqual([
+      {
+        method: 'DELETE',
+        url: `https://api.test/v1/orgs/${FAKE_ORG_ID}`,
+        body: undefined,
+        authorization: 'Bearer token-1',
+      },
+    ]);
+  });
+
+  it('refuses a receipt that breaks the tenancy contract', async () => {
+    const { api } = apiAnswering({ org_id: 'not-a-ulid' });
+
+    await expect(api.deleteOrg(FAKE_ORG_ID)).rejects.toBeInstanceOf(ApiResponseShapeError);
+  });
+
+  it('rejects with the API error when the role cannot delete the org', async () => {
+    const { api } = apiAnswering({ detail: 'Forbidden.' }, 403);
+
+    await expect(api.deleteOrg(FAKE_ORG_ID)).rejects.toMatchObject({ status: 403 });
   });
 });
 

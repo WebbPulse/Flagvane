@@ -7,6 +7,12 @@ locals {
 
   identity_device_audience = "${local.identity_issuer}/device"
 
+  ephemeral_users_enabled = var.ephemeral_users_enabled && !local.is_production
+
+  identity_ephemeral_environment = local.ephemeral_users_enabled ? {
+    IDENTITY_EPHEMERAL_USERS_ENABLED = "true"
+  } : {}
+
   identity_device_environment = var.device_login_enabled ? {
     IDENTITY_DEVICE_GRANT_ENABLED    = "true"
     IDENTITY_DEVICE_CLIENTS          = jsonencode({ "flagvane-cli" = "Flagvane CLI" })
@@ -41,11 +47,21 @@ locals {
       IDENTITY_COOKIE_SAMESITE = "none"
     },
     local.identity_device_environment,
+    local.identity_ephemeral_environment,
   )
+
+  ephemeral_users_sweep_statements = local.ephemeral_users_enabled ? [
+    {
+      Sid      = "SweepEphemeralE2eUsers"
+      Effect   = "Allow"
+      Action   = ["dynamodb:Scan"]
+      Resource = [local.users_table_arn]
+    },
+  ] : []
 
   lambda_api_identity_policy_json = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid    = "ReadWriteUsersTable"
         Effect = "Allow"
@@ -75,7 +91,7 @@ locals {
         ]
       },
       module.app_secrets.read_policy_statement,
-    ]
+    ], local.ephemeral_users_sweep_statements)
   })
 }
 
@@ -85,9 +101,16 @@ variable "device_login_enabled" {
   default     = true
 }
 
+variable "ephemeral_users_enabled" {
+  description = "Whether the API mounts the admin-only ephemeral e2e user routes, POST /api/auth/e2e/users, DELETE /api/auth/e2e/users/{user_id} and POST /api/auth/e2e/users/sweep, the API role may Scan the users table for the sweep, and the deploy role may sign the admin token that calls them with the identity signing key. The e2e suite then creates one throwaway user per tenant and deletes it at teardown. Staging only: production ignores it, so neither the flag, the Scan grant nor the signing grant can reach production."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 module "identity" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/identity"
-  version = "2.95.2"
+  version = "2.97.1"
 
   name_prefix        = local.prefix
   issuer             = local.identity_issuer
@@ -111,7 +134,7 @@ module "identity" {
 
 module "app_secrets" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/app-secrets"
-  version = "2.95.2"
+  version = "2.97.1"
 
   name_prefix = local.prefix
 
@@ -133,7 +156,7 @@ module "app_secrets" {
 
 module "ses" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/ses-identity"
-  version = "2.95.2"
+  version = "2.97.1"
 
   configuration_set_name = "${local.prefix}-transactional"
 

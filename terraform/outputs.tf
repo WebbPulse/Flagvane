@@ -113,6 +113,11 @@ output "identity_signing_key_arns" {
   value       = module.identity.signing_key_arns
 }
 
+output "identity_signing_key_alias" {
+  description = "Alias of the active identity signing key. On staging it is the E2E_KMS_KEY_ID the e2e suite signs its admin token with."
+  value       = module.identity.signing_key_alias
+}
+
 output "identity_table_names" {
   description = "Logical name to physical name for the identity module's tables, for a reviewer checking an apply. The function derives the same names from IDENTITY_TABLE_PREFIX."
   value       = module.identity.table_names

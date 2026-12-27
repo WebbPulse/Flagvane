@@ -29,7 +29,7 @@ from webbpulse.e2e.isolation import (
 )
 from webbpulse.tenancy.core import OrgDirectory
 
-from e2e.isolation_cases import SeededOrg, build_cases, seed_org
+from e2e.isolation_cases import SeededOrg, build_cases, owner_user_id, seed_org
 from tests.conftest import Tenancy
 
 pytest_plugins = ["webbpulse.e2e.isolation"]
@@ -100,13 +100,13 @@ def _created(response: ProbeResponse) -> ProbeResponse:
 
 
 def _seed(tenant: Tenant) -> IsolationSeeding:
-    """Create a project, environment, flag and SDK key in an org through its owner's client.
+    """Create a project, environment, flag and SDK key in an org through its owner's client, and name its owner.
 
     Args:
         tenant: The org and its owner's client.
 
     Returns:
-        The path parameters naming the resources, the SDK key's secret, and bodies for the
+        The path parameters naming the resources and the owner, the SDK key's secret, and bodies for the
         writes whose models validate across fields.
     """
     owner = tenant.requester
@@ -132,12 +132,14 @@ def _seed(tenant: Tenant) -> IsolationSeeding:
         "flag_key": flag_key,
         "key_id": minted["id"],
         "sdk_key_secret": minted["secret"],
+        "user_id": owner_user_id(owner, tenant.org.org_id),
     }
     flags = "/v1/orgs/{org_id}/projects/{project_key}/flags"
     configuration: JsonValue = {"version": 0, "on": False, "targeting": {"fallthrough": {"variation": 0}}}
     bodies: dict[tuple[str, str], JsonValue] = {
         ("POST", flags): {**flag, "key": f"intruder-{suffix}"},
         ("PUT", f"{flags}/{{flag_key}}/environments/{{environment_key}}"): configuration,
+        ("PATCH", "/v1/orgs/{org_id}/members/{user_id}"): {"role": "member"},
     }
     return IsolationSeeding(params=params, bodies=bodies)
 

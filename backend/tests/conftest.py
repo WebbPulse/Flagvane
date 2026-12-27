@@ -23,6 +23,7 @@ from app.store import FlagStore
 FLAGS_TABLE = "flagvane-test-flags"
 DIRECTORY_TABLE = "flagvane-test-directory"
 SDK_KEYS_TABLE = "flagvane-test-sdk-keys"
+RATE_LIMITS_TABLE = "flagvane-test-rate-limits"
 OWNER = "user-owner"
 OUTSIDER = "user-outsider"
 IDENTITY_PREFIX = "flagvane-test"
@@ -85,10 +86,12 @@ def tenancy(monkeypatch: pytest.MonkeyPatch, dynamodb_resource: object) -> Itera
     monkeypatch.setenv("FLAGS_TABLE", FLAGS_TABLE)
     monkeypatch.setenv("DIRECTORY_TABLE", DIRECTORY_TABLE)
     monkeypatch.setenv("SDK_KEYS_TABLE", SDK_KEYS_TABLE)
+    monkeypatch.setenv("RATE_LIMITS_TABLE", RATE_LIMITS_TABLE)
     get_settings.cache_clear()
     create_table(dynamodb_resource, FLAGS_TABLE, range_key="sk")
     create_table(dynamodb_resource, DIRECTORY_TABLE, range_key="sk", ttl_attribute="expires_at")
     create_table(dynamodb_resource, SDK_KEYS_TABLE, request=API_KEY_TABLE.create_table_request())
+    create_table(dynamodb_resource, RATE_LIMITS_TABLE, ttl_attribute="expires_at")
     flags = Repository(FLAGS_TABLE)
     directory = DynamoOrgDirectory(Repository(DIRECTORY_TABLE), flags)
     yield Tenancy(

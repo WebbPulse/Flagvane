@@ -351,10 +351,15 @@ def test_a_client_key_is_forbidden(seeded: Seeded, sdk: TestClient) -> None:
 
 @pytest.mark.parametrize(
     "body",
-    [{"flag_key": "checkout"}, {"flag_key": "Not A Key", "context": {}}, {"flag_key": "checkout", "context": []}],
+    [
+        {"flag_key": "checkout"},
+        {"flag_key": "Not A Key", "context": {}},
+        {"flag_key": "checkout", "context": []},
+        {"flag_key": "checkout", "context": {"targetingKey": "u-1", "attributes": {"email": "a" * 10_000}}},
+    ],
 )
 def test_a_malformed_request_is_refused(seeded: Seeded, sdk: TestClient, body: Json) -> None:
-    """A request without a valid flag key and context object answers 422."""
+    """A request without a valid flag key and context object, or with a 10 KB string, answers 422."""
     response = sdk.post(EVALUATE, json=body, headers={"Authorization": f"Bearer {seeded.key()}"})
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY

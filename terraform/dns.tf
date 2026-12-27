@@ -17,7 +17,7 @@ import {
 
 module "zone" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-dns"
-  version = "2.95.2"
+  version = "2.97.1"
 
   providers = {
     aws        = aws
@@ -33,7 +33,7 @@ module "zone" {
 
 module "console_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "2.95.2"
+  version = "2.97.1"
 
   providers = {
     aws         = aws.us_east_1
@@ -49,7 +49,7 @@ module "console_certificate" {
 
 module "cdn_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "2.95.2"
+  version = "2.97.1"
 
   providers = {
     aws         = aws.us_east_1
@@ -65,7 +65,7 @@ module "cdn_certificate" {
 
 module "api_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "2.95.2"
+  version = "2.97.1"
 
   providers = {
     aws         = aws

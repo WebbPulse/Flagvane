@@ -14,7 +14,21 @@
       "properties": {
         "$schema": { "type": "string" },
         "description": { "type": "string" },
-        "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } }
+        "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } },
+        "digests": {
+          "type": "array",
+          "description": "Golden client snapshot value digests: lowercase hex HMAC-SHA256 under salt of the value's type-tagged encoding.",
+          "items": {
+            "type": "object",
+            "required": ["salt", "value", "digest"],
+            "additionalProperties": false,
+            "properties": {
+              "salt": { "type": "string" },
+              "value": { "type": ["string", "number", "boolean"] },
+              "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        }
       }
     },
     "case": {
@@ -27,6 +41,7 @@
         "context": { "description": "The evaluation context, possibly invalid." },
         "segments": { "description": "Segment configs keyed by segment key. Defaults to {}." },
         "flags": { "description": "Flag configs keyed by flag key, for prerequisites. Defaults to {}." },
+        "hash_salt": { "type": "string", "description": "The client snapshot hash salt hashed targets and clauses are digested under. Defaults to none." },
         "expected": { "$ref": "#/$defs/expected" }
       }
     },
