@@ -6,8 +6,7 @@
 import { createApiClient } from '@webbpulse/api-client';
 import { createAuthClient } from '@webbpulse/auth';
 import { identityOriginFrom } from '@webbpulse/auth/browser';
-import '@webbpulse/ui/styles.css';
-import './theme.css';
+import './styles/index.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
