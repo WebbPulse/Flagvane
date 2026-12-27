@@ -1,6 +1,6 @@
 /**
  * An org's members: who belongs to it and with which role, with controls to
- * change a role, remove a member, or leave.
+ * change a role, remove a member, leave, or invite someone.
  */
 
 import { errorMessage } from '@webbpulse/api-client';
@@ -10,7 +10,6 @@ import {
   canInOrg,
   isOrgRole,
   MY_ORGS_PATH,
-  ORG_ROLES,
   parseOrgSummaries,
   type OrgRole,
 } from '@webbpulse/tenancy';
@@ -38,17 +37,10 @@ import {
 } from '../../api/members';
 import { queryKeys } from '../../api/query-keys';
 import { ErrorList } from '../../components/ErrorList';
+import { grantableRoles, ROLE_LABELS } from '../../components/org-roles';
 import { PageHeader } from '../../components/PageHeader';
 import { useRouteParam } from '../../routes';
-
-/** What each role is called on screen. */
-const ROLE_LABELS: Record<OrgRole, string> = {
-  owner: 'Owner',
-  admin: 'Admin',
-  billing: 'Billing',
-  member: 'Member',
-  viewer: 'Viewer',
-};
+import { PendingInvites } from './PendingInvites';
 
 /** Formats the day a member joined, in the reader's locale. */
 const JOINED_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
@@ -101,9 +93,7 @@ function memberColumns({
   onRoleChange,
   onRemove,
 }: MemberControls): TableColumn<OrgMember>[] {
-  const roleOptions = ORG_ROLES.filter((role) => role !== 'owner' || managerRole === 'owner').map(
-    (role) => ({ value: role, label: ROLE_LABELS[role] }),
-  );
+  const roleOptions = grantableRoles(managerRole);
   const columns: TableColumn<OrgMember>[] = [
     {
       key: 'member',
@@ -177,7 +167,7 @@ function memberColumns({
 
 /**
  * Renders the org's members with their roles. Owners and admins may change
- * roles and remove members; everyone may leave. Removing, leaving and changing
+ * roles, remove members and invite people; everyone may leave. Removing, leaving and changing
  * one's own role are confirmed first, and a refusal is shown where it happened.
  *
  * @returns The page.
@@ -320,6 +310,7 @@ export function MembersPage() {
           emptyState="This organization has no members."
         />
       )}
+      {managerRole === null ? null : <PendingInvites org={org} managerRole={managerRole} />}
       {removing === null ? null : (
         <ConfirmDialog
           open

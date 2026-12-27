@@ -14,6 +14,9 @@ import { BrowserRouter } from 'react-router-dom';
 import { createFlagvaneApi } from './api/flagvane';
 import { App } from './App';
 import { loadConsoleConfig } from './config';
+import { captureInviteToken } from './pages/accept-invite/invite-token';
+
+captureInviteToken();
 
 const container = document.getElementById('root');
 if (container === null) {

@@ -58,7 +58,7 @@ function memberApiPath(org: string, userId: string): string {
  * @returns The parsed body.
  * @throws ApiResponseShapeError When the body does not match.
  */
-function parseBody<T>(schema: z.ZodType<T>, path: string, body: unknown): T {
+export function parseBody<T>(schema: z.ZodType<T>, path: string, body: unknown): T {
   const result = schema.safeParse(body);
   if (!result.success) {
     throw new ApiResponseShapeError(path, z.prettifyError(result.error));

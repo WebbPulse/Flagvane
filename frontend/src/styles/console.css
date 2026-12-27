@@ -396,6 +396,18 @@
   overflow-wrap: anywhere;
 }
 
+.fv-invites {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wp-space-4);
+}
+
+.fv-invite-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wp-space-2);
+}
+
 @media (max-width: 60rem) {
   .fv-main > .fv-sign-in {
     grid-template-columns: minmax(0, var(--fv-auth-max-width));
