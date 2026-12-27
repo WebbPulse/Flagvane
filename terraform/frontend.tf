@@ -1,6 +1,6 @@
 module "console" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
-  version = "2.97.1"
+  version = "2.98.0"
 
   name    = "${local.prefix}-console"
   comment = "Flagvane ${var.environment} console"
