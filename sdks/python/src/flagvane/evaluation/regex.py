@@ -6,16 +6,22 @@ identically: ``$`` is the end of the string only, ``.`` matches any character, `
 ASCII-only, and named groups, inline flags, lookbehind, backreferences, ``\s`` and identity escapes of
 non-syntax characters are outside it. The TypeScript SDK's ``regex.ts`` implements the same tokenizer.
 
+``matches`` only asks whether a pattern is found, so ``*`` and ``+`` on the first or last atom of an alternative of
+the whole pattern are redundant and are read as ``{0}`` and ``{1}``, and ``^`` before a leading ``.*`` or ``$``
+after a trailing ``.*`` is dropped. ``^.*foo.*$`` therefore searches for ``foo``, and is accepted.
+
 The dialect also refuses patterns that a backtracking engine can take too long to search with:
 
 * A repeating quantifier (anything but ``?``, ``{0,1}`` or ``{1}``) on a group that already holds a quantifier,
   an alternation or a lookahead, such as ``(a+)+``, ``(a|a)*`` or ``(a{1000}){1000}``.
 * Two long quantifiers (``*``, ``+``, ``{n,}`` or a bound above ``MAX_SHORT_REPEAT``) that can match a common
-  character, when every atom between them can match a character both can, such as ``a*a*``, ``a*aa*``,
-  ``a{0,99}a{0,99}`` or ``.*x.*``. ``a*b*``, ``[a-z]+-[a-z]+`` and ``[a-z.]+@[a-z.]+`` are accepted.
+  character, when every atom between them can match a character both can, such as ``ba*a*c``, ``x.*x.*x`` or
+  ``a{0,99}a{0,99}``. ``a*b*``, ``[a-z]+-[a-z]+`` and ``[a-z.]+@[a-z.]+`` are accepted. A pattern whose every
+  alternative starts with ``^`` is tried from one place only, so it may hold two such quantifiers but not
+  three: ``^[^@]+@[^@]+\.[^@]+$`` is accepted.
 * Short quantifiers, optional atoms and overlapping alternatives that together give more than ``MAX_PATHS`` ways
   to reach one point of the pattern, such as ``a?`` twelve times or ``a?a?a?b\w+``, counting a long
-  quantifier as ``LONG_PATHS``.
+  quantifier as ``LONG_PATHS``. An anchored pattern may have ``ANCHORED_SCALE`` times as many.
 * A long quantifier followed by more than ``MAX_ABSORBED`` atoms that can all match one of its characters.
 * More than ``MAX_SCANS`` lookaheads that hold a quantifier.
 * More than eight quantifiers whose end is still open at one point, such as ``a*b*c*d*e*f*g*h*i*``.
@@ -26,6 +32,7 @@ short attribute, so ``matches`` never matches one longer than ``MAX_SUBJECT_LENG
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from itertools import takewhile
 from typing import TYPE_CHECKING, Final
@@ -40,12 +47,15 @@ MAX_SUBJECT_LENGTH: Final = 1024
 MAX_SHORT_REPEAT: Final = 10
 LONG_PATHS: Final = 1024
 MAX_PATHS: Final = 3072
+ANCHORED_SCALE: Final = 1024
 MAX_ABSORBED: Final = 16
 MAX_SCANS: Final = 8
 
 _MAX_RUNS: Final = 8
 _MAX_SEPARATORS: Final = 64
 
+_TOKEN: Final = re.compile(r"\\.|\[\^?(?:\\.|[^\]\\])*\]|.", re.DOTALL)
+_REPEATS: Final = (["*"], ["+"])
 _BOUNDARIES: Final = frozenset("bB")
 _CONTROL_ESCAPES: Final[dict[str, str]] = {"n": "\n", "r": "\r", "t": "\t", "f": "\f", "v": "\v"}
 _HEX_DIGITS: Final = frozenset("0123456789abcdefABCDEF")
@@ -182,11 +192,12 @@ class _Run:
     separators: tuple[_CharSet, ...] = ()
     absorbed: int = 0
 
-    def absorb(self, atom: _CharSet) -> _Run | None:
+    def absorb(self, atom: _CharSet, scale: int) -> _Run | None:
         """Read one more atom after the quantifier.
 
         Args:
             atom: The characters the atom can match.
+            scale: How many times the usual paths the pattern may have.
 
         Returns:
             The run past the atom, or ``None`` when the atom fixes where the quantifier ended.
@@ -197,7 +208,7 @@ class _Run:
         shared = _intersect(self.chars, atom)
         if not shared:
             return None
-        budget = LONG_PATHS * MAX_ABSORBED
+        budget = LONG_PATHS * MAX_ABSORBED * scale
         absorbed = self.absorbed + 1
         if self.paths * absorbed > budget:
             alike = sum(1 for separator in self.separators if _intersect(separator, shared))
@@ -304,13 +315,15 @@ class _Tokenizer:
     read so far, which multiplies the cost of whatever follows. The first of ``_groups`` stands for the whole pattern.
     """
 
-    def __init__(self, pattern: str) -> None:
+    def __init__(self, pattern: str, scale: int) -> None:
         """Start reading a pattern.
 
         Args:
-            pattern: The pattern as written in the flag.
+            pattern: The pattern, with its redundant ends dropped.
+            scale: How many times the usual paths the pattern may have.
         """
         self._pattern = pattern
+        self._scale = scale
         self._position = 0
         self._output: list[str] = []
         self._groups: list[_Group] = [_Group(lookahead=False, entry=[])]
@@ -499,7 +512,7 @@ class _Tokenizer:
             _RejectedError: Too many atoms can match a character of an earlier long quantifier.
         """
         self._before_atom = self._runs
-        self._runs = [run for run in (run.absorb(chars) for run in self._runs) if run is not None]
+        self._runs = [run for run in (run.absorb(chars, self._scale) for run in self._runs) if run is not None]
         self._atom = chars
         group = self._groups[-1]
         group.consumed.extend(chars)
@@ -524,7 +537,7 @@ class _Tokenizer:
             _RejectedError: A search could take too many paths through the pattern.
         """
         self._alternatives *= group.alternatives()
-        if self._alternatives * self._most_paths > MAX_PATHS:
+        if self._alternatives * self._most_paths > MAX_PATHS * self._scale:
             raise _RejectedError
 
     def _repeat_atom(self, low: int, high: int | None) -> None:
@@ -548,7 +561,7 @@ class _Tokenizer:
         paths = own * max(linked, self._ambiguity)
         self._ambiguity *= min(own, linked)
         self._most_paths = max(self._most_paths, paths, apart * self._ambiguity)
-        if self._most_paths > MAX_PATHS:
+        if self._most_paths > MAX_PATHS * self._scale:
             raise _RejectedError
         runs = list(self._runs)
         if low == 0:
@@ -701,8 +714,6 @@ class _Tokenizer:
         Raises:
             _RejectedError: The pattern is outside the subset.
         """
-        if len(self._pattern) > MAX_PATTERN_LENGTH or any(_is_surrogate(ord(char)) for char in self._pattern):
-            raise _RejectedError
         quantifiable = False
         while self._peek() is not None:
             start = self._position
@@ -715,6 +726,65 @@ class _Tokenizer:
         return "".join(self._output)
 
 
+def _limit(tokens: list[str], index: int) -> bool:
+    """Rewrite a ``*`` or ``+`` to the fewest repeats it allows, in place.
+
+    The atom stays, so the tokenizer still reads it and still refuses whatever it would have refused.
+
+    Args:
+        tokens: The tokens of an alternative.
+        index: The quantifier's index.
+
+    Returns:
+        Whether what lies beyond the atom is now at the end of the alternative too.
+    """
+    optional = tokens[index] == "*"
+    tokens[index] = "{0}" if optional else "{1}"
+    return optional
+
+
+def _trim(tokens: list[str]) -> None:
+    """Drop what is redundant at the ends of one alternative of the whole pattern, in place.
+
+    Args:
+        tokens: The alternative's tokens.
+    """
+    if tokens[:2] == ["^", "."] and tokens[2:3] in _REPEATS:
+        del tokens[0]
+    if tokens[-1:] == ["$"]:
+        repeat = -3 if tokens[-2:-1] == ["?"] else -2
+        if tokens[repeat - 1 : repeat] == ["."] and tokens[repeat : repeat + 1] in _REPEATS:
+            tokens.pop()
+    index = 1
+    while tokens[index : index + 1] in _REPEATS and tokens[index - 1] != "^" and _limit(tokens, index):
+        index += 3 if tokens[index + 1 : index + 2] == ["?"] else 2
+    index = len(tokens) - (2 if tokens[-1:] == ["?"] else 1)
+    while index > 0 and tokens[index : index + 1] in _REPEATS and tokens[index - 1] != ")" and _limit(tokens, index):
+        index -= 3 if tokens[index - 2 : index - 1] == ["?"] else 2
+
+
+def _simplify(pattern: str) -> tuple[str, bool]:
+    """Drop the redundant ends of a pattern, which leaves whether it is found anywhere unchanged.
+
+    Args:
+        pattern: The pattern as written in the flag.
+
+    Returns:
+        The simplified pattern, and whether every alternative of it starts with ``^``.
+    """
+    alternatives: list[list[str]] = [[]]
+    depth = 0
+    for piece in _TOKEN.findall(pattern):
+        depth += (piece == "(") - (piece == ")")
+        if piece == "|" and depth == 0:
+            alternatives.append([])
+        else:
+            alternatives[-1].append(piece)
+    for tokens in alternatives:
+        _trim(tokens)
+    return "|".join("".join(tokens) for tokens in alternatives), all(tokens[:1] == ["^"] for tokens in alternatives)
+
+
 def portable_source(pattern: str) -> str | None:
     """Check a ``matches`` pattern against the portable dialect.
 
@@ -722,10 +792,13 @@ def portable_source(pattern: str) -> str | None:
         pattern: The pattern as written in the flag.
 
     Returns:
-        The equivalent source for Python ``re``, to compile with ``re.ASCII | re.DOTALL``, or ``None`` when
-        the pattern is outside the portable dialect.
+        Source for Python ``re`` that is found in the same strings, to compile with ``re.ASCII | re.DOTALL``,
+        or ``None`` when the pattern is outside the portable dialect.
     """
+    if len(pattern) > MAX_PATTERN_LENGTH or any(_is_surrogate(ord(char)) for char in pattern):
+        return None
+    simplified, anchored = _simplify(pattern)
     try:
-        return _Tokenizer(pattern).run()
+        return _Tokenizer(simplified, ANCHORED_SCALE if anchored else 1).run()
     except _RejectedError:
         return None

@@ -41,6 +41,25 @@ def example(name: str) -> dict[str, JSONValue]:
     return {str(key): value for key, value in document.items()}
 
 
+REFUSAL: Final = 'matches pattern "(a+)+" is outside the portable dialect or too slow to search'
+
+
+def refusing_snapshot() -> dict[str, JSONValue]:
+    """Build a snapshot whose ``banner-text`` flag holds a ``matches`` pattern the SDK refuses.
+
+    Returns:
+        The snapshot document.
+    """
+    document = example("server")
+    flags = document["flags"]
+    assert isinstance(flags, dict)
+    flag = flags["banner-text"]
+    assert isinstance(flag, dict)
+    clause: JSONValue = {"attribute": "email", "op": "matches", "values": ["(a+)+"]}
+    flag["rules"] = [{"id": "slow", "clauses": [clause], "variation": 1}]
+    return document
+
+
 @dataclass(frozen=True)
 class RecordedRequest:
     """A request the server received.

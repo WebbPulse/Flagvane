@@ -59,24 +59,66 @@ const CATASTROPHIC: readonly string[] = [
 ];
 
 const ADJACENT: readonly string[] = [
-  'a*a*$',
-  'a*a*a*(?=b)',
-  '\\w*\\w*\\w*[^\\w!]',
-  'a*b?a*',
-  '(a*|b)a*',
+  'ba*a*c',
+  'x?a*a*a*b',
+  'x\\w*\\w*\\w*[^\\w!]',
+  'ba*b?a*c',
+  '(a*|b)a*c',
   'a{1,}a{2,}',
-  'a*aa*aa*aa*$',
+  'ba*aa*aa*aa*c',
   'a{0,99}a{0,99}a{0,99}$',
-  '.*x.*',
-  '.*foo.*bar',
+  'foo.*bar.*baz',
+  '.*x.*x.*y',
+  '^.*a.*b.*c.*d$',
   `${'a?'.repeat(12)}b`,
   `${'(?:a|a)'.repeat(12)}b`,
-  `a*${'a'.repeat(17)}b`,
+  `ba*${'a'.repeat(17)}b`,
   '(?=.*b)'.repeat(9),
-  `.*ab${'a{0,2}'.repeat(6)}b`,
+  `b.*ab${'a{0,2}'.repeat(6)}b`,
   `${'a?'.repeat(11)}b\\w+c`,
   '(?:a(?=a))*',
-  'a*b*c*d*e*f*g*h*i*',
+  'xa*b*c*d*e*f*g*h*i*x',
+];
+
+const SAFE: readonly string[] = [
+  '.*foo.*',
+  '^.*foo.*$',
+  '^.*foo',
+  'foo.*$',
+  '^.*@.*$',
+  '^.+@.+$',
+  '.+foo.+',
+  '.*foo.*|.*bar.*',
+  '^.*(foo|bar).*$',
+  '^.*foo.*bar$',
+  '^(.*foo.*)$',
+  '^[^@]+@[^@]+\\.[^@]+$',
+  '[^@]+@[^@]+\\.[^@]+',
+  '^[a-z0-9]+[a-z0-9-]*$',
+  '^\\d+\\.?\\d*$',
+  '\\w*foo\\w*',
+  '^(?=.*[a-z])(?=.*\\d).*$',
+  'a*a*$',
+  'a|.*b.*$',
+  '^.*?foo.*?$',
+  '.*^foo',
+];
+
+const SUBJECTS: readonly string[] = [
+  '',
+  'foo',
+  'a foo b',
+  'foo\nbar',
+  'xfoo bar',
+  '@',
+  'a@b',
+  'a@b.c',
+  'a@@b.c',
+  '12.5',
+  '12.5.1',
+  'ab-1',
+  '-ab',
+  'aaa',
 ];
 
 const BOUNDED: readonly string[] = [
@@ -154,8 +196,8 @@ const REJECTED: readonly string[] = [
 describe('portableSource', () => {
   it.each(ACCEPTED)('accepts the portable pattern %j and compiles it', (pattern) => {
     const source = portableSource(pattern);
-    expect(source).toBe(pattern);
-    expect(() => new RegExp(pattern, 'su')).not.toThrow();
+    expect(source).not.toBeNull();
+    expect(() => new RegExp(source ?? '', 'su')).not.toThrow();
   });
 
   it.each(REJECTED)('rejects %j, which is outside the dialect', (pattern) => {
@@ -179,7 +221,29 @@ describe('portableSource', () => {
     expect(performance.now() - started).toBeLessThan(100);
   });
 
-  it('refuses a*a*a*(?=b) against 1 KiB in under 100 ms', () => {
+  it.each(SAFE)('accepts the common shape %j, found exactly where it always was', (pattern) => {
+    const source = portableSource(pattern);
+    expect(source).not.toBeNull();
+    const compiled = new RegExp(source ?? '', 'su');
+    const written = new RegExp(pattern, 'su');
+    for (const subject of SUBJECTS) {
+      expect(compiled.test(subject), subject).toBe(written.test(subject));
+    }
+  });
+
+  it.each(SAFE)('searches 1 KiB for the common shape %j in under 100 ms', (pattern) => {
+    const source = portableSource(pattern);
+    expect(source).not.toBeNull();
+    const compiled = new RegExp(source ?? '', 'su');
+    for (const unit of ['a', '1', '@', '.', 'fo', 'foo', 'a@', 'a@a.', 'foo\n']) {
+      const subject = `${unit.repeat(1024).slice(0, 1023)}!`;
+      const started = performance.now();
+      compiled.test(subject);
+      expect(performance.now() - started, unit).toBeLessThan(100);
+    }
+  });
+
+  it('refuses ba*a*a*c against 1 KiB in under 100 ms', () => {
     const flag = {
       key: 'flag',
       on: true,
@@ -190,7 +254,7 @@ describe('portableSource', () => {
       rules: [
         {
           id: 'rule',
-          clauses: [{ attribute: 'attr', op: 'matches', values: ['a*a*a*(?=b)'] }],
+          clauses: [{ attribute: 'attr', op: 'matches', values: ['ba*a*a*c'] }],
           variation: 1,
         },
       ],
@@ -199,7 +263,12 @@ describe('portableSource', () => {
     const started = performance.now();
     const result = evaluate(flag, { kind: 'user', targetingKey: 'user-1', attributes }, {}, {});
     expect(performance.now() - started).toBeLessThan(100);
-    expect(result).toMatchObject({ reason: 'ERROR', error_code: 'MALFORMED_FLAG' });
+    expect(result).toMatchObject({
+      reason: 'ERROR',
+      error_code: 'MALFORMED_FLAG',
+      error_message:
+        'matches pattern "ba*a*a*c" is outside the portable dialect or too slow to search',
+    });
   });
 
   it.each(['^(a+)+$', '(a|a)*$', '(a*)*$', '^(a+)?(a+)?$', '^(?:ab)+$'])(

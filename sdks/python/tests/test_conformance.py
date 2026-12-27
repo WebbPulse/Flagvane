@@ -17,7 +17,12 @@ if TYPE_CHECKING:
 
 FIXTURES: Final = Path(__file__).resolve().parents[3] / "spec" / "conformance"
 SCHEMA_FILE: Final = "schema.json"
-RESULT_DEFAULTS: Final[dict[str, JSONValue]] = {"rule_id": None, "error_code": None, "prerequisite_key": None}
+RESULT_DEFAULTS: Final[dict[str, JSONValue]] = {
+    "rule_id": None,
+    "error_code": None,
+    "prerequisite_key": None,
+    "error_message": None,
+}
 
 
 class _CaseRequired(TypedDict):
@@ -145,7 +150,8 @@ def test_engine_conforms(case: Case) -> None:
         case.get("flags", {}),  # pyright: ignore[reportArgumentType]
         case.get("hash_salt"),
     )
-    assert _canonical(asdict(result)) == _canonical({**RESULT_DEFAULTS, **case["expected"]})
+    actual = {**asdict(result), "error_message": None}
+    assert _canonical(actual) == _canonical({**RESULT_DEFAULTS, **case["expected"]})
 
 
 @pytest.mark.parametrize("entry", BUCKETS)
@@ -195,3 +201,6 @@ def test_matches_patterns_have_the_shared_outcome(entry: PatternCase) -> None:
         {},
     )
     assert (result.value, result.reason, result.error_code) == PATTERN_RESULTS[entry["outcome"]]
+    assert (result.error_message is not None) is (entry["outcome"] == "refused")
+    if result.error_message is not None:
+        assert _canonical(entry["pattern"]) in result.error_message

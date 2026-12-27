@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from flagvane import EvaluationDetails, FlagvaneClient, HttpRequest, HttpResponse
-from tests.config_server import CDN_PATH, SDK_KEY, ConfigServer, example
+from tests.config_server import CDN_PATH, REFUSAL, SDK_KEY, ConfigServer, example, refusing_snapshot
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -182,6 +182,24 @@ def test_unusable_flags_return_the_default_with_an_error_code(server: ConfigServ
     assert (missing.value, missing.error_code) == (True, "FLAG_NOT_FOUND")
     assert (mismatch.value, mismatch.reason, mismatch.error_code) == (3, "ERROR", "TYPE_MISMATCH")
     assert (off.value, off.reason, off.variation_index, off.error_code) == (True, "DISABLED", None, None)
+
+
+def test_a_refused_pattern_is_reported_once_and_in_the_details(
+    server: ConfigServer, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A flag whose pattern is refused serves the default, warns once and says why in its details."""
+    server.publish(refusing_snapshot())
+    context: EvaluationContext = {"targetingKey": "user-1", "attributes": {"email": "aaa"}}
+    with FlagvaneClient(SDK_KEY, base_url=server.base_url) as client:
+        client.wait_until_ready(WAIT)
+        assert client.string_value("banner-text", "none", context) == "none"
+        assert client.string_value("banner-text", "none", context) == "none"
+        details = client.string_details("banner-text", "none", context)
+        missing = client.string_details("no-such-flag", "none", context)
+    assert (details.reason, details.error_code, details.error_message) == ("ERROR", "MALFORMED_FLAG", REFUSAL)
+    assert missing.error_message is None
+    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert warnings == [f'Flagvane served the default for flag "banner-text": {REFUSAL}']
 
 
 class _RecordingTransport:

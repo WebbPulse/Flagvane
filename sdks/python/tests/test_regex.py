@@ -66,24 +66,66 @@ CATASTROPHIC: Final = [
 ]
 
 ADJACENT: Final = [
-    "a*a*$",
-    "a*a*a*(?=b)",
-    r"\w*\w*\w*[^\w!]",
-    "a*b?a*",
-    "(a*|b)a*",
+    "ba*a*c",
+    "x?a*a*a*b",
+    r"x\w*\w*\w*[^\w!]",
+    "ba*b?a*c",
+    "(a*|b)a*c",
     "a{1,}a{2,}",
-    "a*aa*aa*aa*$",
+    "ba*aa*aa*aa*c",
     "a{0,99}a{0,99}a{0,99}$",
-    ".*x.*",
-    ".*foo.*bar",
+    "foo.*bar.*baz",
+    ".*x.*x.*y",
+    "^.*a.*b.*c.*d$",
     "a?" * 12 + "b",
     "(?:a|a)" * 12 + "b",
-    "a*" + "a" * 17 + "b",
+    "ba*" + "a" * 17 + "b",
     "(?=.*b)" * 9,
-    ".*ab" + "a{0,2}" * 6 + "b",
+    "b.*ab" + "a{0,2}" * 6 + "b",
     "a?" * 11 + r"b\w+c",
     "(?:a(?=a))*",
-    "a*b*c*d*e*f*g*h*i*",
+    "xa*b*c*d*e*f*g*h*i*x",
+]
+
+SAFE: Final = [
+    ".*foo.*",
+    "^.*foo.*$",
+    "^.*foo",
+    "foo.*$",
+    "^.*@.*$",
+    "^.+@.+$",
+    ".+foo.+",
+    ".*foo.*|.*bar.*",
+    "^.*(foo|bar).*$",
+    "^.*foo.*bar$",
+    "^(.*foo.*)$",
+    r"^[^@]+@[^@]+\.[^@]+$",
+    r"[^@]+@[^@]+\.[^@]+",
+    "^[a-z0-9]+[a-z0-9-]*$",
+    r"^\d+\.?\d*$",
+    r"\w*foo\w*",
+    r"^(?=.*[a-z])(?=.*\d).*$",
+    "a*a*$",
+    "a|.*b.*$",
+    "^.*?foo.*?$",
+    ".*^foo",
+]
+
+SUBJECTS: Final = [
+    "",
+    "foo",
+    "a foo b",
+    "foo\nbar",
+    "xfoo bar",
+    "@",
+    "a@b",
+    "a@b.c",
+    "a@@b.c",
+    "12.5",
+    "12.5.1",
+    "ab-1",
+    "-ab",
+    "aaa",
 ]
 
 BOUNDED: Final = [
@@ -244,8 +286,40 @@ def test_accepted_overlapping_pattern_searches_1_kib_quickly(pattern: str) -> No
     assert time.perf_counter() - started < 0.1
 
 
+@pytest.mark.parametrize("pattern", SAFE)
+def test_common_safe_shapes_match_what_they_always_matched(pattern: str) -> None:
+    """Accept a common shape, and find it in exactly the subjects the pattern as written is found in.
+
+    Args:
+        pattern: A pattern whose redundant ends are dropped, or that is anchored.
+    """
+    source = portable_source(pattern)
+    assert source is not None
+    written = re.compile(pattern.replace("$", r"\Z"), re.ASCII | re.DOTALL)
+    compiled = re.compile(source, re.ASCII | re.DOTALL)
+    for subject in SUBJECTS:
+        assert (compiled.search(subject) is None) is (written.search(subject) is None), subject
+
+
+@pytest.mark.parametrize("pattern", SAFE)
+def test_common_safe_shapes_search_1_kib_quickly(pattern: str) -> None:
+    """Search 1 KiB subjects aimed at backtracking with a common shape in under 100 ms each.
+
+    Args:
+        pattern: A pattern whose redundant ends are dropped, or that is anchored.
+    """
+    source = portable_source(pattern)
+    assert source is not None
+    compiled = re.compile(source, re.ASCII | re.DOTALL)
+    for unit in ("a", "1", "@", ".", "fo", "foo", "a@", "a@a.", "foo\n"):
+        subject = (unit * 1024)[:1023] + "!"
+        started = time.perf_counter()
+        compiled.search(subject)
+        assert time.perf_counter() - started < 0.1, unit
+
+
 def test_evaluating_a_polynomial_pattern_on_1_kib_is_refused_quickly() -> None:
-    """Answer a flag error, without searching, for ``a*a*a*(?=b)`` against 1 KiB in under 100 ms."""
+    """Answer a flag error, without searching, for ``ba*a*a*c`` against 1 KiB in under 100 ms."""
     flag: JSONValue = {
         "key": "flag",
         "on": True,
@@ -256,7 +330,7 @@ def test_evaluating_a_polynomial_pattern_on_1_kib_is_refused_quickly() -> None:
         "rules": [
             {
                 "id": "rule",
-                "clauses": [{"attribute": "attr", "op": "matches", "values": ["a*a*a*(?=b)"]}],
+                "clauses": [{"attribute": "attr", "op": "matches", "values": ["ba*a*a*c"]}],
                 "variation": 1,
             }
         ],
@@ -265,6 +339,7 @@ def test_evaluating_a_polynomial_pattern_on_1_kib_is_refused_quickly() -> None:
     result = evaluate(flag, {"kind": "user", "targetingKey": "user-1", "attributes": {"attr": "a" * 1024}}, {}, {})
     assert time.perf_counter() - started < 0.1
     assert (result.reason, result.error_code) == ("ERROR", "MALFORMED_FLAG")
+    assert result.error_message == ('matches pattern "ba*a*a*c" is outside the portable dialect or too slow to search')
 
 
 @pytest.mark.parametrize("pattern", ["^(a+)+$", "(a|a)*$", "(a*)*$", "^(a+)?(a+)?$", "^(?:ab)+$"])

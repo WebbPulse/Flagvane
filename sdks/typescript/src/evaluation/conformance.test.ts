@@ -222,7 +222,8 @@ describe('conformance fixtures', () => {
 describe.each(FILES.filter((file) => file.cases.length > 0))('$stem', ({ cases }) => {
   it.each(cases)('$name', (entry) => {
     const result = evaluate(entry.flag, entry.context, entry.segments, entry.flags, entry.hashSalt);
-    expect(result).toStrictEqual({ ...RESULT_DEFAULTS, ...entry.expected });
+    const { error_message: _message, ...actual } = result;
+    expect(actual).toStrictEqual({ ...RESULT_DEFAULTS, ...entry.expected });
   });
 });
 
@@ -266,6 +267,12 @@ describe('matches pattern outcomes', () => {
       ],
     };
     const context = { kind: 'user', targetingKey: 'user-1', attributes: { attr: subject } };
-    expect(evaluate(flag, context, {}, {})).toMatchObject(PATTERN_RESULTS[outcome]);
+    const result = evaluate(flag, context, {}, {});
+    expect(result).toMatchObject(PATTERN_RESULTS[outcome]);
+    expect(result.error_message).toBe(
+      outcome === 'refused'
+        ? `matches pattern ${JSON.stringify(pattern)} is outside the portable dialect or too slow to search`
+        : undefined,
+    );
   });
 });

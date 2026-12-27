@@ -35,7 +35,8 @@ def evaluate(
 
     The flag and context are validated in full before evaluation. Segments and prerequisite
     flags are validated when evaluation first reaches them. Malformed input never raises: it
-    yields an ``ERROR`` result carrying an error code.
+    yields an ``ERROR`` result carrying an error code, with a message naming any refused
+    ``matches`` pattern.
 
     Args:
         flag: The flag config, shaped like ``FlagConfig``.
@@ -58,7 +59,9 @@ def evaluate(
         evaluation = _Evaluation(parsed_context, segments, flags_by_key, hash_salt)
         return evaluation.flag(parsed_flag, (parsed_flag.key,))
     except EvaluationError as error:
-        return EvaluationResult(value=None, variation_index=None, reason="ERROR", error_code=error.code)
+        return EvaluationResult(
+            value=None, variation_index=None, reason="ERROR", error_code=error.code, error_message=error.message
+        )
     except RecursionError:
         return EvaluationResult(value=None, variation_index=None, reason="ERROR", error_code="GENERAL")
 

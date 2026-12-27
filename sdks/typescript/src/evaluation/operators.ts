@@ -159,6 +159,20 @@ function buildStringTest(op: string, values: readonly unknown[], code: ErrorCode
 }
 
 /**
+ * Builds the error that names a refused `matches` pattern.
+ *
+ * @param pattern - The pattern as written in the flag.
+ * @param code - The error code to report.
+ * @returns The error, whose message is the same in every SDK.
+ */
+function refused(pattern: string, code: ErrorCode): EvaluationError {
+  return new EvaluationError(
+    code,
+    `matches pattern ${JSON.stringify(pattern)} is outside the portable dialect or too slow to search`,
+  );
+}
+
+/**
  * Compiles a `matches` pattern in the portable dialect, with ASCII shorthands and `.` matching
  * any character.
  *
@@ -170,12 +184,12 @@ function buildStringTest(op: string, values: readonly unknown[], code: ErrorCode
 function compile(pattern: string, code: ErrorCode): RegExp {
   const source = portableSource(pattern);
   if (source === null) {
-    throw new EvaluationError(code);
+    throw refused(pattern, code);
   }
   try {
     return new RegExp(source, 'su');
   } catch {
-    throw new EvaluationError(code);
+    throw refused(pattern, code);
   }
 }
 

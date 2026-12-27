@@ -32,4 +32,6 @@ export interface EvaluationDetails<T> {
   readonly ruleId: string | null;
   /** Why the default was returned, set only when `reason` is `ERROR`. */
   readonly errorCode: FlagErrorCode | null;
+  /** What to fix, set only when `errorCode` alone does not say, as for a refused `matches` pattern. */
+  readonly errorMessage?: string;
 }

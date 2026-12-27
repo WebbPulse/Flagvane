@@ -8,16 +8,24 @@
  * backreferences, `\s` and identity escapes of non-syntax characters are outside it. The Python
  * SDK's `regex.py` implements the same tokenizer.
  *
+ * `matches` only asks whether a pattern is found, so `*` and `+` on the first or last atom of an
+ * alternative of the whole pattern are redundant and are read as `{0}` and `{1}`, and `^` before a
+ * leading `.*` or `$` after a trailing `.*` is dropped. `^.*foo.*$` therefore searches for `foo`, and
+ * is accepted.
+ *
  * The dialect also refuses patterns that a backtracking engine can take too long to search with:
  *
  * - A repeating quantifier (anything but `?`, `{0,1}` or `{1}`) on a group that already holds a
  *   quantifier, an alternation or a lookahead, such as `(a+)+`, `(a|a)*` or `(a{1000}){1000}`.
  * - Two long quantifiers (`*`, `+`, `{n,}` or a bound above {@link MAX_SHORT_REPEAT}) that can match
- *   a common character, when every atom between them can match a character both can, such as `a*a*`,
- *   `a*aa*`, `a{0,99}a{0,99}` or `.*x.*`. `a*b*`, `[a-z]+-[a-z]+` and `[a-z.]+@[a-z.]+` are accepted.
+ *   a common character, when every atom between them can match a character both can, such as
+ *   `ba*a*c`, `x.*x.*x` or `a{0,99}a{0,99}`. `a*b*`, `[a-z]+-[a-z]+` and `[a-z.]+@[a-z.]+` are
+ *   accepted. A pattern whose every alternative starts with `^` is tried from one place only, so it
+ *   may hold two such quantifiers but not three: `^[^@]+@[^@]+\.[^@]+$` is accepted.
  * - Short quantifiers, optional atoms and overlapping alternatives that together give more than
  *   {@link MAX_PATHS} ways to reach one point of the pattern, such as `a?` twelve times or
- *   `a?a?a?b\w+`, counting a long quantifier as {@link LONG_PATHS}.
+ *   `a?a?a?b\w+`, counting a long quantifier as {@link LONG_PATHS}. An anchored pattern
+ *   may have {@link ANCHORED_SCALE} times as many.
  * - A long quantifier followed by more than {@link MAX_ABSORBED} atoms that can all match one of its
  *   characters.
  * - More than {@link MAX_SCANS} lookaheads that hold a quantifier.
@@ -51,12 +59,16 @@ export const LONG_PATHS = 1024;
 /** The most paths a search may have to one point of a pattern. */
 export const MAX_PATHS = 3072;
 
+/** How many times as many paths a pattern anchored with `^` may have, being tried from one place. */
+export const ANCHORED_SCALE = 1024;
+
 /** The most atoms after a long quantifier that may match one of its characters. */
 export const MAX_ABSORBED = 16;
 
 /** The most lookaheads holding a quantifier. */
 export const MAX_SCANS = 8;
 
+const TOKEN = /\\.|\[\^?(?:\\.|[^\]\\])*\]|./gsu;
 const BOUNDARIES: ReadonlySet<string> = new Set('bB');
 const CONTROL_ESCAPES: ReadonlyMap<string, string> = new Map([
   ['n', '\n'],
@@ -230,16 +242,21 @@ interface Run {
  *
  * @param run - The quantifier.
  * @param atom - The characters the atom can match.
+ * @param scale - How many times the usual paths the pattern may have.
  * @returns The run past the atom, in a list that is empty when the atom fixes where the quantifier
  * ended.
  * @throws {@link RejectedError} Too many atoms can match one of the quantifier's characters.
  */
-function absorb({ chars, paths, separators, absorbed }: Run, atom: CharSet): readonly Run[] {
+function absorb(
+  { chars, paths, separators, absorbed }: Run,
+  atom: CharSet,
+  scale: number,
+): readonly Run[] {
   const shared = intersect(chars, atom);
   if (shared.length === 0) {
     return [];
   }
-  const budget = LONG_PATHS * MAX_ABSORBED;
+  const budget = LONG_PATHS * MAX_ABSORBED * scale;
   const total = absorbed + 1;
   if (paths * total > budget) {
     const alike = separators.filter((separator) => overlap(separator, shared)).length;
@@ -382,9 +399,13 @@ class Tokenizer {
   /**
    * Starts reading a pattern.
    *
-   * @param pattern - The pattern as written in the flag.
+   * @param pattern - The pattern, with its redundant ends dropped.
+   * @param scale - How many times the usual paths the pattern may have.
    */
-  constructor(pattern: string) {
+  constructor(
+    pattern: string,
+    private readonly scale: number,
+  ) {
     this.chars = Array.from(pattern);
   }
 
@@ -585,7 +606,7 @@ class Tokenizer {
    */
   private consume(chars: CharSet): void {
     this.beforeAtom = this.runs;
-    this.runs = this.runs.flatMap((run) => absorb(run, chars));
+    this.runs = this.runs.flatMap((run) => absorb(run, chars, this.scale));
     this.atom = chars;
     this.group.consumed.push(...chars);
     if (this.group.leading) {
@@ -613,7 +634,7 @@ class Tokenizer {
    */
   private finishAlternatives(group: Group): void {
     this.alternatives *= countAlternatives([...group.leads, group.lead]);
-    if (this.alternatives * this.mostPaths > MAX_PATHS) {
+    if (this.alternatives * this.mostPaths > MAX_PATHS * this.scale) {
       throw new RejectedError();
     }
   }
@@ -639,7 +660,7 @@ class Tokenizer {
     const paths = own * Math.max(linked, this.ambiguity);
     this.ambiguity *= Math.min(own, linked);
     this.mostPaths = Math.max(this.mostPaths, paths, apart * this.ambiguity);
-    if (this.mostPaths > MAX_PATHS) {
+    if (this.mostPaths > MAX_PATHS * this.scale) {
       throw new RejectedError();
     }
     const runs = [...this.runs];
@@ -810,12 +831,6 @@ class Tokenizer {
    * @throws {@link RejectedError} The pattern is outside the subset.
    */
   run(): void {
-    if (
-      this.chars.length > MAX_PATTERN_LENGTH ||
-      this.chars.some((char) => isSurrogate(codePoint(char)))
-    ) {
-      throw new RejectedError();
-    }
     let quantifiable = false;
     for (let char = this.peek(); char !== undefined; char = this.peek()) {
       this.take();
@@ -829,21 +844,92 @@ class Tokenizer {
 }
 
 /**
+ * Rewrites a `*` or `+` to the fewest repeats it allows. The atom stays, so the tokenizer still
+ * reads it and still refuses whatever it would have refused.
+ *
+ * @param tokens - The tokens of an alternative, changed in place.
+ * @param index - The quantifier's index.
+ * @returns Whether what lies beyond the atom is now at the end of the alternative too.
+ */
+function limit(tokens: string[], index: number): boolean {
+  const optional = tokens[index] === '*';
+  tokens[index] = optional ? '{0}' : '{1}';
+  return optional;
+}
+
+/**
+ * Drops what is redundant at the ends of one alternative of the whole pattern.
+ *
+ * @param tokens - The alternative's tokens, changed in place.
+ */
+function trim(tokens: string[]): void {
+  const repeats = (index: number): boolean => tokens[index] === '*' || tokens[index] === '+';
+  if (tokens[0] === '^' && tokens[1] === '.' && repeats(2)) {
+    tokens.shift();
+  }
+  if (tokens.at(-1) === '$') {
+    const repeat = tokens.length - (tokens.at(-2) === '?' ? 3 : 2);
+    if (tokens[repeat - 1] === '.' && repeats(repeat)) {
+      tokens.pop();
+    }
+  }
+  let index = 1;
+  while (repeats(index) && tokens[index - 1] !== '^' && limit(tokens, index)) {
+    index += tokens[index + 1] === '?' ? 3 : 2;
+  }
+  index = tokens.length - (tokens.at(-1) === '?' ? 2 : 1);
+  while (index > 0 && repeats(index) && tokens[index - 1] !== ')' && limit(tokens, index)) {
+    index -= tokens[index - 2] === '?' ? 3 : 2;
+  }
+}
+
+/**
+ * Drops the redundant ends of a pattern, which leaves whether it is found anywhere unchanged.
+ *
+ * @param pattern - The pattern as written in the flag.
+ * @returns The simplified pattern, and whether every alternative of it starts with `^`.
+ */
+function simplify(pattern: string): readonly [source: string, anchored: boolean] {
+  let tokens: string[] = [];
+  const alternatives = [tokens];
+  let depth = 0;
+  for (const token of pattern.match(TOKEN) ?? []) {
+    depth += Number(token === '(') - Number(token === ')');
+    if (token === '|' && depth === 0) {
+      tokens = [];
+      alternatives.push(tokens);
+    } else {
+      tokens.push(token);
+    }
+  }
+  alternatives.forEach(trim);
+  return [
+    alternatives.map((alternative) => alternative.join('')).join('|'),
+    alternatives.every(([first]) => first === '^'),
+  ];
+}
+
+/**
  * Checks a `matches` pattern against the portable dialect.
  *
  * @param pattern - The pattern as written in the flag.
- * @returns The source for JavaScript `RegExp`, to compile with the `su` flags, or `null` when the
- * pattern is outside the portable dialect. The JavaScript source is the pattern itself.
+ * @returns Source for JavaScript `RegExp` that is found in the same strings, to compile with the
+ * `su` flags, or `null` when the pattern is outside the portable dialect.
  * @throws {Error} Whatever the tokenizer throws other than its own rejection.
  */
 export function portableSource(pattern: string): string | null {
+  const chars = Array.from(pattern);
+  if (chars.length > MAX_PATTERN_LENGTH || chars.some((char) => isSurrogate(codePoint(char)))) {
+    return null;
+  }
+  const [source, anchored] = simplify(pattern);
   try {
-    new Tokenizer(pattern).run();
+    new Tokenizer(source, anchored ? ANCHORED_SCALE : 1).run();
   } catch (error) {
     if (error instanceof RejectedError) {
       return null;
     }
     throw error;
   }
-  return pattern;
+  return source;
 }
