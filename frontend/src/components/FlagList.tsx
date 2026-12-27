@@ -150,7 +150,6 @@ export function FlagList() {
       {environments.isLoading || flags.isLoading ? <Spinner label="Loading flags" /> : null}
       {flags.items?.length === 0 ? (
         <EmptyState
-          className="fv-no-flags"
           size="lg"
           icon={<RaisedFlag />}
           title="This project has no flags yet."

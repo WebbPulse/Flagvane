@@ -189,6 +189,7 @@
   flex: 1;
   width: auto;
   min-height: 0;
+  aspect-ratio: 3 / 2;
 }
 
 .fv-raised-flag {
@@ -201,6 +202,7 @@
 .fv-raised-flag > svg {
   width: var(--fv-raised-flag-width);
   height: auto;
+  aspect-ratio: 3 / 2;
 }
 
 .fv-state-change {
@@ -405,6 +407,7 @@
     gap: var(--wp-space-2);
     height: auto;
     min-height: 0;
+    border-left: 0;
   }
 
   .fv-hoist > svg {
