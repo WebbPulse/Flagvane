@@ -28,7 +28,7 @@ from typing import Any, Final, override
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter
 from pydantic import ValidationError
-from webbpulse.billing.core import Limit, Plan, PlanCatalogue
+from webbpulse.billing.core import Entitlements, Limit, Plan, PlanCatalogue
 from webbpulse.billing.fastapi import BillingUrls, billing_router
 from webbpulse.billing.stripe import BillingDirectory, BillingService, load_billing_stripe_settings
 from webbpulse.billing.usage import UsageReader
@@ -66,6 +66,9 @@ PRO_EVALUATIONS_LOOKUP_KEY: Final = "flag_pro_evaluations"
 
 FREE_EVALUATIONS_PER_MONTH: Final = 1_000_000
 """Evaluations the free plan allows a month, matching ``stripe_pricing.free_evaluations_per_month``."""
+
+FREE_SEATS: Final = 3
+"""Members an org without a working Pro plan may have, matching ``stripe_pricing.free_seats``."""
 
 PRO_INCLUDED_EVALUATIONS: Final = 10_000_000
 """Evaluations Pro includes a month, matching ``stripe_pricing.pro_included_evaluations``."""
@@ -114,6 +117,20 @@ UNCONFIGURED_CONSOLE_URL: Final = "https://console.invalid"
 """The console URL the routes are built with while none is configured; `ConsoleGatedGateway` keeps it from Stripe."""
 
 _log = get_logger(__name__)
+
+
+def seat_limit(granted: Entitlements) -> int | None:
+    """Read how many members an org's plan allows.
+
+    Args:
+        granted: The org's entitlements.
+
+    Returns:
+        ``None``, no limit, while Pro is in force, and `FREE_SEATS` otherwise.
+    """
+    if granted.can_work and granted.plan is not None and granted.plan.lookup_key == PRO_LOOKUP_KEY:
+        return None
+    return FREE_SEATS
 
 
 class LoggedAuditSink:

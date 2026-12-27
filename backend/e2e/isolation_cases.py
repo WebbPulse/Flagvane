@@ -28,6 +28,8 @@ FLAG: Final = f"{PROJECT}/flags/{{flag_key}}"
 SDK_KEYS: Final = f"{ENVIRONMENT}/sdk-keys"
 BILLING: Final = f"{ORG_PATH}/billing"
 MEMBERS: Final = f"{ORG_PATH}/members"
+INVITES: Final = f"{ORG_PATH}/invites"
+INVITE: Final = f"{INVITES}/{{invite_id}}"
 
 EXCLUDED_ROUTES: Final[Mapping[tuple[str, str], str]] = {}
 """Org-scoped routes the staging run leaves to the unit walk, each with the reason."""
@@ -65,7 +67,7 @@ class SeededOrg:
 
     Attributes:
         params: The path parameters naming them: project, environment and flag keys, the SDK key id,
-            and the owner's user id.
+            the pending invite's id, and the owner's user id.
         markers: Text that belongs to the org's resources and must never reach another org.
         project_name: The project's display name.
         flag_name: The flag's display name.
@@ -144,6 +146,18 @@ def flag_body(key: str, name: str) -> dict[str, JsonValue]:
     }
 
 
+def invite_body(tag: str) -> dict[str, JsonValue]:
+    """An invite's create body, addressed to the SES mailbox simulator so a staging run mails nobody.
+
+    Args:
+        tag: Makes the address unique.
+
+    Returns:
+        The body.
+    """
+    return {"email": f"success+{tag}@simulator.amazonses.com", "role": "viewer"}
+
+
 def owner_user_id(requester: Requester, org_id: str) -> str:
     """Read the user id of the org's sole member, its owner, from the members list.
 
@@ -169,7 +183,7 @@ def owner_user_id(requester: Requester, org_id: str) -> str:
 
 
 def seed_org(requester: Requester, org_id: str, suffix: str | None = None) -> SeededOrg:
-    """Create a project, an environment, a flag and an SDK key in one org as its owner, and read its owner's id.
+    """Create a project, an environment, a flag, an SDK key and an invite in one org, and read its owner's id.
 
     Args:
         requester: The org owner's client.
@@ -193,16 +207,18 @@ def seed_org(requester: Requester, org_id: str, suffix: str | None = None) -> Se
     keys = f"{project}/environments/{environment_key}/sdk-keys"
     minted = _created(requester.request("POST", keys, json={"kind": "server", "name": f"Backend {tag}"}), "SDK key")
     key_id = str(json.loads(minted.text)["id"])
+    invited = _created(requester.request("POST", f"/v1/orgs/{org_id}/invites", json=invite_body(tag)), "invite")
     params = {
         "project_key": project_key,
         "environment_key": environment_key,
         "flag_key": flag_key,
         "key_id": key_id,
+        "invite_id": str(json.loads(invited.text)["invite_id"]),
         "user_id": owner_user_id(requester, org_id),
     }
     return SeededOrg(
         params=params,
-        markers=(f"Web {tag}", f"Prod {tag}", f"Checkout {tag}", f"Backend {tag}"),
+        markers=(f"Web {tag}", f"Prod {tag}", f"Checkout {tag}", f"Backend {tag}", f"success+{tag}@"),
         project_name=f"Web {tag}",
         flag_name=f"Checkout {tag}",
     )
@@ -246,6 +262,11 @@ def _evaluation(resource: SeededResource) -> JsonValue:
 def _role_change(_: SeededResource) -> JsonValue:
     """The body of a member role change, demoting the owner org's owner."""
     return {"role": "member"}
+
+
+def _invite(_: SeededResource) -> JsonValue:
+    """The body of an invite to an address no org has invited."""
+    return invite_body(f"intruder-{secrets.token_hex(4)}")
 
 
 def _checkout(_: SeededResource) -> JsonValue:
@@ -303,6 +324,10 @@ CASE_SHAPES: Final[tuple[CaseShape, ...]] = (
     CaseShape("PATCH", f"{MEMBERS}/{{user_id}}", _role_change),
     CaseShape("DELETE", f"{MEMBERS}/{{user_id}}"),
     CaseShape("DELETE", f"{ORG_PATH}/membership"),
+    CaseShape("GET", INVITES, owner_statuses=OK),
+    CaseShape("POST", INVITES, _invite),
+    CaseShape("POST", f"{INVITE}/resend"),
+    CaseShape("POST", f"{INVITE}/revoke"),
     CaseShape("DELETE", ORG_PATH),
 )
 """Every probed route, the org delete last so no later case targets a deleted org.

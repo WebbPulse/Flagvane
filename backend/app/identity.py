@@ -9,6 +9,7 @@ With ``IDENTITY_DEVICE_GRANT_ENABLED`` on, the issuer also mounts the OAuth devi
 ``flagvane login`` signs in through, over the ``device-codes`` and ``device-grants`` tables.
 """
 
+from collections.abc import Callable
 from typing import Final
 
 from fastapi import APIRouter
@@ -40,6 +41,41 @@ def build_identity_settings() -> IdentitySettings:
         pydantic.ValidationError: When a required ``IDENTITY_*`` variable is missing or malformed.
     """
     return IdentitySettings()  # pyright: ignore[reportCallIssue]
+
+
+def verified_email_lookup(settings: Settings) -> Callable[[str], str | None]:
+    """Build the lookup of a user's verified address in this deployment's users table.
+
+    The address is read from the row rather than the access token, which carries none, so a
+    changed or disabled account counts at once.
+
+    Args:
+        settings: The application settings naming the identity table prefix and the switch.
+
+    Returns:
+        A function from a user id to their address, or to ``None`` for an unknown, disabled or
+        unverified user and for everyone while the identity routes are off.
+    """
+    if not settings.identity_enabled:
+        return lambda _user_id: None
+    hooks: DynamoUsersHooks[User] = DynamoUsersHooks(prefix=settings.identity_table_prefix)
+
+    def lookup(user_id: str) -> str | None:
+        """Read one user's verified address.
+
+        Args:
+            user_id: The user's id.
+
+        Returns:
+            The address, or ``None`` when there is no usable one.
+        """
+        user = hooks.load_user_by_id(user_id)
+        if user is None or user.get("disabled") or user.get("email_verified") is not True:
+            return None
+        email = user.get("email")
+        return email if isinstance(email, str) and email else None
+
+    return lookup
 
 
 def build_device_grant_stores(settings: Settings) -> DeviceGrantStores | None:
