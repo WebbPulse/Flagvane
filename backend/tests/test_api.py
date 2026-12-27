@@ -136,6 +136,47 @@ def test_list_projects_pages_and_hides_archived(owner: TestClient, base: str) ->
     assert [p["key"] for p in everything["items"]] == ["a", "b", "c"]
 
 
+def test_list_flags_can_list_only_archived_ones(owner: TestClient, seeded: str) -> None:
+    """``archived=only`` pages through archived flags, reading past live ones, until none is left."""
+    for key in ("a", "b", "c", "d", "e"):
+        owner.post(f"{seeded}/flags", json={**BOOLEAN_FLAG, "key": key})
+    for key in ("c", "e"):
+        owner.post(f"{seeded}/flags/{key}/archive", json={"version": 1})
+
+    first = owner.get(f"{seeded}/flags", params={"archived": "only", "limit": 1}).json()
+    second = owner.get(f"{seeded}/flags", params={"archived": "only", "limit": 1, "cursor": first["cursor"]}).json()
+    rest = owner.get(f"{seeded}/flags", params={"archived": "only", "limit": 1, "cursor": second["cursor"]}).json()
+
+    assert [flag["key"] for flag in first["items"]] == ["c"]
+    assert [flag["key"] for flag in second["items"]] == ["e"]
+    assert (rest["items"], rest["cursor"]) == ([], None)
+
+
+def test_archived_only_lists_no_live_flag_whatever_else_is_asked(owner: TestClient, seeded: str) -> None:
+    """``archived=only`` wins over ``include_archived``, and a restored flag leaves the list."""
+    params = {"archived": "only", "include_archived": True}
+    before = owner.get(f"{seeded}/flags", params=params).json()
+    owner.post(f"{seeded}/flags/new-checkout/archive", json={"version": 1})
+    archived = owner.get(f"{seeded}/flags", params=params).json()
+    owner.post(f"{seeded}/flags/new-checkout/restore", json={"version": 2})
+    restored = owner.get(f"{seeded}/flags", params=params).json()
+
+    assert before["items"] == []
+    assert [flag["key"] for flag in archived["items"]] == ["new-checkout"]
+    assert restored["items"] == []
+
+
+def test_the_archived_filter_is_validated_and_only_on_flags(owner: TestClient, base: str, seeded: str) -> None:
+    """An unknown filter value is refused, as is the filter on a list without it."""
+    unknown = owner.get(f"{seeded}/flags", params={"archived": "all"})
+    projects = owner.get(f"{base}/projects", params={"archived": "only"})
+    missing = owner.get(f"{base}/projects/missing/flags", params={"archived": "only"})
+
+    assert unknown.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert projects.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert missing.status_code == HTTPStatus.NOT_FOUND
+
+
 def test_a_malformed_cursor_is_a_bad_request(owner: TestClient, base: str) -> None:
     """A cursor the service did not issue is refused with 400."""
     response = owner.get(f"{base}/projects", params={"cursor": "not-a-cursor"})
