@@ -379,6 +379,7 @@ class Tokenizer {
  * @param pattern - The pattern as written in the flag.
  * @returns The source for JavaScript `RegExp`, to compile with the `su` flags, or `null` when the
  * pattern is outside the portable dialect. The JavaScript source is the pattern itself.
+ * @throws {Error} Whatever the tokenizer throws other than its own rejection.
  */
 export function portableSource(pattern: string): string | null {
   try {

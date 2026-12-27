@@ -9,6 +9,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
+import { forgetPagedList } from '../api/paged-cache';
 import { queryKeys } from '../api/query-keys';
 import { flagSchema, flagUpdateSchema, type Flag, type FlagUpdate } from '../api/schemas';
 import { projectPath, useRouteParam } from '../routes';
@@ -47,6 +48,12 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
     keys,
   );
 
+  /** Drops the flag list's held rows and returns to it. */
+  const backToList = () => {
+    forgetPagedList(queryKeys.flags(org, project));
+    void navigate(projectPath(org, project));
+  };
+
   /**
    * Validates the form against the update schema and saves the changes.
    *
@@ -66,18 +73,12 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
       return;
     }
     setProblems([]);
-    save.mutate(parsed.data).then(
-      () => navigate(projectPath(org, project)),
-      () => undefined,
-    );
+    save.mutate(parsed.data).then(backToList, () => undefined);
   };
 
   /** Archives the flag and returns to the flag list. */
   const archiveFlag = () => {
-    archive.mutate().then(
-      () => navigate(projectPath(org, project)),
-      () => undefined,
-    );
+    archive.mutate().then(backToList, () => undefined);
   };
 
   const failures = [
