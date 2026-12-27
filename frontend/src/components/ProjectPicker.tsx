@@ -1,29 +1,40 @@
 /**
- * Lists an org's projects so one can be opened.
+ * An org's projects: the live ones to open, the archived ones to restore, and
+ * the dialog creating a new one.
  */
 
 import { errorMessage } from '@webbpulse/api-client';
 import { DEFAULT_POLL_INTERVAL_MS, usePagedList } from '@webbpulse/api-client/react';
-import { Button, EmptyState, Spinner } from '@webbpulse/ui';
+import { Button, EmptyState, SkeletonRows, Tabs } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
 import { pageFetcher } from '../api/flagvane';
+import { useOrgPermission } from '../api/org-permission';
 import { queryKeys } from '../api/query-keys';
 import type { Project } from '../api/schemas';
 import { billingPath, projectPath, useRouteParam } from '../routes';
+import { ArchivedProjects } from './ArchivedProjects';
 import { RaisedFlag } from './Brand';
 import { ErrorList } from './ErrorList';
+import { PageHeader } from './PageHeader';
+import { ProjectCreateDialog } from './ProjectCreateDialog';
+
+/** Props of {@link LiveProjects}. */
+interface LiveProjectsProps {
+  /** The org id. */
+  org: string;
+}
 
 /**
  * Renders the org's live projects as links to their flag lists, a page at a
- * time with page one kept fresh, and a link to the org's billing.
+ * time with page one kept fresh.
  *
- * @returns The page.
+ * @param props - The org.
+ * @returns The list.
  */
-export function ProjectPicker() {
+function LiveProjects({ org }: LiveProjectsProps) {
   const api = useFlagvaneApi();
-  const org = useRouteParam('org');
   const projects = usePagedList<Project>({
     queryKey: queryKeys.projects(org),
     fetchPage: pageFetcher((options) => api.listProjects(org, options)),
@@ -32,11 +43,7 @@ export function ProjectPicker() {
   });
 
   return (
-    <section>
-      <h2>Projects</h2>
-      <p>
-        <Link to={billingPath(org)}>Billing</Link>
-      </p>
+    <div className="fv-project-view">
       <ErrorList
         messages={
           projects.error === null
@@ -44,22 +51,57 @@ export function ProjectPicker() {
             : [errorMessage(projects.error, 'The projects could not be loaded.')]
         }
       />
-      {projects.isLoading ? <Spinner label="Loading projects" /> : null}
+      {projects.isLoading ? <SkeletonRows label="Loading projects" /> : null}
       {projects.items?.length === 0 ? (
         <EmptyState icon={<RaisedFlag />} message="This organization has no projects yet." />
       ) : null}
-      <ul>
-        {projects.items?.map((project) => (
-          <li key={project.key}>
-            <Link to={projectPath(org, project.key)}>{project.name}</Link>
-          </li>
-        ))}
-      </ul>
+      {projects.items === null || projects.items.length === 0 ? null : (
+        <ul className="fv-project-list" aria-label="Active projects">
+          {projects.items.map((project) => (
+            <li key={project.key}>
+              <Link to={projectPath(org, project.key)}>{project.name}</Link>
+            </li>
+          ))}
+        </ul>
+      )}
       {projects.hasMore ? (
         <Button type="button" loading={projects.isFetchingNext} onClick={projects.fetchNext}>
           Load more projects
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Renders the org's projects under an active and an archived tab, with a
+ * button creating one for members who may write, and a link to the org's
+ * billing.
+ *
+ * @returns The page.
+ */
+export function ProjectPicker() {
+  const org = useRouteParam('org');
+  const canWrite = useOrgPermission(org, 'data:write');
+
+  return (
+    <section>
+      <PageHeader
+        title="Projects"
+        description={<Link to={billingPath(org)}>Billing</Link>}
+        actions={canWrite ? <ProjectCreateDialog org={org} /> : undefined}
+      />
+      <Tabs
+        label="Projects by state"
+        tabs={[
+          { value: 'active', label: 'Active', content: <LiveProjects org={org} /> },
+          {
+            value: 'archived',
+            label: 'Archived',
+            content: <ArchivedProjects org={org} canRestore={canWrite} />,
+          },
+        ]}
+      />
     </section>
   );
 }

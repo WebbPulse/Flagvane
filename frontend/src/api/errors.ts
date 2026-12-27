@@ -7,6 +7,9 @@ import { getErrorCode } from '@webbpulse/api-client';
 /** The `error_code` of a write refused with 402 because the org's subscription lapsed. */
 export const BILLING_LAPSED_ERROR_CODE = 'billing_lapsed';
 
+/** The `error_code` of a create refused with 409 because its key is held, by an archived record too. */
+export const ALREADY_EXISTS_ERROR_CODE = 'already_exists';
+
 /**
  * Whether a failed request was refused because the org's subscription lapsed,
  * which leaves its configuration read-only until billing is fixed.
