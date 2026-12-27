@@ -38,6 +38,9 @@ BOUNDED: Final = [
     "x" * MAX_PATTERN_LENGTH,
 ]
 
+UNHURRIED_SECONDS: Final = 60.0
+"""A budget no harmless search can spend, so a pause on a busy runner cannot turn a match into an error."""
+
 
 def _flag(pattern: str) -> dict[str, JsonValue]:
     """Build a flag config with one ``matches`` rule.
@@ -280,7 +283,7 @@ def test_bounded_matches_keeps_the_engine_semantics(pattern: str, attr: str, *, 
         attr: The attribute value.
         matched: Whether the rule should match.
     """
-    with match_budget():
+    with match_budget(UNHURRIED_SECONDS):
         result = evaluate(_flag(pattern), _context(attr), {}, {})
 
     assert result.reason == ("TARGETING_MATCH" if matched else "DEFAULT")

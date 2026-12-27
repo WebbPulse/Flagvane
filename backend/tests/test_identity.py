@@ -16,9 +16,9 @@ from webbpulse.identity import (
 )
 
 from app.config import Settings, get_settings
-from app.identity import build_device_grant_stores
+from app.identity import build_device_grant_stores, build_identity_settings
 from app.main import create_app
-from tests.conftest import IDENTITY_PREFIX, ISSUER, SIGNING_KEY, Tenancy
+from tests.conftest import EMAIL_REQUEST_FLOOR, IDENTITY_PREFIX, ISSUER, SIGNING_KEY, Tenancy
 
 EMAIL = "owner@example.com"
 PASSWORD = "correct horse battery staple 42"  # noqa: S105
@@ -136,3 +136,12 @@ def test_device_login_reads_its_stores_from_the_identity_tables(monkeypatch: pyt
 
     monkeypatch.setenv("IDENTITY_DEVICE_GRANT_ENABLED", "true")
     assert build_device_grant_stores(Settings()) is not None
+
+
+@pytest.mark.usefixtures("identity_client")
+def test_the_email_request_floor_is_off_only_in_unit_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unit tests skip the floor; a deployment, which leaves it unset, keeps at least a second."""
+    assert build_identity_settings().email_request_min_seconds == 0
+
+    monkeypatch.delenv(EMAIL_REQUEST_FLOOR)
+    assert build_identity_settings().email_request_min_seconds >= 1
