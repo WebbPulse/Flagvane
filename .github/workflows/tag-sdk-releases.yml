@@ -73,10 +73,34 @@ jobs:
 
           echo "tags=${TAGS[*]}" >> "$GITHUB_OUTPUT"
 
-  tag:
-    name: Tag the SDK releases
+  release-key:
+    name: Check the release App key
     needs: detect
     if: needs.detect.outputs.tags != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release-tag
+    permissions: {}
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - name: Check whether the release App key is configured
+        id: check
+        env:
+          KEY: ${{ secrets.RELEASE_TAG_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SDK tag skipped: release App key not configured, see PLAT-565"
+          fi
+
+  tag:
+    name: Tag the SDK releases
+    needs: [detect, release-key]
+    if: needs.detect.outputs.tags != '' && needs.release-key.outputs.configured == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release-tag
