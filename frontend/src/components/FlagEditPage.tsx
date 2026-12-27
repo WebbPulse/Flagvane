@@ -47,6 +47,11 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
     keys,
   );
 
+  /** Returns to the project's flag list. */
+  const backToList = () => {
+    void navigate(projectPath(org, project));
+  };
+
   /**
    * Validates the form against the update schema and saves the changes.
    *
@@ -66,18 +71,12 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
       return;
     }
     setProblems([]);
-    save.mutate(parsed.data).then(
-      () => navigate(projectPath(org, project)),
-      () => undefined,
-    );
+    save.mutate(parsed.data).then(backToList, () => undefined);
   };
 
   /** Archives the flag and returns to the flag list. */
   const archiveFlag = () => {
-    archive.mutate().then(
-      () => navigate(projectPath(org, project)),
-      () => undefined,
-    );
+    archive.mutate().then(backToList, () => undefined);
   };
 
   const failures = [

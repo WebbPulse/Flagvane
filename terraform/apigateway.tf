@@ -8,7 +8,7 @@ locals {
 
 module "api" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/http-api"
-  version = "2.83.0"
+  version = "2.95.2"
 
   name        = "${local.prefix}-api"
   description = "Flagvane ${var.environment} API"
@@ -48,6 +48,9 @@ module "api" {
 
   domain_name     = local.api_domain_name
   certificate_arn = module.api_certificate.certificate_arn
+
+  zone_id            = module.zone.zone_id
+  dns_record_enabled = true
 
   cors_configuration = {
     allow_origins     = local.console_origins

@@ -1,0 +1,24 @@
+:root {
+  --wp-color-foreground: hsl(222 47% 11%);
+  --wp-color-muted: hsl(210 40% 96%);
+  --wp-color-muted-foreground: hsl(215 16% 47%);
+  --wp-color-border: hsl(214 32% 91%);
+  --wp-color-input: hsl(214 32% 91%);
+  --wp-color-ring: hsl(217 91% 60%);
+  --wp-color-primary: hsl(217 91% 50%);
+  --wp-color-primary-foreground: hsl(0 0% 100%);
+  --wp-color-primary-hover: hsl(217 91% 43%);
+  --wp-color-primary-soft: hsl(217 91% 95%);
+  --wp-color-secondary: hsl(210 40% 94%);
+  --wp-color-secondary-foreground: hsl(222 47% 11%);
+  --wp-color-secondary-hover: hsl(210 40% 88%);
+  --wp-color-accent: hsl(210 40% 94%);
+  --wp-color-accent-foreground: hsl(222 47% 11%);
+  --wp-color-info: hsl(217 91% 45%);
+  --wp-color-info-soft: hsl(214 95% 94%);
+  --wp-color-overlay: hsl(222 47% 11% / 0.4);
+  --wp-color-inverse-foreground: hsl(210 40% 98%);
+  --wp-color-inverse-muted-foreground: hsl(215 20% 65%);
+  --wp-shadow-overlay:
+    0 10px 15px -3px hsl(222 47% 11% / 0.1), 0 4px 6px -4px hsl(222 47% 11% / 0.1);
+}

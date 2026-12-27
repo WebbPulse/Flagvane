@@ -1,6 +1,7 @@
 locals {
   domain_name         = local.is_production ? var.domain_name : "staging.${var.domain_name}"
   api_domain_name     = "api.${local.domain_name}"
+  cdn_domain_name     = "cdn.${local.domain_name}"
   console_default_url = "https://${module.console.distribution_domain_name}"
   console_origins     = distinct([module.console.frontend_url, local.console_default_url])
   console_url         = local.is_production ? local.console_default_url : "https://${local.domain_name}"
@@ -16,7 +17,7 @@ import {
 
 module "zone" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-dns"
-  version = "2.83.0"
+  version = "2.95.2"
 
   providers = {
     aws        = aws
@@ -32,7 +33,7 @@ module "zone" {
 
 module "console_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "2.83.0"
+  version = "2.95.2"
 
   providers = {
     aws         = aws.us_east_1
@@ -46,9 +47,25 @@ module "console_certificate" {
   depends_on = [module.zone]
 }
 
+module "cdn_certificate" {
+  source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
+  version = "2.95.2"
+
+  providers = {
+    aws         = aws.us_east_1
+    aws.records = aws
+  }
+
+  enabled     = true
+  domain_name = local.cdn_domain_name
+  zone_id     = module.zone.zone_id
+
+  depends_on = [module.zone]
+}
+
 module "api_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "2.83.0"
+  version = "2.95.2"
 
   providers = {
     aws         = aws
@@ -62,14 +79,21 @@ module "api_certificate" {
   depends_on = [module.zone]
 }
 
-resource "aws_route53_record" "api" {
+moved {
+  from = aws_route53_record.api
+  to   = module.api.aws_route53_record.alias[0]
+}
+
+resource "aws_route53_record" "cdn" {
+  for_each = toset(["A", "AAAA"])
+
   zone_id = module.zone.zone_id
-  name    = local.api_domain_name
-  type    = "A"
+  name    = local.cdn_domain_name
+  type    = each.value
 
   alias {
-    name                   = module.api.custom_domain_target_domain_name
-    zone_id                = module.api.custom_domain_hosted_zone_id
+    name                   = aws_cloudfront_distribution.snapshots.domain_name
+    zone_id                = aws_cloudfront_distribution.snapshots.hosted_zone_id
     evaluate_target_health = false
   }
 }

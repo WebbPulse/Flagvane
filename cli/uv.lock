@@ -517,7 +517,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "mcp", specifier = ">=1.20" },
     { name = "pydantic", specifier = ">=2.9,<3" },
-    { name = "webbpulse", extras = ["device-login"], specifier = "==0.145.3", index = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/" },
+    { name = "webbpulse", extras = ["device-login"], specifier = "==0.221.0", index = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/" },
 ]
 
 [package.metadata.requires-dev]
@@ -1600,15 +1600,15 @@ wheels = [
 
 [[package]]
 name = "webbpulse"
-version = "0.145.3"
+version = "0.221.0"
 source = { registry = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/" }
 dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
 ]
-sdist = { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.145.3/webbpulse-0.145.3.tar.gz", hash = "sha512:362d0b4ad2a7271f72d3c826d9481a18a228f2ea47bbe9e21669afd613df2274f1d2c37e34c7a1aa754d1816aa62e0d04b39045726371f8109ac84d835b3b5c4", size = 878412, upload-time = "2026-12-11T06:01:05.678Z" }
+sdist = { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.221.0/webbpulse-0.221.0.tar.gz", hash = "sha512:10cd8d9167d9878ad0c7d80d6ab0c6b7beebc33a33928d124ad30c1ff556877f55e92b5c7b06e30c5ce03c87bb0cf325439b4058cc617b7cd7a1f2e0fb65ca9d", size = 1053139, upload-time = "2026-12-27T04:04:37.271Z" }
 wheels = [
-    { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.145.3/webbpulse-0.145.3-py3-none-any.whl", hash = "sha512:084652cc5028562a405c3acbbbdcab234275ddaa2117e02ea26338032f7c33eb7682bc29da4bfffc44c1810848367b9e2a82a58fb8158df8867eff5c904106fd", size = 965426, upload-time = "2026-12-11T06:01:05.281Z" },
+    { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.221.0/webbpulse-0.221.0-py3-none-any.whl", hash = "sha512:58b6b0bdf4dd150f96c02a0e031db3357b9c00f11f4f4ac5e5b11fd04121fc7c898dd5362dce1b95620d01357e59038c20cbfb13c83f969b7860b68b3c1defa6", size = 1151961, upload-time = "2026-12-27T04:04:36.912Z" },
 ]
 
 [package.optional-dependencies]

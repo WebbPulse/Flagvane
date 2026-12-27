@@ -63,7 +63,9 @@ export function FlagCreatePage() {
     }
     setProblems([]);
     create.mutate(parsed.data).then(
-      () => navigate(projectPath(org, project)),
+      () => {
+        void navigate(projectPath(org, project));
+      },
       () => undefined,
     );
   };

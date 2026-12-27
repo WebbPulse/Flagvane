@@ -21,7 +21,7 @@ module "staging_access_gate" {
   count = local.staging_gate_count
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-access-gate"
-  version = "2.83.0"
+  version = "2.95.2"
 
   name              = local.prefix
   cookie_domain     = local.domain_name
