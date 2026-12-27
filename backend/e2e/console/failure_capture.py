@@ -1,4 +1,4 @@
-"""A screenshot of a failed console journey, saved where the shared e2e workflow uploads from.
+"""A screenshot of a failed console journey, saved in the run's browser artifacts directory.
 
 The repository is public, so its workflow artifacts are too. A Playwright trace would carry
 the session tokens and the staging gate cookies in its recorded headers, so none is taken: a
