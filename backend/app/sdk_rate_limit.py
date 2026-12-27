@@ -49,8 +49,8 @@ SDK_PLAN: Final = "default"
 CONFIG_QUOTA: Final = Quota(per_minute=1200)
 """Config reads one SDK key may make a minute: a fleet of 600 instances polling every 30 seconds."""
 
-EVALUATE_QUOTA: Final = Quota(per_minute=6000)
-"""Server-side evaluations one SDK key may make a minute."""
+EVALUATE_QUOTA: Final = Quota(per_minute=1200)
+"""Server-side evaluations one SDK key may make a minute: a fifth of the route's gateway throttle."""
 
 FAILED_AUTH_QUOTA: Final = Quota(per_minute=60)
 """Failed SDK authentications one client address may make a minute before it is refused."""
