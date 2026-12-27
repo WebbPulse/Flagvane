@@ -186,20 +186,20 @@ importers:
   .:
     dependencies:
       '@webbpulse/api-client':
-        specifier: 0.36.0
-        version: 0.36.0(react@19.3.1)
+        specifier: 0.36.2
+        version: 0.36.2(react@19.3.1)
       '@webbpulse/auth':
         specifier: 0.45.1
-        version: 0.45.1(@webbpulse/api-client@0.36.0(react@19.3.1))(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        version: 0.45.1(@webbpulse/api-client@0.36.2(react@19.3.1))(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@webbpulse/billing':
         specifier: 0.3.0
-        version: 0.3.0(@webbpulse/api-client@0.36.0(react@19.3.1))(@webbpulse/tenancy@0.3.0(@webbpulse/api-client@0.36.0(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        version: 0.3.0(@webbpulse/api-client@0.36.2(react@19.3.1))(@webbpulse/tenancy@0.3.0(@webbpulse/api-client@0.36.2(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@webbpulse/config':
         specifier: 0.14.2
         version: 0.14.2
       '@webbpulse/tenancy':
         specifier: 0.3.0
-        version: 0.3.0(@webbpulse/api-client@0.36.0(react@19.3.1))(react@19.3.1)
+        version: 0.3.0(@webbpulse/api-client@0.36.2(react@19.3.1))(react@19.3.1)
       '@webbpulse/ui':
         specifier: 0.8.0
         version: 0.8.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1159,8 +1159,8 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
-  '@webbpulse/api-client@0.36.0':
-    resolution: {integrity: sha512-GianCjR7LZN17qGEV9AdsRTXvUwlq3XubnTIOkAlugq3DEBFC8dVUZQBbk22/xu38FRg5BNG1S2xZcYtoVZa/Q==}
+  '@webbpulse/api-client@0.36.2':
+    resolution: {integrity: sha512-o7FCx901jgABN8BNxskEg3MfKFE3jcdaOOekFWKRhHBOC4WKM4kyOIfbqQpiOMwffrBrJu41EoLUz4yupA4ESQ==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
     peerDependenciesMeta:
@@ -3065,21 +3065,21 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@webbpulse/api-client@0.36.0(react@19.3.1)':
+  '@webbpulse/api-client@0.36.2(react@19.3.1)':
     optionalDependencies:
       react: 19.3.1
 
-  '@webbpulse/auth@0.45.1(@webbpulse/api-client@0.36.0(react@19.3.1))(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
+  '@webbpulse/auth@0.45.1(@webbpulse/api-client@0.36.2(react@19.3.1))(react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@webbpulse/api-client': 0.36.0(react@19.3.1)
+      '@webbpulse/api-client': 0.36.2(react@19.3.1)
     optionalDependencies:
       react: 19.3.1
       react-router-dom: 7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
-  '@webbpulse/billing@0.3.0(@webbpulse/api-client@0.36.0(react@19.3.1))(@webbpulse/tenancy@0.3.0(@webbpulse/api-client@0.36.0(react@19.3.1))(react@19.3.1))(react@19.3.1)':
+  '@webbpulse/billing@0.3.0(@webbpulse/api-client@0.36.2(react@19.3.1))(@webbpulse/tenancy@0.3.0(@webbpulse/api-client@0.36.2(react@19.3.1))(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@webbpulse/api-client': 0.36.0(react@19.3.1)
-      '@webbpulse/tenancy': 0.3.0(@webbpulse/api-client@0.36.0(react@19.3.1))(react@19.3.1)
+      '@webbpulse/api-client': 0.36.2(react@19.3.1)
+      '@webbpulse/tenancy': 0.3.0(@webbpulse/api-client@0.36.2(react@19.3.1))(react@19.3.1)
     optionalDependencies:
       react: 19.3.1
 
@@ -3104,9 +3104,9 @@ snapshots:
       - supports-color
       - typescript
 
-  '@webbpulse/tenancy@0.3.0(@webbpulse/api-client@0.36.0(react@19.3.1))(react@19.3.1)':
+  '@webbpulse/tenancy@0.3.0(@webbpulse/api-client@0.36.2(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@webbpulse/api-client': 0.36.0(react@19.3.1)
+      '@webbpulse/api-client': 0.36.2(react@19.3.1)
     optionalDependencies:
       react: 19.3.1
 
