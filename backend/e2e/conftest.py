@@ -1,8 +1,5 @@
 """Load the shared `webbpulse.e2e` plugin and its page-load harness, and say how the console signs in."""
 
-from pathlib import Path
-
-import pytest
 from webbpulse.e2e import E2EEnvironment, LoginForm
 
 pytest_plugins = ["webbpulse.e2e", "webbpulse.e2e.page_budget"]
@@ -37,21 +34,3 @@ def pytest_e2e_login_form(env: E2EEnvironment) -> LoginForm:
     """
     del env
     return CONSOLE_LOGIN_FORM
-
-
-@pytest.fixture(scope="session")
-def browser_artifacts_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Keep browser traces and screenshots out of the directory the shared e2e workflow uploads.
-
-    Replaces the `webbpulse.e2e.browser` fixture of the same name in every environment and ignores
-    `E2E_BROWSER_ARTIFACTS_DIR`. This repository is public, so its workflow artifacts are too, and
-    a Playwright trace can hold the staging gate cookies and a signed-in session's tokens (SEC-88).
-    It stays until Flagvane is on webbpulse 0.246.0, which scrubs them from traces (PLAT-991).
-
-    Args:
-        tmp_path_factory: Makes directories under pytest's base temporary directory.
-
-    Returns:
-        A temporary directory outside `backend/`.
-    """
-    return tmp_path_factory.mktemp("e2e-browser-artifacts")
