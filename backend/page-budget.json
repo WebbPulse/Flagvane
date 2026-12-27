@@ -1,0 +1,9 @@
+{
+  "runs": 5,
+  "pages": {
+    "org_picker": {"max_ready_ms": 8000, "max_lcp_ms": 6000},
+    "project_picker": {"max_ready_ms": 8000, "max_lcp_ms": 6000},
+    "flag_list": {"max_ready_ms": 8000, "max_lcp_ms": 6000},
+    "flag_edit": {"max_ready_ms": 8000, "max_lcp_ms": 6000}
+  }
+}
