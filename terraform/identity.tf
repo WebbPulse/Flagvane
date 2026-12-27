@@ -172,6 +172,8 @@ module "ses" {
   dmarc_record_ttl         = 60
   create_mail_from_records = true
 
+  notification_topic_arn = format("%s", aws_sns_topic_policy.ses_notifications.arn)
+
   verified_recipients = var.ses_verified_recipients
 
   tags           = { Name = "${local.prefix}-transactional" }
