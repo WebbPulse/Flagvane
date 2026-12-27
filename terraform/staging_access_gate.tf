@@ -11,8 +11,6 @@ locals {
   ungated_route = { integration = "api", authorization_type = "NONE" }
 
   ungated_routes = local.staging_gate_enabled ? {
-    "GET /v1/config"               = local.ungated_route
-    "POST /v1/evaluate"            = local.ungated_route
     "POST /billing/stripe/webhook" = local.ungated_route
   } : {}
 }

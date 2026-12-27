@@ -22,9 +22,18 @@ locals {
     } : {},
   )
 
+  sdk_route = { integration = "api", authorization_type = "NONE" }
+
+  sdk_routes = {
+    "GET /v1/config"    = local.sdk_route
+    "POST /v1/evaluate" = local.sdk_route
+  }
+
+  sdk_route_throttle = { throttling_rate_limit = 100, throttling_burst_limit = 200 }
+
   preflight_paths = distinct(concat(
     ["/{proxy+}"],
-    [for key in keys(merge(local.gated_routes, local.ungated_routes)) : split(" ", key)[1]],
+    [for key in keys(merge(local.gated_routes, local.ungated_routes, local.sdk_routes)) : split(" ", key)[1]],
   ))
 
   preflight_routes = {
@@ -48,8 +57,11 @@ module "api" {
   routes = merge(
     local.gated_routes,
     local.ungated_routes,
+    local.sdk_routes,
     local.preflight_routes,
   )
+
+  route_settings = { for key in keys(local.sdk_routes) : key => local.sdk_route_throttle }
 
   identity_jwt = local.identity_jwt_native_enforced ? local.identity_jwt_settings : null
 

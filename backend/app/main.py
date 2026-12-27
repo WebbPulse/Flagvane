@@ -35,6 +35,7 @@ from app.org_deletion import (
 from app.org_routes import org_router
 from app.routes import CLAIMS_STATE, SDK_KEYS_STATE, STORE_STATE, build_claims_dependency, caller_claims, router
 from app.sdk_keys import SdkKeyService
+from app.sdk_rate_limit import SDK_RATE_LIMITS_STATE, SdkRateLimits
 from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
 from app.store import AlreadyExistsError, ArchivedError, FlagStore, NotFoundError, VersionConflictError
 from app.tables import physical_repository
@@ -132,6 +133,7 @@ def create_app(  # noqa: PLR0913, PLR0917
     setattr(application.state, SDK_KEYS_STATE, SdkKeyService(resolved_keys, resolved_store))
     setattr(application.state, DIRECTORY_STATE, resolved_directory)
     setattr(application.state, EVALUATOR_STATE, FlagEvaluator(resolved_store))
+    setattr(application.state, SDK_RATE_LIMITS_STATE, SdkRateLimits.from_settings(settings))
     resolved_device_stores = device_grant_stores or build_device_grant_stores(settings)
     device_grants = resolved_device_stores.grants if resolved_device_stores is not None else None
     setattr(application.state, CLAIMS_STATE, build_claims_dependency(device_grants))

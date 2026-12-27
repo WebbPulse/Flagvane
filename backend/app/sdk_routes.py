@@ -27,7 +27,8 @@ from app.evaluation import FlagEvaluator
 from app.models import Evaluation, EvaluationRequest
 from app.publisher import latest_key
 from app.routes import Keys, Store
-from app.sdk_keys import SERVER_KIND, SdkPrincipal
+from app.sdk_keys import SERVER_KIND, SdkKeyService, SdkPrincipal
+from app.sdk_rate_limit import SdkRateLimits, sdk_rate_limits
 from app.snapshot import SnapshotVariant, encode_snapshot
 from app.store import FlagStore
 from app.usage import METER_STATE, EvaluationMeter
@@ -116,37 +117,70 @@ def org_directory(request: Request) -> OrgDirectory:
     return directory
 
 
+async def _verified_caller(
+    keys: SdkKeyService,
+    directory: OrgDirectory,
+    limits: SdkRateLimits,
+    credentials: HTTPAuthorizationCredentials | None,
+    method: str,
+) -> SdkCaller | None:
+    """Verify the presented SDK key, counting a verified one against its rate limit.
+
+    Args:
+        keys: The SDK key service.
+        directory: The org directory.
+        limits: The SDK rate limits.
+        credentials: The bearer credentials, or ``None`` when none were sent.
+        method: The request method.
+
+    Returns:
+        The caller, or ``None`` when the key does not authenticate.
+    """
+    if credentials is None:
+        return None
+    principal = await keys.resolve(credentials.credentials)
+    if principal is None:
+        return None
+    await limits.check_key(credentials.credentials, method)
+    org = await directory.get_org(principal.org_id)
+    if org is None or not can_in_org(SDK_ROLE, org.status, "data:read"):
+        return None
+    ctx = OrgContext(org=org, user_id=principal.subject, role=SDK_ROLE)
+    if not await keys.is_live(ctx, principal):
+        return None
+    return SdkCaller(ctx, principal)
+
+
 async def sdk_caller(
+    request: Request,
     keys: Keys,
     directory: Annotated[OrgDirectory, Depends(org_directory)],
+    limits: Annotated[SdkRateLimits, Depends(sdk_rate_limits)],
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> SdkCaller:
     """Verify the presented SDK key, of either kind, and resolve the org it belongs to.
 
     Args:
+        request: The incoming request.
         keys: The SDK key service.
         directory: The org directory.
+        limits: The SDK rate limits.
         credentials: The bearer credentials, or ``None`` when none were sent.
 
     Returns:
         The caller.
 
     Raises:
-        HTTPException: 401 when the key is missing, unknown or revoked, its org may no longer
-            read data, or its environment or project is archived or gone.
+        HTTPException: 429 when the client address has spent its failed authentications or the
+            key its quota for the route; 401 when the key is missing, unknown or revoked, its
+            org may no longer read data, or its environment or project is archived or gone.
     """
-    if credentials is None:
+    limits.guard_address(request)
+    caller = await _verified_caller(keys, directory, limits, credentials, request.method)
+    if caller is None:
+        await limits.record_failure(request)
         raise _unauthenticated()
-    principal = await keys.resolve(credentials.credentials)
-    if principal is None:
-        raise _unauthenticated()
-    org = await directory.get_org(principal.org_id)
-    if org is None or not can_in_org(SDK_ROLE, org.status, "data:read"):
-        raise _unauthenticated()
-    ctx = OrgContext(org=org, user_id=principal.subject, role=SDK_ROLE)
-    if not await keys.is_live(ctx, principal):
-        raise _unauthenticated()
-    return SdkCaller(ctx, principal)
+    return caller
 
 
 async def server_caller(caller: Annotated[SdkCaller, Depends(sdk_caller)]) -> SdkCaller:

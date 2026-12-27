@@ -85,6 +85,8 @@ module "lambda_api" {
     DIRECTORY_TABLE = module.dynamodb.table_names["directory"]
     SDK_KEYS_TABLE  = module.dynamodb.table_names["sdk_keys"]
 
+    RATE_LIMITS_TABLE = module.dynamodb.table_names["rate-limits"]
+
     CORS_ALLOW_ORIGINS = join(",", local.console_origins)
 
     SNAPSHOT_BUCKET          = module.snapshots_bucket.bucket
