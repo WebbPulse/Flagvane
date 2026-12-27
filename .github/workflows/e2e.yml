@@ -83,6 +83,6 @@ jobs:
       codeartifact-domain: webbpulse
       terraform-workspaces: Flagvane
       terraform-timeout-minutes: 45
-      web-base-url: https://d232ranm9fyehk.cloudfront.net
+      web-base-url: https://flagvane.dev
       api-id: hw0y217dph
       access-log-group: /aws/apigateway/flagvane-production-api
