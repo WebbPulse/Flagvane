@@ -5,9 +5,11 @@ The API runs the published ``flagvane`` engine, whose ``matches`` operator searc
 and polynomial time on adjacent ones such as ``a*a*a*$``, and either pins the shared API Lambda.
 This module swaps the engine's predicate builder for one that, for ``matches`` only, refuses every
 pattern the SDKs refuse, by the rule in `app.portable_regex`, and searches with the ``regex``
-package under one time budget per evaluation. A clause whose search overruns the budget fails with
-the clause's malformed code, so the evaluation answers ``ERROR`` with ``MALFORMED_FLAG`` instead of
-hanging. Every other operator is still the engine's own.
+package under one CPU time budget per evaluation. The rule bounds each search; the budget bounds
+their total, since one flag may hold thousands of patterns. It counts CPU time, so a
+stalled process does not spend it. A clause whose search overruns the budget fails with the clause's
+malformed code, so the evaluation answers ``ERROR`` with ``MALFORMED_FLAG`` instead of hanging. Every
+other operator is still the engine's own.
 """
 
 from __future__ import annotations
@@ -25,8 +27,8 @@ from flagvane.evaluation.result import EvaluationError
 
 from app.portable_regex import portable_source
 
-MATCH_BUDGET_SECONDS: Final = 0.05
-"""The most time all ``matches`` searches of one evaluation may take together."""
+MATCH_BUDGET_SECONDS: Final = 1.0
+"""The most CPU time all ``matches`` searches of one evaluation may take together."""
 
 _FLAGS: Final = regex.ASCII | regex.DOTALL
 
@@ -50,7 +52,7 @@ def _search(compiled: regex.Pattern[str], attribute: str, code: ErrorCode) -> bo
         EvaluationError: The budget ran out before or during the search.
     """
     deadline = _deadline.get()
-    remaining = MATCH_BUDGET_SECONDS if deadline is None else deadline - time.monotonic()
+    remaining = MATCH_BUDGET_SECONDS if deadline is None else deadline - time.thread_time()
     if remaining <= 0:
         raise EvaluationError(code)
     try:
@@ -110,15 +112,15 @@ def install_bounded_matches() -> None:
 
 @contextmanager
 def match_budget(seconds: float = MATCH_BUDGET_SECONDS) -> Iterator[None]:
-    """Share one time budget among all ``matches`` searches inside the block.
+    """Share one CPU time budget among all ``matches`` searches inside the block.
 
     Args:
-        seconds: The budget.
+        seconds: The budget, in CPU seconds of the calling thread.
 
     Yields:
         Nothing; the budget applies until the block exits.
     """
-    token = _deadline.set(time.monotonic() + seconds)
+    token = _deadline.set(time.thread_time() + seconds)
     try:
         yield
     finally:

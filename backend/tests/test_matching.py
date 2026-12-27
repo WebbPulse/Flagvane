@@ -21,6 +21,10 @@ SHARED_PATTERNS: Final = json.loads((ROOT / "spec" / "conformance" / "matches.js
 
 CATASTROPHIC: Final = ["^(a+)+$", "(a|a)*$", "(a*)*$", "(a{1000}){1000}", "(?:a|b)+", "((a+)?)*", "(a?){2,3}"]
 BOUNDED: Final = [
+    ".*foo.*",
+    "^.*foo.*$",
+    "^.*@.*$",
+    r"^[^@]+@[^@]+\.[^@]+$",
     "^user-[0-9]+$",
     "(a+)?",
     "(a|b)?",
@@ -32,10 +36,6 @@ BOUNDED: Final = [
     "a{2,3}?",
     "(?=a+)a",
     "x" * MAX_PATTERN_LENGTH,
-    ".*foo.*",
-    "^.*foo.*$",
-    "^.*@.*$",
-    r"^[^@]+@[^@]+\.[^@]+$",
 ]
 
 
@@ -188,12 +188,31 @@ def test_adjacent_quantifiers_on_a_long_input_answer_as_the_sdks_do(
     assert (result.reason, result.error_code) == (reason, code)
 
 
+def _spend_cpu(seconds: float) -> None:
+    """Keep the calling thread busy.
+
+    Args:
+        seconds: How much CPU time to use.
+    """
+    end = time.thread_time() + seconds
+    while time.thread_time() < end:
+        pass
+
+
+def test_a_stalled_process_does_not_spend_the_budget() -> None:
+    """A pause longer than the budget leaves a harmless search its full time."""
+    predicate = bounded_build_predicate("matches", ["^user-[0-9]+$"], "MALFORMED_FLAG")
+    with match_budget(0.02):
+        time.sleep(0.06)
+        assert predicate("user-42")
+
+
 def test_the_budget_is_shared_by_every_search_in_an_evaluation() -> None:
     """Once the budget is spent, the next search fails at once instead of starting a new one."""
     predicate = bounded_build_predicate("matches", ["^user-[0-9]+$"], "MALFORMED_FLAG")
     with match_budget(0.02):
         assert predicate("user-42")
-        time.sleep(0.03)
+        _spend_cpu(0.03)
         with pytest.raises(EvaluationError):
             predicate("user-42")
 
