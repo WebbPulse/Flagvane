@@ -117,8 +117,26 @@ export function flagPath(org: string, project: string, flag: string): string {
   return `${projectPath(org, project)}/flags/${encodeURIComponent(flag)}`;
 }
 
+/**
+ * The path of the page editing how a flag serves in one environment.
+ *
+ * @param org - The org id.
+ * @param project - The project key.
+ * @param flag - The flag key.
+ * @param environment - The environment key.
+ * @returns The path.
+ */
+export function flagTargetingPath(
+  org: string,
+  project: string,
+  flag: string,
+  environment: string,
+): string {
+  return `${flagPath(org, project, flag)}/environments/${encodeURIComponent(environment)}`;
+}
+
 /** A route parameter the console's paths carry. */
-export type RouteParam = 'org' | 'project' | 'flag';
+export type RouteParam = 'org' | 'project' | 'flag' | 'environment';
 
 /**
  * Reads a route parameter that the matched route always defines.

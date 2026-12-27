@@ -1,7 +1,7 @@
 """The console journeys read axe results into violations and describe them without page content."""
 
 from e2e.console.accessibility import Violation, describe, parse_violations
-from e2e.console.paths import ends_with, flag_path, new_flag_path, project_path
+from e2e.console.paths import ends_with, flag_path, flag_targeting_path, new_flag_path, project_path
 
 
 def test_each_failed_rule_becomes_one_violation_with_every_flagged_selector() -> None:
@@ -65,6 +65,7 @@ def test_paths_match_the_console_routes_and_the_url_pattern_pins_the_whole_path(
     assert project_path("org 1", "web") == "/orgs/org%201/projects/web"
     assert new_flag_path("o", "web") == "/orgs/o/projects/web/flags/new"
     assert flag_path("o", "web", "a/b") == "/orgs/o/projects/web/flags/a%2Fb"
+    assert flag_targeting_path("o", "web", "a", "b/c") == "/orgs/o/projects/web/flags/a/environments/b%2Fc"
 
     pattern = ends_with(project_path("o", "web"))
 

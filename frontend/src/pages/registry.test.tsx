@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 /** The values the registered patterns' parameters are filled with. */
-const PARAMS = { org: FAKE_ORG_ID, project: 'web', flag: 'checkout' };
+const PARAMS = { org: FAKE_ORG_ID, project: 'web', flag: 'checkout', environment: 'staging' };
 
 /**
  * Builds a page component that names its page and the identity origin it was
@@ -78,6 +78,7 @@ describe('the page registry', () => {
       '/orgs/:org/members',
       '/orgs/:org/projects/:project',
       '/orgs/:org/projects/:project/flags/:flag',
+      '/orgs/:org/projects/:project/flags/:flag/environments/:environment',
       '/orgs/:org/projects/:project/flags/archived',
       '/orgs/:org/projects/:project/flags/new',
       '/orgs/:org/projects/:project/settings',

@@ -57,6 +57,21 @@ def flag_path(org_id: str, project_key: str, flag_key: str) -> str:
     return f"{project_path(org_id, project_key)}/flags/{quote(flag_key, safe='')}"
 
 
+def flag_targeting_path(org_id: str, project_key: str, flag_key: str, environment_key: str) -> str:
+    """The path of the page editing a flag's targeting in one environment.
+
+    Args:
+        org_id: The org id.
+        project_key: The project key.
+        flag_key: The flag key.
+        environment_key: The environment key.
+
+    Returns:
+        The path.
+    """
+    return f"{flag_path(org_id, project_key, flag_key)}/environments/{quote(environment_key, safe='')}"
+
+
 def ends_with(path: str) -> re.Pattern[str]:
     """A URL pattern matching any origin followed by exactly this path.
 
