@@ -4,7 +4,7 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { DEFAULT_POLL_INTERVAL_MS, usePagedList } from '@webbpulse/api-client/react';
-import { Badge, Button, Spinner, Table, type TableColumn } from '@webbpulse/ui';
+import { Button, Spinner, Table, type TableColumn } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
@@ -14,6 +14,7 @@ import type { Environment, Flag } from '../api/schemas';
 import { flagPath, newFlagPath, useRouteParam } from '../routes';
 import { isProductionEnvironment } from './environments';
 import { ErrorList } from './ErrorList';
+import { formatFlagKind } from './flag-kind';
 import { FlagToggle } from './FlagToggle';
 import { PageHeader } from './PageHeader';
 
@@ -24,7 +25,8 @@ interface EnvironmentNameProps {
 }
 
 /**
- * Renders an environment's name, marked when it is production.
+ * Renders an environment's name, noted as the production environment when it
+ * is one.
  *
  * @param props - The environment.
  * @returns The name.
@@ -34,9 +36,9 @@ function EnvironmentName({ environment }: EnvironmentNameProps) {
     <span className="fv-env-header">
       {environment.name}
       {isProductionEnvironment(environment) ? (
-        <Badge variant="warning" aria-hidden="true">
-          Live
-        </Badge>
+        <span className="fv-env-note" aria-hidden="true">
+          Production environment
+        </span>
       ) : null}
     </span>
   );
@@ -68,7 +70,7 @@ function flagColumns(
         </span>
       ),
     },
-    { key: 'kind', header: 'Kind', cell: (flag) => flag.kind },
+    { key: 'kind', header: 'Kind', cell: (flag) => formatFlagKind(flag.kind) },
     ...environments.map((environment): TableColumn<Flag> => {
       const production = isProductionEnvironment(environment);
       return {

@@ -15,6 +15,7 @@ import { projectPath, useRouteParam } from '../routes';
 import { BillingLapsedNotice } from './BillingLapsedNotice';
 import { ErrorList } from './ErrorList';
 import { flagFieldValues, issueMessages, parseTags, type FlagFieldValues } from './flag-fields';
+import { formatFlagKind } from './flag-kind';
 import { FlagFields } from './FlagFields';
 import { PageHeader } from './PageHeader';
 
@@ -93,7 +94,7 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
   return (
     <>
       <p className="fv-meta">
-        Key <code>{flag.key}</code> · Kind {flag.kind}
+        Key <code>{flag.key}</code> · Kind {formatFlagKind(flag.kind)}
       </p>
       <form onSubmit={submit} noValidate>
         <FlagFields values={fields} onChange={setFields} />

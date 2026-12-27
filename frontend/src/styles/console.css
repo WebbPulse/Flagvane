@@ -131,8 +131,26 @@
 
 .fv-env-header {
   display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.fv-env-note {
+  color: var(--wp-color-muted-foreground);
+  font-size: var(--wp-font-size-xs);
+}
+
+.fv-switch {
+  display: inline-flex;
   align-items: center;
   gap: var(--wp-space-2);
+}
+
+.fv-switch-state {
+  min-width: var(--fv-switch-state-width);
+  color: var(--wp-color-muted-foreground);
+  font-size: var(--wp-font-size-xs);
+  font-weight: var(--wp-font-weight-medium);
 }
 
 .fv-env-cell {
@@ -298,8 +316,6 @@
 
   .fv-env-cell-label {
     display: inline-flex;
-    align-items: center;
-    gap: var(--wp-space-2);
   }
 
   .fv-flags .wp-table-cell:nth-child(n + 3) {

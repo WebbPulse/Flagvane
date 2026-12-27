@@ -127,6 +127,30 @@ describe('FlagList', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('labels each switch On or Off in text as well as by its state', async () => {
+    renderConsole(seeded(), `/orgs/${FAKE_ORG_ID}/projects/web`);
+
+    const toggle = await loadedSwitch('New checkout in Staging');
+    const label = toggle.parentElement;
+    expect(label?.textContent).toBe('Off');
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(label?.textContent).toBe('On');
+    });
+    expect(
+      screen.getByRole('switch', { name: 'New checkout in Staging' }).getAttribute('aria-checked'),
+    ).toBe('true');
+  });
+
+  it('shows the flag kind by its display name', async () => {
+    renderConsole(seeded(), `/orgs/${FAKE_ORG_ID}/projects/web`);
+
+    expect(await screen.findByRole('cell', { name: 'Boolean' })).toBeTruthy();
+  });
+
   it('shows each flag key under its name', async () => {
     renderConsole(seeded(), `/orgs/${FAKE_ORG_ID}/projects/web`);
 

@@ -36,7 +36,8 @@ export interface FlagToggleProps {
 /**
  * Renders a switch showing whether the flag is on in the environment, which
  * turns it on or off while keeping the environment's targeting unchanged. In
- * production the change waits until a confirmation dialog is accepted.
+ * production the change waits until a confirmation dialog is accepted. A
+ * visible On or Off label repeats the state so it never rests on colour alone.
  *
  * @param props - The flag and the environment.
  * @returns The switch and any error from the last change.
@@ -79,18 +80,23 @@ export function FlagToggle({
 
   return (
     <>
-      <Switch
-        aria-label={`${flagName} in ${environmentName}`}
-        checked={config.data?.on ?? false}
-        disabled={config.data === null || change.isMutating}
-        onCheckedChange={(on) => {
-          if (production) {
-            setPending(on);
-          } else {
-            apply(on);
-          }
-        }}
-      />
+      <span className="fv-switch">
+        <Switch
+          aria-label={`${flagName} in ${environmentName}`}
+          checked={config.data?.on ?? false}
+          disabled={config.data === null || change.isMutating}
+          onCheckedChange={(on) => {
+            if (production) {
+              setPending(on);
+            } else {
+              apply(on);
+            }
+          }}
+        />
+        <span className="fv-switch-state" aria-hidden="true">
+          {config.data?.on === true ? 'On' : 'Off'}
+        </span>
+      </span>
       {production ? (
         <ConfirmDialog
           open={pending !== null}

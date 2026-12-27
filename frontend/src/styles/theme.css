@@ -113,6 +113,7 @@
   --fv-form-max-width: 40rem;
   --fv-auth-max-width: 26rem;
   --fv-header-height: 3.5rem;
+  --fv-switch-state-width: 1.75em;
   --fv-font-size-lg: 1.125rem;
   --fv-font-size-xl: 1.5rem;
   --fv-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
