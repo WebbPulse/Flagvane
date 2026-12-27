@@ -19,7 +19,6 @@ from typing import Annotated, Final
 import boto3
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
-from webbpulse.dynamodb import Repository
 from webbpulse.identity.claims import AuthorizerClaims
 from webbpulse.logging import get_logger
 from webbpulse.tenancy.core import OrgContext, OrgId, parse_org_id
@@ -37,6 +36,7 @@ from app.config import Settings
 from app.erasure import OrgEraser
 from app.routes import PREFIX
 from app.sdk_routes import org_directory
+from app.tables import physical_repository
 
 PRODUCT: Final = "flagvane"
 """The product name bound into every KEK's encryption context."""
@@ -174,7 +174,7 @@ def default_keyring(settings: Settings) -> TenantKeyring | None:
         return None
     provider = PooledKeyProvider(
         Boto3Kms(),
-        DynamoKekStore(Repository(settings.kek_store_table)),
+        DynamoKekStore(physical_repository(settings.kek_store_table)),
         product=PRODUCT,
         cmk_arn=settings.tenant_cmk_arn,
     )

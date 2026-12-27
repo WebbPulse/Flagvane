@@ -25,12 +25,12 @@ from webbpulse.billing.metering import (
     report_usage_handler,
 )
 from webbpulse.billing.stripe import WEBHOOK_SECRET_PARAMETER_ENV, SsmParameterClient, load_billing_stripe_settings
-from webbpulse.dynamodb import Repository
 from webbpulse.integrations.stripe import StripeNotConfigured, stripe_client
 from webbpulse.logging import get_logger
 from webbpulse.tenancy.store import DynamoOrgDirectory
 
 from app.config import get_settings
+from app.tables import physical_repository
 from app.usage import METERS, usage_counter
 
 _log = get_logger(__name__)
@@ -77,10 +77,10 @@ def deployed_runtime() -> MeteringRuntime:
             so the next run tries again.
     """
     settings = get_settings()
-    flags = Repository(settings.flags_table)
+    flags = physical_repository(settings.flags_table)
     return MeteringRuntime(
         counter=usage_counter(flags),
-        directory=DynamoOrgDirectory(Repository(settings.directory_table), flags),
+        directory=DynamoOrgDirectory(physical_repository(settings.directory_table), flags),
         gateway=build_meter_gateway(),
         meters=METERS,
     )
