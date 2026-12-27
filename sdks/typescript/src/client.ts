@@ -282,6 +282,8 @@ export class FlagvaneClient {
 
   /**
    * Whether a snapshot has loaded, so evaluations use real config rather than defaults.
+   *
+   * @returns `true` once a snapshot has loaded.
    */
   get ready(): boolean {
     return this.snapshot !== null;
@@ -289,6 +291,8 @@ export class FlagvaneClient {
 
   /**
    * The loaded snapshot's version, or `null` until one has loaded.
+   *
+   * @returns The snapshot version, or `null` before the first load.
    */
   get configVersion(): number | null {
     return this.snapshot === null ? null : this.snapshot.version;
@@ -615,6 +619,7 @@ export class FlagvaneClient {
    * @param etag - The response's ETag, if any.
    * @param body - The response body.
    * @returns Whether the poll should be repeated against the config service.
+   * @throws {Error} Whatever parsing the body throws other than a {@link SnapshotError}.
    */
   private recordCdnResponse(status: number, etag: string | null, body: string): boolean {
     if (status === HTTP_NOT_MODIFIED) {
@@ -674,6 +679,7 @@ export class FlagvaneClient {
    * @param etag - The response's ETag, if any.
    * @param body - The response body.
    * @param snapshotUrl - The CDN URL the response names, if any.
+   * @throws {Error} Whatever parsing the body throws other than a {@link SnapshotError}.
    */
   private recordResponse(
     status: number,
