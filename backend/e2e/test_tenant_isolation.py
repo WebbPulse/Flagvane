@@ -7,7 +7,6 @@ run shares no account with any other.
 """
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import Final
 
@@ -18,9 +17,8 @@ from webbpulse.e2e.ephemeral import attempt_ephemeral_user, describe_delete_fail
 from webbpulse.e2e.identity import login
 from webbpulse.e2e.isolation import Tenant, assert_isolated, run_isolation
 from webbpulse.e2e.xdist import worker_id
-from webbpulse.tenancy.core import Org
 
-from e2e.isolation_cases import SeededOrg, build_cases, org_slug, seed_org
+from e2e.isolation_cases import SeededOrg, build_cases, create_org, org_slug, seed_org
 
 pytestmark = pytest.mark.e2e_writes
 
@@ -29,35 +27,6 @@ NO_EPHEMERAL_USERS: Final = (
     "needs IDENTITY_EPHEMERAL_USERS_ENABLED on the function, kms:Sign on the identity signing key "
     "for the e2e role, and E2E_KMS_KEY_ID, E2E_ISSUER and E2E_AUDIENCE on the staging Environment."
 )
-
-
-def create_org(client: E2EClient, slug: str) -> Org:
-    """Create an org as the signed-in user and read it back as the kit's org type.
-
-    Args:
-        client: The owner's client.
-        slug: The new org's slug.
-
-    Returns:
-        The org.
-
-    Raises:
-        RuntimeError: When the create is refused.
-    """
-    response = client.post("/v1/orgs", json={"name": f"Isolation {slug}", "slug": slug})
-    if response.status_code != HTTPStatus.CREATED:
-        msg = f"POST /v1/orgs answered {response.status_code}: {response.text[:300]}"
-        raise RuntimeError(msg)
-    body = response.json()
-    return Org.model_validate(
-        {
-            "org_id": body["org_id"],
-            "slug": body["slug"],
-            "name": body["name"],
-            "status": body["status"],
-            "created_at": datetime.now(UTC),
-        }
-    )
 
 
 @pytest.fixture(scope="session")

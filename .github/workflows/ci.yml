@@ -241,6 +241,10 @@ jobs:
         uv sync --locked --group e2e &&
         uv run --no-sync python -c "import importlib.metadata as m; print('webbpulse', m.version('webbpulse'))"
       pytest-args: "-o addopts="
+      page-budget-config: ""
+      page-budget-opt-out-reason: >-
+        The local run is read-only against an unthrottled dev server with no seeded org, so its
+        timings say nothing about the deployed console; the budget is measured on staging.
       codeartifact-domain: webbpulse
       codeartifact-index: codeartifact
       codeartifact-repository: npm

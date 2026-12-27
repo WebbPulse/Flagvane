@@ -12,10 +12,12 @@ import re
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import Final, Literal
 
 from webbpulse.e2e.isolation import IsolationCase, JsonValue, ProbeResponse, Requester, SeededResource, Tenant
+from webbpulse.tenancy.core import Org
 
 ORG_PATH: Final = "/v1/orgs/{org_id}"
 """The tenant path every case lives under; `org_id` is the kit's default tenant parameter."""
@@ -63,10 +65,14 @@ class SeededOrg:
     Attributes:
         params: The path parameters naming them: project, environment and flag keys, and the SDK key id.
         markers: Text that belongs to the org's resources and must never reach another org.
+        project_name: The project's display name.
+        flag_name: The flag's display name.
     """
 
     params: Mapping[str, str]
     markers: tuple[str, ...]
+    project_name: str
+    flag_name: str
 
 
 def _created(response: ProbeResponse, what: str) -> ProbeResponse:
@@ -86,6 +92,35 @@ def _created(response: ProbeResponse, what: str) -> ProbeResponse:
         msg = f"Creating the {what} answered {response.status_code}: {response.text[:300]}"
         raise SeedingError(msg)
     return response
+
+
+def create_org(client: Requester, slug: str) -> Org:
+    """Create an org as the signed-in user and read it back as the kit's org type.
+
+    Args:
+        client: The owner's client.
+        slug: The new org's slug.
+
+    Returns:
+        The org.
+
+    Raises:
+        SeedingError: When the create is refused.
+    """
+    response = client.request("POST", "/v1/orgs", json={"name": f"Isolation {slug}", "slug": slug})
+    if response.status_code != HTTPStatus.CREATED:
+        msg = f"POST /v1/orgs answered {response.status_code}: {response.text[:300]}"
+        raise SeedingError(msg)
+    body = json.loads(response.text)
+    return Org.model_validate(
+        {
+            "org_id": body["org_id"],
+            "slug": body["slug"],
+            "name": body["name"],
+            "status": body["status"],
+            "created_at": datetime.now(UTC),
+        }
+    )
 
 
 def flag_body(key: str, name: str) -> dict[str, JsonValue]:
@@ -133,7 +168,12 @@ def seed_org(requester: Requester, org_id: str, suffix: str | None = None) -> Se
     minted = _created(requester.request("POST", keys, json={"kind": "server", "name": f"Backend {tag}"}), "SDK key")
     key_id = str(json.loads(minted.text)["id"])
     params = {"project_key": project_key, "environment_key": environment_key, "flag_key": flag_key, "key_id": key_id}
-    return SeededOrg(params=params, markers=(f"Web {tag}", f"Prod {tag}", f"Checkout {tag}", f"Backend {tag}"))
+    return SeededOrg(
+        params=params,
+        markers=(f"Web {tag}", f"Prod {tag}", f"Checkout {tag}", f"Backend {tag}"),
+        project_name=f"Web {tag}",
+        flag_name=f"Checkout {tag}",
+    )
 
 
 def _versioned(_: SeededResource) -> JsonValue:
