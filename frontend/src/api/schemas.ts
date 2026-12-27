@@ -275,3 +275,117 @@ export interface FlagEnvironmentUpdate {
   /** How it serves. */
   targeting: Targeting;
 }
+
+/** What an SDK key may read: a server key reads every flag, a client key only client-side ones. */
+export const sdkKeyKindSchema = z.enum(['server', 'client']);
+
+/** One of {@link sdkKeyKindSchema}. */
+export type SdkKeyKind = z.infer<typeof sdkKeyKindSchema>;
+
+/** An SDK key's id, the handle that revokes it: never the secret or its hash. */
+export const SDK_KEY_ID_PATTERN = /^[0-9a-f]{32}$/;
+
+/**
+ * An SDK key as listed. It has no secret field, and parsing strips one if a
+ * response ever carried it, so no list or cached key can hold the secret.
+ */
+export const sdkKeySchema = z.object({
+  id: z.string().regex(SDK_KEY_ID_PATTERN),
+  kind: sdkKeyKindSchema,
+  name: z.string(),
+  prefix: z.string(),
+  project_key: resourceKeySchema,
+  environment_key: resourceKeySchema,
+  created_at: timestampSchema,
+  created_by: z.string().nullable(),
+  revoked_at: timestampSchema.nullable(),
+});
+
+/** A parsed {@link sdkKeySchema}. */
+export type SdkKey = z.infer<typeof sdkKeySchema>;
+
+/**
+ * A freshly minted SDK key: the flat wire body split into the listable key and
+ * its one-time secret, so the key can be stored or cached without the secret.
+ */
+export const mintedSdkKeySchema = sdkKeySchema
+  .extend({ secret: z.string().min(1) })
+  .transform(({ secret, ...sdkKey }) => ({ sdk_key: sdkKey, secret }));
+
+/** A parsed {@link mintedSdkKeySchema}. */
+export interface MintedSdkKey {
+  /** The key as it will be listed, without its secret. */
+  sdk_key: SdkKey;
+  /** The key itself, shown once: only its hash is stored, so it cannot be read again. */
+  secret: string;
+}
+
+/** One page of an environment's SDK keys, revoked ones included, oldest first. */
+export const sdkKeyPageSchema = pageSchema(sdkKeySchema);
+
+/** The body minting an SDK key. */
+export const sdkKeyCreateSchema = z.object({
+  kind: sdkKeyKindSchema,
+  name: nameSchema,
+});
+
+/** A parsed {@link sdkKeyCreateSchema}. */
+export type SdkKeyCreate = z.infer<typeof sdkKeyCreateSchema>;
+
+/** The most top-level attributes an evaluation context may carry. */
+export const MAX_CONTEXT_ATTRIBUTES = 200;
+
+/** The body evaluating one flag for one context. */
+export const evaluationRequestSchema = z.object({
+  flag_key: resourceKeySchema,
+  context: z
+    .record(z.string(), z.json())
+    .refine((context) => Object.keys(context).length <= MAX_CONTEXT_ATTRIBUTES, {
+      message: `Use at most ${String(MAX_CONTEXT_ATTRIBUTES)} context attributes.`,
+    }),
+});
+
+/** A parsed {@link evaluationRequestSchema}. */
+export type EvaluationRequest = z.infer<typeof evaluationRequestSchema>;
+
+/** The OpenFeature resolution reason of an evaluation. */
+export const evaluationReasonSchema = z.enum([
+  'STATIC',
+  'TARGETING_MATCH',
+  'SPLIT',
+  'DISABLED',
+  'DEFAULT',
+  'ERROR',
+]);
+
+/** One of {@link evaluationReasonSchema}. */
+export type EvaluationReason = z.infer<typeof evaluationReasonSchema>;
+
+/** Why an evaluation failed, set only when the reason is `ERROR`. */
+export const evaluationErrorCodeSchema = z.enum([
+  'MALFORMED_FLAG',
+  'MALFORMED_SEGMENT',
+  'INVALID_CONTEXT',
+  'BUCKET_BY_MISSING',
+  'PREREQUISITE_CYCLE',
+  'SEGMENT_CYCLE',
+  'GENERAL',
+]);
+
+/** One of {@link evaluationErrorCodeSchema}. */
+export type EvaluationErrorCode = z.infer<typeof evaluationErrorCodeSchema>;
+
+/** The result of evaluating one flag, as the SDKs' local evaluation would return it. */
+export const evaluationSchema = z.object({
+  flag_key: z.string(),
+  value: z.json(),
+  variation_index: variationIndexSchema.nullable(),
+  reason: evaluationReasonSchema,
+  rule_id: z.string().nullable(),
+  error_code: evaluationErrorCodeSchema.nullable(),
+  prerequisite_key: z.string().nullable(),
+  flag_version: z.number().int().min(0),
+});
+
+/** A parsed {@link evaluationSchema}. */
+export type Evaluation = z.infer<typeof evaluationSchema>;
