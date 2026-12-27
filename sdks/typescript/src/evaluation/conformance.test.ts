@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
+import { valueDigest } from './hashing.js';
 import { bucket, evaluate } from './index.js';
 
 const FIXTURES = new URL('../../../../spec/conformance/', import.meta.url);
@@ -18,6 +19,7 @@ interface Case {
   readonly context: unknown;
   readonly segments: unknown;
   readonly flags: unknown;
+  readonly hashSalt: string | null;
   readonly expected: Readonly<Record<string, unknown>>;
 }
 
@@ -28,10 +30,17 @@ interface BucketCase {
   readonly bucket: number;
 }
 
+interface DigestCase {
+  readonly salt: string;
+  readonly value: string | number | boolean;
+  readonly digest: string;
+}
+
 interface FixtureFile {
   readonly stem: string;
   readonly cases: readonly Case[];
   readonly buckets: readonly BucketCase[];
+  readonly digests: readonly DigestCase[];
 }
 
 /**
@@ -80,6 +89,7 @@ function toCase(value: unknown): Case {
     context: value['context'],
     segments: 'segments' in value ? value['segments'] : {},
     flags: 'flags' in value ? value['flags'] : {},
+    hashSalt: typeof value['hash_salt'] === 'string' ? value['hash_salt'] : null,
     expected: value['expected'],
   };
 }
@@ -110,6 +120,27 @@ function toBucketCase(value: unknown): BucketCase {
 }
 
 /**
+ * Narrows one value digest golden value.
+ *
+ * @param value - The raw golden value.
+ * @returns The golden value.
+ * @throws Error when a field has the wrong type.
+ */
+function toDigestCase(value: unknown): DigestCase {
+  if (
+    isRecord(value) &&
+    typeof value['salt'] === 'string' &&
+    typeof value['digest'] === 'string' &&
+    (typeof value['value'] === 'string' ||
+      typeof value['value'] === 'number' ||
+      typeof value['value'] === 'boolean')
+  ) {
+    return { salt: value['salt'], value: value['value'], digest: value['digest'] };
+  }
+  throw new Error(`Malformed digest fixture: ${JSON.stringify(value)}`);
+}
+
+/**
  * Loads every fixture file except the schema.
  *
  * @returns The fixture files in name order.
@@ -128,12 +159,14 @@ function loadFixtures(): FixtureFile[] {
         stem: name.replace(/\.json$/, ''),
         cases: listField(data, 'cases').map(toCase),
         buckets: listField(data, 'buckets').map(toBucketCase),
+        digests: listField(data, 'digests').map(toDigestCase),
       };
     });
 }
 
 const FILES = loadFixtures();
 const BUCKETS = FILES.flatMap((file) => file.buckets);
+const DIGESTS = FILES.flatMap((file) => file.digests);
 
 describe('conformance fixtures', () => {
   it('are present, non-empty and uniquely named per file', () => {
@@ -149,7 +182,7 @@ describe('conformance fixtures', () => {
 
 describe.each(FILES.filter((file) => file.cases.length > 0))('$stem', ({ cases }) => {
   it.each(cases)('$name', (entry) => {
-    const result = evaluate(entry.flag, entry.context, entry.segments, entry.flags);
+    const result = evaluate(entry.flag, entry.context, entry.segments, entry.flags, entry.hashSalt);
     expect(result).toStrictEqual({ ...RESULT_DEFAULTS, ...entry.expected });
   });
 });
@@ -157,5 +190,15 @@ describe.each(FILES.filter((file) => file.cases.length > 0))('$stem', ({ cases }
 describe('bucketing golden values', () => {
   it.each(BUCKETS)('$flag_key.$salt.$bucket_by_value', (entry) => {
     expect(bucket(entry.flag_key, entry.salt, entry.bucket_by_value)).toBe(entry.bucket);
+  });
+});
+
+describe('value digest golden values', () => {
+  it('are present', () => {
+    expect(DIGESTS.length).toBeGreaterThan(0);
+  });
+
+  it.each(DIGESTS)('$salt.$value', (entry) => {
+    expect(valueDigest(entry.salt, entry.value)).toBe(entry.digest);
   });
 });

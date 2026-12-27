@@ -52,6 +52,14 @@ describe('parseSnapshot', () => {
     const snapshot = parseSnapshot(example('client'));
     expect(Object.keys(snapshot.flags)).not.toContain('internal-tools');
     expect(snapshot.segments['beta']).not.toHaveProperty('included');
+    expect(snapshot.hashSalt).toMatch(/^[0-9a-f]{64}$/);
+    expect(example('client')).not.toContain('"user-vip"');
+    expect(example('client')).not.toContain('"pro"');
+  });
+
+  it('reads no hash salt from a schema version 1 snapshot', () => {
+    expect(parseSnapshot(example('server')).hashSalt).toBeNull();
+    expect(parseSnapshot(envelope({ hash_salt: 'ignored' })).hashSalt).toBeNull();
   });
 
   it('parses the empty example', () => {
@@ -74,8 +82,18 @@ describe('parseSnapshot', () => {
     ['null', 'null', 'snapshot must be a JSON object'],
     [
       'an unknown schema version',
+      envelope({ schema_version: 3 }),
+      'unsupported schema_version 3; this SDK reads 1 to 2',
+    ],
+    [
+      'schema version 0',
+      envelope({ schema_version: 0 }),
+      'unsupported schema_version 0; this SDK reads 1 to 2',
+    ],
+    [
+      'schema version 2 without a hash salt',
       envelope({ schema_version: 2 }),
-      'unsupported schema_version 2; this SDK reads 1',
+      'hash_salt must be a non-empty string',
     ],
     [
       'a missing schema version',
