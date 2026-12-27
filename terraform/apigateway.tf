@@ -49,6 +49,9 @@ module "api" {
   domain_name     = local.api_domain_name
   certificate_arn = module.api_certificate.certificate_arn
 
+  zone_id            = module.zone.zone_id
+  dns_record_enabled = true
+
   cors_configuration = {
     allow_origins     = local.console_origins
     allow_methods     = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
