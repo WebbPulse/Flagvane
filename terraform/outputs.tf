@@ -89,8 +89,8 @@ output "frontend_api_base_url" {
 }
 
 output "frontend_deploy_policy_arn" {
-  description = "ARN of the managed policy that lets the deploy role sync the console bucket and invalidate its distribution. This workspace attaches it to the github-actions-deploy role."
-  value       = aws_iam_policy.frontend_deploy.arn
+  description = "ARN of the github-actions-role spa_deploy preset policy that lets the deploy role sync the console bucket and invalidate its distribution. The module attaches it to the github-actions-deploy role."
+  value       = module.github_actions_role.managed_policy_arns["spa_deploy"]
 }
 
 output "identity_audience" {
