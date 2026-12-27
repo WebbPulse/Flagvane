@@ -35,6 +35,7 @@ from webbpulse.tenancy.core import OrgId, org_key_prefix, parse_org_id
 
 from app.config import Settings
 from app.publisher import SNAPSHOT_PREFIX
+from app.tables import physical_repository
 
 ErasureStep = Literal["flag_items", "sdk_keys", "snapshots", "cdn"]
 """One place the eraser removes an org's data from."""
@@ -338,8 +339,8 @@ class OrgEraser:
             An eraser over the configured tables, bucket and distribution.
         """
         return cls(
-            flags=Repository(settings.flags_table),
-            sdk_keys=Repository(settings.sdk_keys_table),
+            flags=physical_repository(settings.flags_table),
+            sdk_keys=physical_repository(settings.sdk_keys_table),
             snapshot_bucket=settings.snapshot_bucket,
             snapshot_distribution_id=settings.snapshot_distribution_id,
         )
