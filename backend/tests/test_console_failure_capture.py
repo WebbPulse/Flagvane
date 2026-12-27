@@ -60,7 +60,7 @@ def test_only_a_failure_outside_production_is_captured(environment: str, *, fail
 
 
 def test_the_screenshot_masks_the_sign_in_fields_and_is_named_after_the_test(tmp_path: Path) -> None:
-    """The file lands in the uploaded directory with both sign-in fields painted over."""
+    """The file lands in the given directory with both sign-in fields painted over."""
     page = RecordingPage()
     form: LoginForm = CONSOLE_LOGIN_FORM
 

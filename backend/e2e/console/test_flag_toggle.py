@@ -8,7 +8,7 @@ the list agree. axe audits every page the journey shows against WCAG 2.2 AA, and
 violations of all of them are reported together at the end.
 
 The journey writes, so production's read-only run skips it. A failure fails the run, and
-leaves a screenshot of the page in the run's browser artifact.
+leaves a screenshot of the page in the run's temporary browser artifacts directory.
 """
 
 import secrets

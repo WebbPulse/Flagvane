@@ -5,7 +5,7 @@ archived flags page in the real console. The API is read back after each step. a
 archived flags page against WCAG 2.2 AA, with the flag listed and after it is restored.
 
 The journey writes, so production's read-only run skips it. A failure fails the run, and
-leaves a screenshot of the page in the run's browser artifact.
+leaves a screenshot of the page in the run's temporary browser artifacts directory.
 """
 
 import secrets
