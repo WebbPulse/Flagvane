@@ -8,6 +8,12 @@ locals {
       timeout     = 300
       description = "Flagvane ${var.environment} usage reporter: sends each metered org's hourly flag evaluations to Stripe"
     }
+    (local.erasure_sweep_key) = {
+      handler     = "app.erasure_sweep.handler"
+      memory_size = 512
+      timeout     = 900
+      description = "Flagvane ${var.environment} erasure sweep: finishes erasing deleted orgs whose purge failed"
+    }
   }
 
   usage_reporter_function_name = module.lambda_api.workers[local.usage_reporter_key].function_name
