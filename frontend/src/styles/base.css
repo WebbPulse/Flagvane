@@ -37,6 +37,7 @@ h4 {
 h1,
 h2 {
   font-size: var(--fv-font-size-xl);
+  font-weight: var(--fv-font-weight-heading);
 }
 
 h3 {
