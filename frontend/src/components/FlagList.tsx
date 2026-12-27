@@ -4,7 +4,7 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { DEFAULT_POLL_INTERVAL_MS, usePagedList } from '@webbpulse/api-client/react';
-import { Button, Spinner, Table, type TableColumn } from '@webbpulse/ui';
+import { Button, EmptyState, Spinner, Table, type TableColumn } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
@@ -12,6 +12,7 @@ import { pageFetcher } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
 import type { Environment, Flag } from '../api/schemas';
 import { flagPath, newFlagPath, useRouteParam } from '../routes';
+import { ProductionPennant, SignalFlag } from './Brand';
 import { isProductionEnvironment } from './environments';
 import { ErrorList } from './ErrorList';
 import { formatFlagKind } from './flag-kind';
@@ -25,21 +26,25 @@ interface EnvironmentNameProps {
 }
 
 /**
- * Renders an environment's name, with a note on production environments that
- * their switches ask before changing.
+ * Renders an environment's name. Production gets a red pennant and a note that
+ * its switches ask before changing.
  *
  * @param props - The environment.
  * @returns The name.
  */
 function EnvironmentName({ environment }: EnvironmentNameProps) {
+  if (!isProductionEnvironment(environment)) {
+    return <span className="fv-env-header">{environment.name}</span>;
+  }
   return (
     <span className="fv-env-header">
-      {environment.name}
-      {isProductionEnvironment(environment) ? (
-        <span className="fv-env-note" aria-hidden="true">
-          Confirms each change
-        </span>
-      ) : null}
+      <span className="fv-env-production">
+        <ProductionPennant />
+        {environment.name}
+      </span>
+      <span className="fv-env-note" aria-hidden="true">
+        Confirms each change
+      </span>
     </span>
   );
 }
@@ -84,8 +89,7 @@ function flagColumns(
             <FlagToggle
               org={org}
               project={project}
-              flag={flag.key}
-              flagName={flag.name}
+              flag={flag}
               environment={environment.key}
               environmentName={environment.name}
               production={production}
@@ -144,7 +148,9 @@ export function FlagList() {
       />
       <ErrorList messages={errors} />
       {environments.isLoading || flags.isLoading ? <Spinner label="Loading flags" /> : null}
-      {flags.items?.length === 0 ? <p>This project has no flags yet.</p> : null}
+      {flags.items?.length === 0 ? (
+        <EmptyState icon={<SignalFlag rollout={0} />} message="This project has no flags yet." />
+      ) : null}
       {environments.items !== null && flags.items !== null && flags.items.length > 0 ? (
         <Table
           label={`Flags in ${project}`}

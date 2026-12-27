@@ -143,6 +143,35 @@
   align-items: flex-start;
 }
 
+.fv-env-production {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wp-space-1);
+  padding: 0 var(--wp-space-2);
+  background: var(--fv-color-production);
+  color: var(--fv-color-production-foreground);
+}
+
+.fv-pennant {
+  width: var(--fv-pennant-width);
+  height: auto;
+}
+
+.fv-hoist {
+  display: flex;
+  gap: var(--wp-space-2);
+}
+
+.fv-hoist > svg {
+  width: var(--fv-hoist-flag-width);
+  height: auto;
+}
+
+.wp-empty-state-icon > svg {
+  width: var(--fv-empty-flag-width);
+  height: auto;
+}
+
 .fv-env-note {
   color: var(--wp-color-muted-foreground);
   font-size: var(--wp-font-size-xs);
@@ -155,6 +184,9 @@
 }
 
 .fv-switch-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wp-space-2);
   min-width: var(--fv-switch-state-width);
   color: var(--wp-color-muted-foreground);
   font-size: var(--wp-font-size-xs);
@@ -192,16 +224,20 @@
   background: var(--fv-color-flag-on-foreground);
 }
 
-.fv-toggle--production .wp-switch {
-  outline-color: var(--fv-color-production);
+.fv-toggle--production .fv-switch {
+  --fv-color-flag-on: var(--fv-color-production);
+  --fv-color-flag-on-foreground: var(--fv-color-production-foreground);
+  --fv-color-flag-partial: var(--fv-color-production);
+  --fv-color-flag-outline: var(--fv-color-production);
 }
 
-.fv-toggle--production .wp-switch[data-state='checked'] {
+.fv-confirm--production :is(.wp-button--primary, .wp-button--destructive) {
   background: var(--fv-color-production);
+  color: var(--fv-color-production-foreground);
 }
 
-.fv-toggle--production .wp-switch[data-state='checked'] .wp-switch-thumb {
-  background: var(--fv-color-production-foreground);
+.fv-confirm--production :is(.wp-button--primary, .wp-button--destructive):hover {
+  background: var(--fv-color-production-hover);
 }
 
 .wp-switch:focus-visible {
@@ -311,6 +347,11 @@
 
   .fv-brand {
     font-size: var(--wp-font-size-sm);
+  }
+
+  .fv-switchers {
+    order: 3;
+    width: 100%;
   }
 
   .fv-nav {

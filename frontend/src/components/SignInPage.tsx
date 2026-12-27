@@ -10,6 +10,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { REGISTER_PATH, VERIFIED_PARAM } from '../routes';
+import { SignalHoist } from './Brand';
 import { ErrorList } from './ErrorList';
 
 /** Shown for any refused sign-in, so the page never says which field was wrong. */
@@ -75,6 +76,7 @@ export function SignInPage({ handOffPaths, identityOrigin, onHandOff }: SignInPa
 
   return (
     <section>
+      <SignalHoist />
       <h2>Sign in</h2>
       {justVerified ? <p role="status">{EMAIL_VERIFIED}</p> : null}
       <ErrorList messages={problem === null ? [] : [problem]} />

@@ -4,7 +4,7 @@
 
 import { errorMessage } from '@webbpulse/api-client';
 import { DEFAULT_POLL_INTERVAL_MS, usePagedList } from '@webbpulse/api-client/react';
-import { Button, Spinner } from '@webbpulse/ui';
+import { Button, EmptyState, Spinner } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
@@ -12,6 +12,7 @@ import { pageFetcher } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
 import type { Project } from '../api/schemas';
 import { billingPath, projectPath, useRouteParam } from '../routes';
+import { SignalFlag } from './Brand';
 import { ErrorList } from './ErrorList';
 
 /**
@@ -44,7 +45,12 @@ export function ProjectPicker() {
         }
       />
       {projects.isLoading ? <Spinner label="Loading projects" /> : null}
-      {projects.items?.length === 0 ? <p>This organization has no projects yet.</p> : null}
+      {projects.items?.length === 0 ? (
+        <EmptyState
+          icon={<SignalFlag rollout={0} />}
+          message="This organization has no projects yet."
+        />
+      ) : null}
       <ul>
         {projects.items?.map((project) => (
           <li key={project.key}>

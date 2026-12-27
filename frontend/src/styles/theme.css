@@ -128,7 +128,10 @@
   --fv-form-max-width: 40rem;
   --fv-auth-max-width: 26rem;
   --fv-header-height: 3.5rem;
-  --fv-switch-state-width: 1.75em;
+  --fv-switch-state-width: 5rem;
+  --fv-hoist-flag-width: 4rem;
+  --fv-empty-flag-width: 4rem;
+  --fv-pennant-width: 0.875rem;
   --fv-font-size-lg: 1.1875rem;
   --fv-font-size-xl: 2.125rem;
   --fv-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -136,6 +139,11 @@
   --fv-color-link-hover: var(--wp-color-foreground);
   --fv-color-production: #c8281c;
   --fv-color-production-foreground: #ffffff;
+  --fv-color-production-hover: color-mix(
+    in srgb,
+    var(--fv-color-production) 85%,
+    var(--wp-color-primary-foreground)
+  );
   --fv-color-flag-on: #ffc400;
   --fv-color-flag-on-foreground: #0b0b0a;
   --fv-color-flag-partial: #ffc400;

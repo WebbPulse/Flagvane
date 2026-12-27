@@ -6,7 +6,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { Brand, SignalFlag } from './Brand';
+import { Brand, ProductionPennant, SignalFlag, SignalHoist } from './Brand';
 
 afterEach(cleanup);
 
@@ -40,6 +40,14 @@ describe('SignalFlag', () => {
     );
   });
 
+  it('hatches, and never strikes through, a flag that is on for nobody by default', () => {
+    const { container } = render(<SignalFlag rollout={0} on />);
+
+    expect(container.querySelector('svg')?.getAttribute('data-state')).toBe('partial');
+    expect(container.querySelector('pattern')).not.toBeNull();
+    expect(container.querySelector('path[d="M2 18 L28 2"]')).toBeNull();
+  });
+
   it('strikes through only a flag that is off', () => {
     const strike = 'path[d="M2 18 L28 2"]';
     const off = render(<SignalFlag rollout={0} />);
@@ -47,5 +55,23 @@ describe('SignalFlag', () => {
 
     expect(off.container.querySelector(strike)).not.toBeNull();
     expect(on.container.querySelector(strike)).toBeNull();
+  });
+});
+
+describe('decorative marks', () => {
+  it('draws one flag of each state, hidden from assistive technology', () => {
+    const { container } = render(<SignalHoist />);
+
+    const states = [...container.querySelectorAll('svg')].map((flag) =>
+      flag.getAttribute('data-state'),
+    );
+    expect(states).toEqual(['on', 'partial', 'off']);
+    expect(container.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('hides the production pennant from assistive technology', () => {
+    const { container } = render(<ProductionPennant />);
+
+    expect(container.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
   });
 });

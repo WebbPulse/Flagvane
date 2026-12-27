@@ -14,8 +14,10 @@ const FLAG_FACE_WIDTH = 28;
 
 /** Props of {@link SignalFlag}. */
 export interface SignalFlagProps {
-  /** The share of traffic the flag is on for, from 0 (off) to 100 (on). */
+  /** The share of traffic the flag is on for, from 0 to 100. */
   rollout: number;
+  /** Whether the flag is on at all; defaults to a share above 0. */
+  on?: boolean;
 }
 
 /**
@@ -23,13 +25,13 @@ export interface SignalFlagProps {
  * off, and filled to its share over a hatched face when partly rolled out. It
  * is hidden from assistive technology, so show the state in words beside it.
  *
- * @param props - The rollout; a share outside 0 to 100 is clamped.
+ * @param props - The rollout, clamped to 0 to 100, and whether the flag is on.
  * @returns The signal flag.
  */
-export function SignalFlag({ rollout }: SignalFlagProps) {
+export function SignalFlag({ rollout, on = rollout > 0 }: SignalFlagProps) {
   const hatch = useId();
   const share = Math.min(100, Math.max(0, rollout));
-  const state = share === 0 ? 'off' : share === 100 ? 'on' : 'partial';
+  const state = !on ? 'off' : share === 100 ? 'on' : 'partial';
   const filled = (FLAG_FACE_WIDTH * share) / 100;
   return (
     <svg width="26" height="17" viewBox="0 0 30 20" aria-hidden="true" data-state={state}>
@@ -84,6 +86,39 @@ export function SignalFlag({ rollout }: SignalFlagProps) {
         strokeWidth="2"
       />
     </svg>
+  );
+}
+
+/**
+ * Draws the pennant that marks production, in the colour of the text beside it.
+ * It is hidden from assistive technology, so name the environment in words.
+ *
+ * @returns The pennant.
+ */
+export function ProductionPennant() {
+  return (
+    <svg className="fv-pennant" viewBox="0 0 30 20" aria-hidden="true" data-mark="production">
+      <path d="M1 1 L29 10 L1 19 Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** The rollouts of the flags in {@link SignalHoist}, from on to off. */
+const HOIST_ROLLOUTS: readonly number[] = [100, 25, 0];
+
+/**
+ * Draws the three signal flags, on, partly on and off, as decoration. It shows
+ * no real flag's state and is hidden from assistive technology.
+ *
+ * @returns The row of flags.
+ */
+export function SignalHoist() {
+  return (
+    <div className="fv-hoist" aria-hidden="true">
+      {HOIST_ROLLOUTS.map((rollout) => (
+        <SignalFlag key={rollout} rollout={rollout} />
+      ))}
+    </div>
   );
 }
 
