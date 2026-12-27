@@ -41,14 +41,15 @@ export function PrivacyPage() {
       <LegalSection {...LEGAL_SECTION_STYLE} heading="2. What we collect">
         <LegalList className={LEGAL_LIST_CLASS}>
           <li>
-            <strong>Account details:</strong> your email address, whether it is verified, and a hash
-            of your password. We never store the password itself.
+            <strong>Account details:</strong> your email address, a display name taken from it,
+            whether the address is verified, and a hash of your password. We never store the
+            password itself.
           </li>
           <li>
             <strong>Sign-in records:</strong> for each session, when it started, the IP addresses it
-            was used from, and the type of browser, operating system or client. Failed sign-in
-            attempts are recorded against the email address and IP address that made them, to stop
-            password guessing.
+            was used from, and the type of browser, operating system or client. Sign-in attempts
+            (successful, failed and locked) are recorded against the email address and the IP
+            address, with the type of device, to stop password guessing.
           </li>
           <li>
             <strong>Organizations:</strong> the organization&apos;s name, its members and their
@@ -102,8 +103,9 @@ export function PrivacyPage() {
             copies in locations around the world.
           </li>
           <li>
-            <strong>Stripe:</strong> only if an organization buys a paid plan. Stripe takes the card
-            details directly, and Flagvane never sees or stores card numbers.
+            <strong>Stripe:</strong> only if an organization buys a paid plan. Stripe receives the
+            organization&apos;s usage counts and takes the card details directly, and Flagvane never
+            sees or stores card numbers.
           </li>
         </LegalList>
         <p>
@@ -114,8 +116,8 @@ export function PrivacyPage() {
 
       <LegalSection {...LEGAL_SECTION_STYLE} heading="5. Cookies and browser storage">
         <p>
-          Flagvane shows no cookie banner because everything it stores in your browser is needed for
-          the service to work:
+          Flagvane shows no cookie banner because everything it stores in your browser supports a
+          feature you use:
         </p>
         <LegalList className={LEGAL_LIST_CLASS}>
           <li>One cookie keeps you signed in. Scripts on the page cannot read it.</li>
@@ -123,6 +125,11 @@ export function PrivacyPage() {
             Session storage, which your browser clears when you close the tab, holds an invitation
             you opened until you accept it, and notes when a page had to reload itself after an
             update.
+          </li>
+          <li>
+            Local storage holds the id of one of your organizations, saved when you open a billing
+            page so the page can pick it again. It holds nothing else, is not shared with anyone,
+            and stays until you clear this site&apos;s data in your browser.
           </li>
         </LegalList>
         <p>
@@ -139,7 +146,11 @@ export function PrivacyPage() {
             deleted.
           </li>
           <li>Session records: up to 90 days after you sign in.</li>
-          <li>Failed sign-in attempts: 30 days.</li>
+          <li>Sign-in attempts (successful, failed and locked): 30 days.</li>
+          <li>
+            Invitations: the invited address is kept until the invitation is accepted, revoked or
+            replaced, or the organization is deleted. The link stops working after 7 days.
+          </li>
           <li>Operational logs: 14 days.</li>
           <li>Database backups: up to 35 days.</li>
         </LegalList>

@@ -87,6 +87,20 @@ describe.each(LEGAL_PAGES)('%s', (path, title) => {
   });
 });
 
+describe('the privacy policy', () => {
+  it('discloses every browser store and each kind of sign-in attempt', async () => {
+    renderConsole(new FakeFlagvaneApi(), '/privacy', new FakeIdentity(false));
+
+    const article = await findLegalPage('Privacy Policy');
+    expect(article.textContent).toContain('One cookie');
+    expect(article.textContent).toContain('Session storage');
+    expect(article.textContent).toContain('Local storage');
+    expect(article.textContent).toContain(
+      'Sign-in attempts (successful, failed and locked): 30 days',
+    );
+  });
+});
+
 describe('the terms of service', () => {
   it('are governed by California law', async () => {
     renderConsole(new FakeFlagvaneApi(), '/terms', new FakeIdentity(false));
