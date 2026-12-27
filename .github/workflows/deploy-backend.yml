@@ -8,6 +8,7 @@ on:
       - "backend/**"
       - "!backend/tests/**"
       - "!backend/e2e/**"
+      - "terraform/**"
       - ".github/workflows/deploy-backend.yml"
 
 permissions:
@@ -61,9 +62,18 @@ jobs:
       seed-bootstrap-key: lambda/flagvane-api/bootstrap.zip
       aws-region: us-west-2
 
+  plane-apply:
+    permissions:
+      contents: read
+      checks: read
+    uses: WebbPulse/.github/.github/workflows/plane-apply-wait.yml@v3
+    with:
+      plane-check-name: webbpulse-terraform
+      workspace: ${{ github.ref_name == 'main' && 'Flagvane' || 'Flagvane-staging' }}
+
   lambda-api-gate:
     name: Resolve the lambda-api deploy
-    needs: preflight
+    needs: [preflight, plane-apply]
     if: needs.preflight.outputs.configured == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -121,7 +131,7 @@ jobs:
           exit 1
 
   lambda-api-deploy:
-    needs: [zip, lambda-api-gate]
+    needs: [zip, lambda-api-gate, plane-apply]
     if: needs.lambda-api-gate.outputs.enabled == 'true' && needs.zip.outputs.skipped != 'true'
     permissions:
       contents: read
