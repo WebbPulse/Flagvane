@@ -100,6 +100,28 @@ function slugTaken(): ApiError {
 }
 
 /**
+ * Builds the API error the real API answers for a key already held, by an
+ * archived record too.
+ *
+ * @returns The error.
+ */
+function keyTaken(): ApiError {
+  return new ApiError({
+    status: 409,
+    statusText: 'Conflict',
+    body: {
+      success: false,
+      status: 409,
+      message: 'A resource with that key already exists.',
+      request_id: 'req-fake',
+      error_code: 'already_exists',
+    },
+    url: 'fake',
+    method: 'POST',
+  });
+}
+
+/**
  * Builds the API error the real API answers for a write to an org whose
  * subscription lapsed: the WebbPulse envelope carrying `billing_lapsed`.
  *
@@ -480,7 +502,7 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   portalSessions = 0;
   /** Whether `GET /me/orgs` never answers, to hold pages in their loading state. */
   orgListPending = false;
-  /** Whether the org's subscription lapsed, so flag writes answer 402 `billing_lapsed`. */
+  /** Whether the org's subscription lapsed, so project and flag writes answer 402 `billing_lapsed`. */
   lapsed = false;
   /** SDK keys by `project/environment/id`, in minting order, never with a secret. */
   readonly sdkKeys = new Map<string, SdkKey>();
@@ -670,6 +692,17 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   }
 
   /**
+   * Refuses a write while the org's subscription is lapsed.
+   *
+   * @throws ApiError A 402 when {@link FakeFlagvaneApi.lapsed} is set.
+   */
+  private checkWritable(): void {
+    if (this.lapsed) {
+      throw billingLapsed();
+    }
+  }
+
+  /**
    * Replaces a versioned record after checking the caller's version.
    *
    * @param map - Where it is stored.
@@ -754,20 +787,25 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The project.
    */
   getProject: FlagvaneApi['getProject'] = (_org, project) =>
-    Promise.resolve(this.found(this.projects, project));
+    answer(() => this.found(this.projects, project));
 
   /**
-   * Stores a new project.
+   * Stores a new project, refusing a key already held.
    *
    * @param _org - The org id; the fake holds one org.
    * @param body - The new record's fields.
    * @returns The project.
    */
-  createProject: FlagvaneApi['createProject'] = (_org, body) => {
-    const project = { ...fakeProject(body.key, body.name), description: body.description };
-    this.projects.set(project.key, project);
-    return Promise.resolve(project);
-  };
+  createProject: FlagvaneApi['createProject'] = (_org, body) =>
+    answer(() => {
+      this.checkWritable();
+      if (this.projects.has(body.key)) {
+        throw keyTaken();
+      }
+      const project = { ...fakeProject(body.key, body.name), description: body.description };
+      this.projects.set(project.key, project);
+      return project;
+    });
 
   /**
    * Changes a project after checking its version.
@@ -777,7 +815,10 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The changed project.
    */
   updateProject: FlagvaneApi['updateProject'] = (_org, project, { version, ...change }) =>
-    Promise.resolve(this.bump(this.projects, project, version, change));
+    answer(() => {
+      this.checkWritable();
+      return this.bump(this.projects, project, version, change);
+    });
 
   /**
    * Archives a project after checking its version.
@@ -788,7 +829,10 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The archived project.
    */
   archiveProject: FlagvaneApi['archiveProject'] = (_org, project, version) =>
-    Promise.resolve(this.bump(this.projects, project, version, { archived: true }));
+    answer(() => {
+      this.checkWritable();
+      return this.bump(this.projects, project, version, { archived: true });
+    });
 
   /**
    * Restores an archived project after checking its version.
@@ -799,7 +843,10 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The restored project.
    */
   restoreProject: FlagvaneApi['restoreProject'] = (_org, project, version) =>
-    Promise.resolve(this.bump(this.projects, project, version, { archived: false }));
+    answer(() => {
+      this.checkWritable();
+      return this.bump(this.projects, project, version, { archived: false });
+    });
 
   /**
    * Lists one page of a project's environments.
