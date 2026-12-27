@@ -63,7 +63,9 @@ describe('AcceptInvitePage', () => {
     expect(api.acceptedTokens).toEqual([]);
     fireEvent.click(accept);
     const heading = await screen.findByRole('heading', { name: 'You joined Acme' });
-    expect(document.activeElement).toBe(heading);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
     expect(screen.getByText('Your role is Admin.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Open Acme' }).getAttribute('href')).toBe(
       `/orgs/${FAKE_ORG_ID}`,

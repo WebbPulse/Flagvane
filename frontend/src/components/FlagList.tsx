@@ -11,7 +11,7 @@ import { useFlagvaneApi } from '../api/context';
 import { pageFetcher } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
 import type { Environment, Flag } from '../api/schemas';
-import { flagPath, newFlagPath, useRouteParam } from '../routes';
+import { flagPath, flagTargetingPath, newFlagPath, useRouteParam } from '../routes';
 import { ProductionPennant, RaisedFlag } from './Brand';
 import { isProductionEnvironment } from './environments';
 import { ErrorList } from './ErrorList';
@@ -51,7 +51,7 @@ function EnvironmentName({ environment }: EnvironmentNameProps) {
 
 /**
  * Builds the table's columns: the flag with its key, its kind, then one
- * switch per environment. Each switch cell repeats the environment's name for
+ * switch and a targeting link per environment. Each switch cell repeats the environment's name for
  * narrow screens, where the column headers are hidden.
  *
  * @param org - The org id.
@@ -94,6 +94,12 @@ function flagColumns(
               environmentName={environment.name}
               production={production}
             />
+            <Link
+              to={flagTargetingPath(org, project, flag.key, environment.key)}
+              aria-label={`Targeting of ${flag.name} in ${environment.name}`}
+            >
+              Targeting
+            </Link>
           </span>
         ),
       };

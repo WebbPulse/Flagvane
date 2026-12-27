@@ -3,15 +3,27 @@
  */
 
 import { errorMessage } from '@webbpulse/api-client';
-import { useMutationWithRefetch, usePolledQuery } from '@webbpulse/api-client/react';
+import {
+  DEFAULT_POLL_INTERVAL_MS,
+  useMutationWithRefetch,
+  usePagedList,
+  usePolledQuery,
+} from '@webbpulse/api-client/react';
 import { Button, Spinner } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
+import { pageFetcher } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
-import { flagSchema, flagUpdateSchema, type Flag, type FlagUpdate } from '../api/schemas';
-import { projectPath, useRouteParam } from '../routes';
+import {
+  flagSchema,
+  flagUpdateSchema,
+  type Environment,
+  type Flag,
+  type FlagUpdate,
+} from '../api/schemas';
+import { flagTargetingPath, projectPath, useRouteParam } from '../routes';
 import { BillingLapsedNotice } from './BillingLapsedNotice';
 import { ErrorList } from './ErrorList';
 import { flagFieldValues, issueMessages, parseTags, type FlagFieldValues } from './flag-fields';
@@ -27,6 +39,57 @@ interface FlagEditFormProps {
   project: string;
   /** The flag as last read. */
   flag: Flag;
+}
+
+/**
+ * Links to the flag's targeting in each of the project's environments, read a
+ * page at a time.
+ *
+ * @param props - The flag and where it lives.
+ * @returns The section.
+ */
+function TargetingLinks({ org, project, flag }: FlagEditFormProps) {
+  const api = useFlagvaneApi();
+  const environments = usePagedList<Environment>({
+    queryKey: queryKeys.environments(org, project),
+    fetchPage: pageFetcher((options) => api.listEnvironments(org, project, options)),
+    refetchInterval: DEFAULT_POLL_INTERVAL_MS,
+    getKey: (environment) => environment.key,
+  });
+
+  return (
+    <section className="fv-targeting-links" aria-labelledby="flag-targeting">
+      <h3 id="flag-targeting">Targeting</h3>
+      <ErrorList
+        messages={
+          environments.error === null
+            ? []
+            : [errorMessage(environments.error, 'The environments could not be loaded.')]
+        }
+      />
+      {environments.isLoading ? <Spinner label="Loading environments" /> : null}
+      {environments.items?.length === 0 ? <p>This project has no environments yet.</p> : null}
+      {environments.items === null || environments.items.length === 0 ? null : (
+        <ul>
+          {environments.items.map(({ key, name }) => (
+            <li key={key}>
+              <Link to={flagTargetingPath(org, project, flag.key, key)}>{name}</Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {environments.hasMore ? (
+        <Button
+          type="button"
+          variant="outline"
+          loading={environments.isFetchingNext}
+          onClick={environments.fetchNext}
+        >
+          Load more environments
+        </Button>
+      ) : null}
+    </section>
+  );
 }
 
 /**
@@ -109,6 +172,7 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
           </Button>
         </div>
       </form>
+      <TargetingLinks org={org} project={project} flag={flag} />
       <section className="fv-danger-zone" aria-labelledby="flag-danger-zone">
         <h3 id="flag-danger-zone">Danger zone</h3>
         {flag.archived ? (
