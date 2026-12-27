@@ -1,9 +1,11 @@
 """The Flagvane FastAPI application: health, sign-in, org creation, billing, the management API and the SDK routes."""
 
+from functools import cache
 from typing import Literal
 
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel
+from webbpulse.billing.fastapi import require_writable
 from webbpulse.billing.stripe import BillingDirectory, BillingService
 from webbpulse.dynamodb import InvalidStartKey
 from webbpulse.http import ErrorSpec, ExceptionMap
@@ -17,6 +19,7 @@ from webbpulse.tenancy.store import DynamoOrgDirectory, OrgScopedRepository
 
 from app.billing import build_billing_router, build_billing_service
 from app.config import get_settings
+from app.cors import RouteCorsMiddleware
 from app.erasure import OrgEraser
 from app.evaluate_routes import evaluate_router
 from app.evaluation import FlagEvaluator
@@ -35,7 +38,7 @@ from app.sdk_keys import SdkKeyService
 from app.sdk_routes import DIRECTORY_STATE, EVALUATOR_STATE, sdk_router
 from app.store import AlreadyExistsError, ArchivedError, FlagStore, NotFoundError, VersionConflictError
 from app.tables import physical_repository
-from app.write_guard import management_context_dependency
+from app.usage import METER_STATE, EvaluationMeter, usage_counter, usage_reader
 
 API_VERSION = "1.0.0"
 
@@ -83,7 +86,7 @@ def create_app(  # noqa: PLR0913, PLR0917
         sdk_keys: The SDK key store, defaulting to one over the configured SDK keys table.
         billing: The billing service behind the org billing routes and the Stripe webhook, defaulting
             to one over the directory whose Stripe gateway is built on first use from the Stripe
-            parameters in SSM.
+            parameters in SSM, whose summary reads this month's evaluations from the flags table.
         device_grant_stores: The device grant's stores, defaulting to ones over the identity
             tables while the identity routes and device login are both on. With stores, the
             management API honours a ``flagvane login`` token while its grant is live; without,
@@ -97,6 +100,8 @@ def create_app(  # noqa: PLR0913, PLR0917
         The application with every route registered and its OpenAPI document at ``/openapi.json``.
         The identity routes are registered only when ``identity_enabled`` is set.
         The org deletion route is registered only when there is a keyring.
+        ``GET /v1/config`` and ``POST /v1/evaluate`` answer CORS from any origin; every other
+        route only from ``cors_allow_origins``.
 
     Raises:
         pydantic.ValidationError: When identity is enabled and the ``IDENTITY_*`` environment is incomplete.
@@ -111,6 +116,7 @@ def create_app(  # noqa: PLR0913, PLR0917
         version=API_VERSION,
         service_name=settings.service_name,
         settings=settings,
+        cors_allow_origins=(),
         include_health=False,
         instrument=False,
         error_codes=True,
@@ -120,6 +126,7 @@ def create_app(  # noqa: PLR0913, PLR0917
         docs_url=None,
         redoc_url=None,
     )
+    application.add_middleware(RouteCorsMiddleware, console_origins=settings.cors_allow_origins)
     setattr(application.state, STORE_STATE, resolved_store)
     resolved_keys = sdk_keys or DynamoApiKeyStore(physical_repository(settings.sdk_keys_table))
     setattr(application.state, SDK_KEYS_STATE, SdkKeyService(resolved_keys, resolved_store))
@@ -131,6 +138,8 @@ def create_app(  # noqa: PLR0913, PLR0917
     resolved_keyring = keyring or default_keyring(settings)
     setattr(application.state, KEYRING_STATE, resolved_keyring)
     setattr(application.state, ERASER_STATE, eraser or OrgEraser.from_settings(settings))
+    counter = usage_counter(flags)
+    setattr(application.state, METER_STATE, EvaluationMeter(counter))
 
     @application.get("/health", tags=["health"])
     def health() -> Health:
@@ -141,12 +150,11 @@ def create_app(  # noqa: PLR0913, PLR0917
         """
         return Health(status="ok", service=settings.service_name, environment=settings.environment)
 
-    resolved_billing = billing or build_billing_service(settings, resolved_directory)
-    org_context = Depends(org_context_dependency(resolved_directory, claims_dependency=caller_claims))
-    management_context = Depends(
-        management_context_dependency(resolved_directory, resolved_billing, claims_dependency=caller_claims)
-    )
-    application.include_router(router, dependencies=[management_context])
+    resolved_billing = billing or build_billing_service(settings, resolved_directory, usage_reader(counter))
+    shared_context = org_context_dependency(resolved_directory, claims_dependency=caller_claims)
+    org_context = Depends(shared_context)
+    writable_context = Depends(require_writable(resolved_billing, context_dependency=shared_context))
+    application.include_router(router, dependencies=[writable_context])
     application.include_router(build_billing_router(resolved_billing, settings))
     application.include_router(evaluate_router, dependencies=[org_context])
     if resolved_keyring is not None:
@@ -160,4 +168,31 @@ def create_app(  # noqa: PLR0913, PLR0917
     return application
 
 
-app = create_app()
+@cache
+def default_app() -> FastAPI:
+    """Build the process's application once, on first use rather than at import.
+
+    Returns:
+        The application ``create_app`` builds from the environment.
+    """
+    return create_app()
+
+
+def __getattr__(name: str) -> FastAPI:
+    """Answer ``app`` with the default application, so ``uvicorn app.main:app`` still serves it.
+
+    Importing this module builds nothing; the Lambda entrypoint builds its application once.
+
+    Args:
+        name: The module attribute asked for.
+
+    Returns:
+        The default application when ``name`` is ``app``.
+
+    Raises:
+        AttributeError: For any other name.
+    """
+    if name == "app":
+        return default_app()
+    msg = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(msg)

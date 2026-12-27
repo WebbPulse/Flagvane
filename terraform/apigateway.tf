@@ -4,6 +4,32 @@ locals {
   api_connect_src = "https://*.execute-api.${var.aws_region}.amazonaws.com"
 
   management_route = { integration = "api", require_identity_jwt = true }
+
+  gated_routes = merge(
+    {
+      "ANY /v1/orgs"          = local.management_route
+      "ANY /v1/orgs/{proxy+}" = local.management_route
+      "ANY /me/{proxy+}"      = local.management_route
+    },
+    var.device_login_enabled ? {
+      "POST /api/auth/device/code"                = { integration = "api" }
+      "POST /api/auth/device/token"               = { integration = "api" }
+      "POST /api/auth/device/revoke"              = { integration = "api" }
+      "GET /api/auth/device"                      = { integration = "api" }
+      "POST /api/auth/device/approve"             = { integration = "api" }
+      "GET /api/auth/device/grants"               = { integration = "api" }
+      "DELETE /api/auth/device/grants/{grant_id}" = { integration = "api" }
+    } : {},
+  )
+
+  preflight_paths = distinct(concat(
+    ["/{proxy+}"],
+    [for key in keys(merge(local.gated_routes, local.ungated_routes)) : split(" ", key)[1]],
+  ))
+
+  preflight_routes = {
+    for path in local.preflight_paths : "OPTIONS ${path}" => { integration = "api", authorizer = "NONE" }
+  }
 }
 
 module "api" {
@@ -20,21 +46,9 @@ module "api" {
   default_integration = "api"
 
   routes = merge(
-    {
-      "ANY /v1/orgs"          = local.management_route
-      "ANY /v1/orgs/{proxy+}" = local.management_route
-      "ANY /me/{proxy+}"      = local.management_route
-    },
-    var.device_login_enabled ? {
-      "POST /api/auth/device/code"                = { integration = "api" }
-      "POST /api/auth/device/token"               = { integration = "api" }
-      "POST /api/auth/device/revoke"              = { integration = "api" }
-      "GET /api/auth/device"                      = { integration = "api" }
-      "POST /api/auth/device/approve"             = { integration = "api" }
-      "GET /api/auth/device/grants"               = { integration = "api" }
-      "DELETE /api/auth/device/grants/{grant_id}" = { integration = "api" }
-    } : {},
+    local.gated_routes,
     local.ungated_routes,
+    local.preflight_routes,
   )
 
   identity_jwt = local.identity_jwt_native_enforced ? local.identity_jwt_settings : null
@@ -51,12 +65,4 @@ module "api" {
 
   zone_id            = module.zone.zone_id
   dns_record_enabled = true
-
-  cors_configuration = {
-    allow_origins     = local.console_origins
-    allow_methods     = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-    allow_headers     = ["Authorization", "Content-Type"]
-    allow_credentials = true
-    max_age           = 86400
-  }
 }

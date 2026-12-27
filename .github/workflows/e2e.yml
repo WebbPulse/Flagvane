@@ -63,6 +63,12 @@ jobs:
       api-id: foefa6q2uf
       access-log-group: /aws/apigateway/flagvane-staging-api
       gate-ssm-parameter: /flagvane-staging/access-gate/origin-verify
+      gate-signing-key-ssm-parameter: /flagvane-staging/access-gate/signing-private-key
+      gate-key-pair-id: K1OV9J7W2CMBD2
+      gate-cookie-domain: staging.flagvane.dev
+      browser-channel: chromium
+      page-budget-config: page-budget.json
+      enforce-page-budget: false
 
   production:
     name: Suite (production)
@@ -86,3 +92,7 @@ jobs:
       web-base-url: https://flagvane.dev
       api-id: hw0y217dph
       access-log-group: /aws/apigateway/flagvane-production-api
+      page-budget-config: ""
+      page-budget-opt-out-reason: >-
+        Production runs read-only, and the page-load cases sign in and create a throwaway org,
+        so they measure on staging only.

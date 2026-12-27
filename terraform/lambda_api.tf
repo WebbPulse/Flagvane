@@ -85,11 +85,17 @@ module "lambda_api" {
     DIRECTORY_TABLE = module.dynamodb.table_names["directory"]
     SDK_KEYS_TABLE  = module.dynamodb.table_names["sdk_keys"]
 
-    SNAPSHOT_BUCKET  = module.snapshots_bucket.bucket
-    SNAPSHOT_CDN_URL = "https://${aws_route53_record.cdn["A"].fqdn}"
+    CORS_ALLOW_ORIGINS = join(",", local.console_origins)
+
+    SNAPSHOT_BUCKET          = module.snapshots_bucket.bucket
+    SNAPSHOT_CDN_URL         = "https://${aws_route53_record.cdn["A"].fqdn}"
+    SNAPSHOT_DISTRIBUTION_ID = aws_cloudfront_distribution.snapshots.id
 
     STRIPE_API_KEY_PARAMETER        = local.stripe_api_key_parameter_name
     STRIPE_WEBHOOK_SECRET_PARAMETER = local.stripe_webhook_secret_parameter_name
+
+    KEK_STORE_TABLE = module.tenant_foundation.key_store_table_name
+    TENANT_CMK_ARN  = module.tenant_foundation.pooled_key_arn
   }, local.identity_lambda_environment)
 
   api_role = {
@@ -97,6 +103,8 @@ module "lambda_api" {
       tables = local.lambda_api_tables_policy_json
     }
   }
+
+  workers = local.lambda_workers
 
   log_retention_days    = var.log_retention_days
   log_format            = "JSON"
