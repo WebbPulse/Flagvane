@@ -1,4 +1,4 @@
-"""The SDK routes' per-key and failed-authentication rate limits."""
+"""The SDK routes' per-key, per-org and failed-authentication rate limits."""
 
 from collections.abc import Callable, Iterator
 from http import HTTPStatus
@@ -12,7 +12,7 @@ from webbpulse.tenancy.core import OrgId
 
 from app.config import get_settings
 from app.routes import SDK_KEYS_STATE
-from app.sdk_keys import SdkKeyService, SdkPrincipal
+from app.sdk_keys import SdkKeyKind, SdkKeyService, SdkPrincipal
 from app.sdk_rate_limit import NAMESPACE, SDK_RATE_LIMITS_STATE, SdkRateLimits, sdk_tiers
 from tests.conftest import OWNER, RATE_LIMITS_TABLE, Tenancy
 
@@ -20,6 +20,7 @@ CONFIG: Final = "/v1/config"
 EVALUATE: Final = "/v1/evaluate"
 NOW: Final = 1_800_000_000.0
 KEY_LIMIT: Final = 3
+ORG_LIMIT: Final = 4
 FAILURE_LIMIT: Final = 2
 FLAG: Final = {
     "key": "checkout",
@@ -51,7 +52,11 @@ def _limits(*, enabled: bool = True) -> SdkRateLimits:
         The limits.
     """
     limiter = TieredRateLimiter(
-        sdk_tiers(config=Quota(per_minute=KEY_LIMIT), evaluate=Quota(per_minute=KEY_LIMIT)),
+        sdk_tiers(
+            config=Quota(per_minute=KEY_LIMIT),
+            evaluate=Quota(per_minute=KEY_LIMIT),
+            org_evaluate=Quota(per_minute=ORG_LIMIT),
+        ),
         namespace=NAMESPACE,
         logical_name=RATE_LIMITS_TABLE,
         prefix="",
@@ -131,7 +136,22 @@ def _server_key(owner: TestClient, org: OrgId) -> str:
     assert created.status_code == HTTPStatus.CREATED, created.text
     flag = owner.post(f"{path}/flags", json=FLAG)
     assert flag.status_code == HTTPStatus.CREATED, flag.text
-    minted = owner.post(f"{path}/environments/production/sdk-keys", json={"kind": "server", "name": "Key"})
+    return _mint(owner, org, "server")
+
+
+def _mint(owner: TestClient, org: OrgId, kind: SdkKeyKind) -> str:
+    """Mint another SDK key for the environment `_server_key` created in an org.
+
+    Args:
+        owner: A client authenticated as the org owner.
+        org: The org.
+        kind: Whether to mint a server or a client key.
+
+    Returns:
+        The key's secret.
+    """
+    path = f"/v1/orgs/{org}/projects/web/environments/production/sdk-keys"
+    minted = owner.post(path, json={"kind": kind, "name": "Key"})
     assert minted.status_code == HTTPStatus.CREATED, minted.text
     secret: str = minted.json()["secret"]
     return secret
@@ -178,6 +198,72 @@ def test_config_reads_and_evaluations_are_counted_separately(
 
     assert sdk.get(CONFIG, headers=_bearer(key)).status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert sdk.post(EVALUATE, headers=_bearer(key), json=EVALUATION).status_code == HTTPStatus.OK
+
+
+def _evaluations(sdk: TestClient, secret: str, count: int) -> list[int]:
+    """Evaluate the test flag repeatedly with one key.
+
+    Args:
+        sdk: The SDK client.
+        secret: The key.
+        count: How many evaluations to request.
+
+    Returns:
+        The response statuses, in order.
+    """
+    return [sdk.post(EVALUATE, headers=_bearer(secret), json=EVALUATION).status_code for _ in range(count)]
+
+
+def test_an_orgs_keys_share_its_evaluation_limit_and_another_org_keeps_its_own(
+    tenancy: Tenancy, owner: TestClient, sdk: TestClient
+) -> None:
+    """Two keys, each under its own limit, are refused together at the org's, and another org is not."""
+    acme = tenancy.create_org("acme")
+    first = _server_key(owner, acme)
+    second = _mint(owner, acme, "server")
+    other = _server_key(owner, tenancy.create_org("globex"))
+    half = ORG_LIMIT // 2
+
+    allowed = _evaluations(sdk, first, half) + _evaluations(sdk, second, half)
+    refused = sdk.post(EVALUATE, headers=_bearer(second), json=EVALUATION)
+
+    assert half < KEY_LIMIT
+    assert allowed == [HTTPStatus.OK] * ORG_LIMIT
+    assert refused.status_code == HTTPStatus.TOO_MANY_REQUESTS
+    assert refused.json()["error_code"] == "rate_limited"
+    assert int(refused.headers["retry-after"]) > 0
+    assert refused.headers["x-ratelimit-limit"] == str(ORG_LIMIT)
+    assert _evaluations(sdk, first, 1) == [HTTPStatus.TOO_MANY_REQUESTS]
+    assert _evaluations(sdk, other, 1) == [HTTPStatus.OK]
+
+
+def test_a_spent_org_evaluation_limit_leaves_config_reads_alone(
+    tenancy: Tenancy, owner: TestClient, sdk: TestClient
+) -> None:
+    """An org at its evaluation limit still reads its config."""
+    acme = tenancy.create_org("acme")
+    first = _server_key(owner, acme)
+    second = _mint(owner, acme, "server")
+    _evaluations(sdk, first, KEY_LIMIT)
+
+    assert _evaluations(sdk, second, 2) == [HTTPStatus.OK, HTTPStatus.TOO_MANY_REQUESTS]
+    assert sdk.get(CONFIG, headers=_bearer(second)).status_code == HTTPStatus.OK
+
+
+def test_client_keys_do_not_spend_the_orgs_evaluation_limit(
+    tenancy: Tenancy, owner: TestClient, sdk: TestClient
+) -> None:
+    """Evaluations refused to client keys leave the org's whole limit to its server keys."""
+    acme = tenancy.create_org("acme")
+    first = _server_key(owner, acme)
+    second = _mint(owner, acme, "server")
+    clients = [_mint(owner, acme, "client") for _ in range(2)]
+    half = ORG_LIMIT // 2
+
+    refused = [code for client in clients for code in _evaluations(sdk, client, KEY_LIMIT)]
+
+    assert refused == [HTTPStatus.FORBIDDEN] * (KEY_LIMIT * 2)
+    assert _evaluations(sdk, first, half) + _evaluations(sdk, second, half) == [HTTPStatus.OK] * ORG_LIMIT
 
 
 def test_repeated_failed_authentication_is_refused_before_any_key_lookup(
