@@ -8,6 +8,7 @@ failed keys, which expires by itself.
 They run in production only. Staging drives the same routes signed in, behind its access gate.
 """
 
+import os
 from http import HTTPStatus
 from typing import Any, Final
 
@@ -40,15 +41,10 @@ INVALID_BEARER: Final = {"authorization": "Bearer not-a-credential"}
 SIGN_IN_READY_TIMEOUT_MS: Final = 15_000
 
 
-@pytest.fixture(autouse=True)
-def _production_only(e2e_env: E2EEnvironment) -> None:
-    """Skip outside production.
-
-    Args:
-        e2e_env: The run's environment.
-    """
-    if not e2e_env.is_production:
-        pytest.skip("These cases check production's own hosts and settings; staging runs the signed-in suite.")
+pytestmark = pytest.mark.skipif(
+    os.environ.get("E2E_ENVIRONMENT", "").lower() != "production",
+    reason="These cases check production's own hosts and settings; staging runs the signed-in suite.",
+)
 
 
 def test_health_names_production(anon: E2EClient) -> None:
