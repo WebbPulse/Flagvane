@@ -57,6 +57,7 @@ module "github_actions_role" {
   policy_statements = concat(
     local.e2e_user_seed_policy_statements,
     flatten(module.staging_access_gate[*].ci_reader_policy_statements),
+    module.api.e2e_reader_policy_statements,
   )
 }
 
