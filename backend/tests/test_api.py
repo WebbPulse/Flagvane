@@ -474,7 +474,7 @@ def test_malformed_targeting_is_refused(owner: TestClient, seeded: str, targetin
 
 
 def test_a_non_portable_pattern_is_refused_naming_the_clause(owner: TestClient, seeded: str) -> None:
-    """A ``matches`` pattern outside the portable dialect, such as a named group, is refused with 422."""
+    """A ``matches`` pattern the SDKs refuse is refused with 422 and a message saying what to write."""
     clause = {"attribute": "email", "op": "matches", "values": ["(?P<x>a)"]}
     targeting = {"fallthrough": {"variation": 0}, "rules": [{"id": "r", "clauses": [clause], "variation": 0}]}
 
@@ -486,7 +486,8 @@ def test_a_non_portable_pattern_is_refused_naming_the_clause(owner: TestClient, 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     details = response.json()["details"]
     assert any(
-        detail["field"] == "targeting.rules.0.clauses.0" and "portable" in detail["message"] for detail in details
+        detail["field"] == "targeting.rules.0.clauses.0" and "a+ instead of (a+)+" in detail["message"]
+        for detail in details
     )
 
 

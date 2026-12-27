@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import pytest
@@ -356,3 +357,11 @@ def test_hostile_pattern_on_long_input_is_refused_or_fast(pattern: str) -> None:
     started = time.perf_counter()
     compiled.search("a" * 1024 + "b")
     assert time.perf_counter() - started < 0.1
+
+
+def test_the_management_api_holds_the_same_rule() -> None:
+    """The API's save-time copy of the pattern rule is byte for byte this SDK's."""
+    root = Path(__file__).resolve().parents[3]
+    copy = root / "backend" / "app" / "portable_regex.py"
+    rule = root / "sdks" / "python" / "src" / "flagvane" / "evaluation" / "regex.py"
+    assert copy.read_bytes() == rule.read_bytes(), f"copy {rule} over {copy}"
