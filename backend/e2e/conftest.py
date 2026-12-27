@@ -46,7 +46,8 @@ def browser_artifacts_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     Replaces the `webbpulse.e2e.browser` fixture of the same name in every environment and ignores
     `E2E_BROWSER_ARTIFACTS_DIR`. This repository is public, so its workflow artifacts are too, and
     a Playwright trace can hold the staging gate cookies and a signed-in session's tokens (SEC-88).
-    It stays until Flagvane is on webbpulse 0.246.0, which scrubs them from traces (PLAT-991).
+    webbpulse 0.246.0 scrubs them from traces (PLAT-991); this stays until the shared workflow also
+    scans the artifacts before it uploads them (PLAT-1014).
 
     Args:
         tmp_path_factory: Makes directories under pytest's base temporary directory.
