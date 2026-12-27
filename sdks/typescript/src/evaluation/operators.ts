@@ -4,7 +4,7 @@
  * @packageDocumentation
  */
 
-import { portableSource } from './regex.js';
+import { MAX_SUBJECT_LENGTH, portableSource } from './regex.js';
 import { EvaluationError, type ErrorCode } from './result.js';
 
 /**
@@ -185,13 +185,17 @@ function compile(pattern: string, code: ErrorCode): RegExp {
  * @param _op - The operator.
  * @param values - The clause values; each must be a valid pattern.
  * @param code - The error code for malformed values.
- * @returns A predicate true when a string attribute contains a match for any pattern.
+ * @returns A predicate true when a string attribute contains a match for any pattern. It is false
+ * for an attribute longer than {@link MAX_SUBJECT_LENGTH} code points, which is never searched.
  * @throws {@link EvaluationError} A pattern is not a string or is outside the portable dialect.
  */
 function buildMatches(_op: string, values: readonly unknown[], code: ErrorCode): Predicate {
   const patterns = strings(values, code).map((pattern) => compile(pattern, code));
   return (attribute) =>
-    typeof attribute === 'string' && patterns.some((pattern) => pattern.test(attribute));
+    typeof attribute === 'string' &&
+    attribute.length <= 2 * MAX_SUBJECT_LENGTH &&
+    Array.from(attribute).length <= MAX_SUBJECT_LENGTH &&
+    patterns.some((pattern) => pattern.test(attribute));
 }
 
 /**

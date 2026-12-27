@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Final, TypeAlias, TypeGuard
 
-from flagvane.evaluation.regex import portable_source
+from flagvane.evaluation.regex import MAX_SUBJECT_LENGTH, portable_source
 from flagvane.evaluation.result import EvaluationError
 
 if TYPE_CHECKING:
@@ -303,14 +303,17 @@ def _build_matches(_op: str, values: Sequence[object], code: ErrorCode) -> Calla
         code: The error code for malformed values.
 
     Returns:
-        A predicate true when a string attribute contains a match for any pattern.
+        A predicate true when a string attribute contains a match for any pattern. It is false for an
+        attribute longer than ``MAX_SUBJECT_LENGTH`` code points, which is never searched.
 
     Raises:
         EvaluationError: A pattern is not a string or is outside the portable dialect.
     """
     patterns = [_compile(value, code) for value in _strings(values, code)]
     return lambda attribute: (
-        isinstance(attribute, str) and any(pattern.search(attribute) is not None for pattern in patterns)
+        isinstance(attribute, str)
+        and len(attribute) <= MAX_SUBJECT_LENGTH
+        and any(pattern.search(attribute) is not None for pattern in patterns)
     )
 
 

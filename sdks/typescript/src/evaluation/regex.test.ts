@@ -65,6 +65,28 @@ const ADJACENT: readonly string[] = [
   'a*b?a*',
   '(a*|b)a*',
   'a{1,}a{2,}',
+  'a*aa*aa*aa*$',
+  'a{0,99}a{0,99}a{0,99}$',
+  '.*x.*',
+  '.*foo.*bar',
+  `${'a?'.repeat(12)}b`,
+  `${'(?:a|a)'.repeat(12)}b`,
+  `a*${'a'.repeat(17)}b`,
+  '(?=.*b)'.repeat(9),
+  `.*ab${'a{0,2}'.repeat(6)}b`,
+  `${'a?'.repeat(11)}b\\w+c`,
+  '(?:a(?=a))*',
+  'a*b*c*d*e*f*g*h*i*',
+];
+
+const BOUNDED: readonly string[] = [
+  'a*b',
+  `a*${'a'.repeat(8)}b`,
+  'a*a{1,3}b',
+  'a{0,10}a{0,10}b',
+  `${'a?'.repeat(8)}b`,
+  `${'(?:a|aa)'.repeat(8)}b`,
+  '(?=.*b)'.repeat(8),
 ];
 
 const REJECTED: readonly string[] = [
@@ -144,8 +166,17 @@ describe('portableSource', () => {
     expect(portableSource(pattern)).toBeNull();
   });
 
-  it.each(ADJACENT)('rejects %j, whose adjacent quantifiers share a character', (pattern) => {
+  it.each(ADJACENT)('rejects %j, which gives a search too many overlapping paths', (pattern) => {
     expect(portableSource(pattern)).toBeNull();
+  });
+
+  it.each(BOUNDED)('accepts %j and fails to find it in 1 KiB in under 100 ms', (pattern) => {
+    const source = portableSource(pattern);
+    expect(source).not.toBeNull();
+    const compiled = new RegExp(source ?? '', 'su');
+    const started = performance.now();
+    expect(compiled.test('a'.repeat(1024))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 
   it('refuses a*a*a*(?=b) against 1 KiB in under 100 ms', () => {

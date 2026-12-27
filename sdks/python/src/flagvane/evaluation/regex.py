@@ -6,21 +6,28 @@ identically: ``$`` is the end of the string only, ``.`` matches any character, `
 ASCII-only, and named groups, inline flags, lookbehind, backreferences, ``\s`` and identity escapes of
 non-syntax characters are outside it. The TypeScript SDK's ``regex.ts`` implements the same tokenizer.
 
-The dialect also refuses the shapes that make a backtracking engine run in exponential time: a repeating
-quantifier (anything but ``?``, ``{0,1}`` or ``{1}``) on a group that already holds a quantifier or an
-alternation, such as ``(a+)+``, ``(a|a)*`` or ``(a{1000}){1000}``. With no repeat nested in another, the
-product of nested repeat bounds never exceeds ``MAX_REPEAT``. A pattern longer than ``MAX_PATTERN_LENGTH``
-code points is refused too.
+The dialect also refuses patterns that a backtracking engine can take too long to search with:
 
-Adjacent unbounded quantifiers (``*``, ``+`` or ``{n,}``) whose atoms can match a common character, such as
-``a*a*`` or ``\w*[a-z]+``, are refused because they backtrack in polynomial time. Two quantifiers are adjacent
-when everything between them can match the empty string, so ``a*b?a*``, ``a*\Ba*`` and ``(a*|b)a*`` are refused
-and ``a*b*``, ``[a-z]+-[a-z]+`` and ``.*foo.*`` are not.
+* A repeating quantifier (anything but ``?``, ``{0,1}`` or ``{1}``) on a group that already holds a quantifier,
+  an alternation or a lookahead, such as ``(a+)+``, ``(a|a)*`` or ``(a{1000}){1000}``.
+* Two long quantifiers (``*``, ``+``, ``{n,}`` or a bound above ``MAX_SHORT_REPEAT``) that can match a common
+  character, when every atom between them can match a character both can, such as ``a*a*``, ``a*aa*``,
+  ``a{0,99}a{0,99}`` or ``.*x.*``. ``a*b*``, ``[a-z]+-[a-z]+`` and ``[a-z.]+@[a-z.]+`` are accepted.
+* Short quantifiers, optional atoms and overlapping alternatives that together give more than ``MAX_PATHS`` ways
+  to reach one point of the pattern, such as ``a?`` twelve times or ``a?a?a?b\w+``, counting a long
+  quantifier as ``LONG_PATHS``.
+* A long quantifier followed by more than ``MAX_ABSORBED`` atoms that can all match one of its characters.
+* More than ``MAX_SCANS`` lookaheads that hold a quantifier.
+* More than eight quantifiers whose end is still open at one point, such as ``a*b*c*d*e*f*g*h*i*``.
+
+A pattern longer than ``MAX_PATTERN_LENGTH`` code points is refused too. These limits bound a search only on a
+short attribute, so ``matches`` never matches one longer than ``MAX_SUBJECT_LENGTH`` code points.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import takewhile
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
@@ -29,6 +36,15 @@ if TYPE_CHECKING:
 SYNTAX_CHARACTERS: Final = frozenset("^$\\.*+?()[]{}|/")
 MAX_REPEAT: Final = 1000
 MAX_PATTERN_LENGTH: Final = 1024
+MAX_SUBJECT_LENGTH: Final = 1024
+MAX_SHORT_REPEAT: Final = 10
+LONG_PATHS: Final = 1024
+MAX_PATHS: Final = 3072
+MAX_ABSORBED: Final = 16
+MAX_SCANS: Final = 8
+
+_MAX_RUNS: Final = 8
+_MAX_SEPARATORS: Final = 64
 
 _BOUNDARIES: Final = frozenset("bB")
 _CONTROL_ESCAPES: Final[dict[str, str]] = {"n": "\n", "r": "\r", "t": "\t", "f": "\f", "v": "\v"}
@@ -48,7 +64,6 @@ _LAST_CODE_POINT: Final = 0x10FFFF
 _CharSet = tuple[tuple[int, int], ...]
 """The characters an atom can match, as sorted, disjoint, inclusive code point ranges."""
 
-_NOTHING: Final[_CharSet] = ()
 _ANYTHING: Final[_CharSet] = ((0, _LAST_CODE_POINT),)
 _DIGITS: Final[_CharSet] = ((ord("0"), ord("9")),)
 _WORD: Final[_CharSet] = (
@@ -125,17 +140,22 @@ def _complement(chars: _CharSet) -> _CharSet:
     return tuple(gaps)
 
 
-def _overlap(left: _CharSet, right: _CharSet) -> bool:
-    """Report whether two sets share a character.
+def _intersect(left: _CharSet, right: _CharSet) -> _CharSet:
+    """Build the set of the characters two sets share.
 
     Args:
         left: One set.
         right: The other set.
 
     Returns:
-        Whether any character is in both.
+        The characters in both, empty when there are none.
     """
-    return any(low <= other_high and other_low <= high for low, high in left for other_low, other_high in right)
+    return tuple(
+        (max(low, other_low), min(high, other_high))
+        for low, high in left
+        for other_low, other_high in right
+        if low <= other_high and other_low <= high
+    )
 
 
 _SHORTHANDS: Final[dict[str, _CharSet]] = {
@@ -146,31 +166,142 @@ _SHORTHANDS: Final[dict[str, _CharSet]] = {
 }
 
 
+@dataclass(frozen=True)
+class _Run:
+    """A quantifier that may have ended anywhere up to the current position.
+
+    Attributes:
+        chars: The characters its atom can match.
+        paths: How many ways a search can leave it from one starting point.
+        separators: The first atoms read since, each narrowed to ``chars``.
+        absorbed: How many atoms were read since.
+    """
+
+    chars: _CharSet
+    paths: int
+    separators: tuple[_CharSet, ...] = ()
+    absorbed: int = 0
+
+    def absorb(self, atom: _CharSet) -> _Run | None:
+        """Read one more atom after the quantifier.
+
+        Args:
+            atom: The characters the atom can match.
+
+        Returns:
+            The run past the atom, or ``None`` when the atom fixes where the quantifier ended.
+
+        Raises:
+            _RejectedError: Too many atoms can match one of the quantifier's characters.
+        """
+        shared = _intersect(self.chars, atom)
+        if not shared:
+            return None
+        budget = LONG_PATHS * MAX_ABSORBED
+        absorbed = self.absorbed + 1
+        if self.paths * absorbed > budget:
+            alike = sum(1 for separator in self.separators if _intersect(separator, shared))
+            if self.paths * (alike + absorbed - len(self.separators)) > budget:
+                raise _RejectedError
+        separators = self.separators
+        if len(separators) < _MAX_SEPARATORS:
+            separators = (*separators, shared)
+        return _Run(self.chars, self.paths, separators, absorbed)
+
+    def links(self, atom: _CharSet) -> bool:
+        """Report whether a repeat of an atom can match what this quantifier and the atoms since could.
+
+        Args:
+            atom: The characters the repeated atom can match.
+
+        Returns:
+            Whether text can move between the two quantifiers.
+        """
+        shared = _intersect(self.chars, atom)
+        return bool(shared) and all(_intersect(separator, shared) for separator in self.separators)
+
+
+def _merge(runs: Iterable[_Run]) -> list[_Run]:
+    """Combine the runs that match the same characters, keeping the worst case of each.
+
+    Args:
+        runs: The runs.
+
+    Returns:
+        One run for each set of characters.
+
+    Raises:
+        _RejectedError: More runs are left than the analysis follows.
+    """
+    kept: dict[_CharSet, _Run] = {}
+    for run in runs:
+        other = kept.get(run.chars, run)
+        shared = takewhile(lambda pair: pair[0] == pair[1], zip(other.separators, run.separators, strict=False))
+        kept[run.chars] = _Run(
+            run.chars,
+            max(other.paths, run.paths),
+            tuple(separator for separator, _ in shared),
+            max(other.absorbed, run.absorbed),
+        )
+    if len(kept) > _MAX_RUNS:
+        raise _RejectedError
+    return list(kept.values())
+
+
+def _compatible(left: list[_CharSet], right: list[_CharSet]) -> bool:
+    """Report whether two alternatives can match at the same place, judged by their first atoms.
+
+    Args:
+        left: The first atoms of one alternative.
+        right: The first atoms of the other.
+
+    Returns:
+        Whether no position tells them apart.
+    """
+    return all(_intersect(one, other) for one, other in zip(left, right, strict=False))
+
+
 @dataclass
 class _Group:
     """An open group while the tokenizer reads its contents.
 
     Attributes:
         lookahead: Whether the group is a lookahead, which no quantifier may follow.
-        complex: Whether the group holds a quantifier or an alternation, so repeating it can backtrack
-            exponentially.
-        entry: The adjacent repeated characters where the group opened.
-        exits: The adjacent repeated characters at the end of each alternative read so far.
+        complex: Whether the group holds a quantifier, an alternation or a lookahead, so repeating it can
+            backtrack exponentially.
+        entry: The live runs where the group opened.
+        exits: The live runs at the end of each alternative read so far.
         consumed: The characters the group's atoms can match.
+        leads: The first atoms of each alternative.
+        leading: Whether the next atom belongs to the current alternative's first atoms.
     """
 
     lookahead: bool
-    entry: _CharSet
+    entry: list[_Run]
     complex: bool = False
-    exits: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
+    exits: list[_Run] = field(default_factory=list[_Run])
     consumed: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
+    leads: list[list[_CharSet]] = field(default_factory=lambda: [[]])
+    leading: bool = True
+
+    def alternatives(self) -> int:
+        """Count the alternatives that can match at the same place.
+
+        Returns:
+            The most alternatives that no early atom tells apart, at least one.
+        """
+        return max(
+            1 + sum(1 for other in self.leads[:index] if _compatible(lead, other))
+            for index, lead in enumerate(self.leads)
+        )
 
 
 class _Tokenizer:
     """Reads a pattern token by token and emits the equivalent Python ``re`` source.
 
-    ``_adjacent`` holds the characters matched by every unbounded quantifier that can end at the current
-    position, with nothing but empty matches after it. ``_before_atom`` is its value before the last atom.
+    ``_runs`` holds the quantifiers whose end is still ambiguous at the current position, and ``_before_atom`` is
+    its value before the last atom. ``_ambiguity`` is how many ways linked quantifiers can divide the text
+    read so far, which multiplies the cost of whatever follows. The first of ``_groups`` stands for the whole pattern.
     """
 
     def __init__(self, pattern: str) -> None:
@@ -182,11 +313,15 @@ class _Tokenizer:
         self._pattern = pattern
         self._position = 0
         self._output: list[str] = []
-        self._groups: list[_Group] = []
+        self._groups: list[_Group] = [_Group(lookahead=False, entry=[])]
         self._complex_atom = False
-        self._adjacent: _CharSet = _NOTHING
-        self._before_atom: _CharSet = _NOTHING
-        self._atom: _CharSet = _NOTHING
+        self._runs: list[_Run] = []
+        self._before_atom: list[_Run] = []
+        self._atom: _CharSet = ()
+        self._alternatives = 1
+        self._most_paths = 1
+        self._ambiguity = 1
+        self._scans = 0
 
     def _peek(self, offset: int = 0) -> str | None:
         """Look ahead without consuming.
@@ -355,25 +490,42 @@ class _Tokenizer:
         raise _RejectedError
 
     def _consume(self, chars: _CharSet) -> None:
-        """Record an atom that matches one character, which ends any run of adjacent quantifiers.
+        """Record an atom that matches one character.
 
         Args:
             chars: The characters the atom can match.
+
+        Raises:
+            _RejectedError: Too many atoms can match a character of an earlier long quantifier.
         """
-        self._before_atom = self._adjacent
-        self._adjacent = _NOTHING
+        self._before_atom = self._runs
+        self._runs = [run for run in (run.absorb(chars) for run in self._runs) if run is not None]
         self._atom = chars
-        if self._groups:
-            self._groups[-1].consumed.extend(chars)
+        group = self._groups[-1]
+        group.consumed.extend(chars)
+        if group.leading:
+            group.leads[-1].append(chars)
 
     def _next_alternative(self) -> None:
         """Start another alternative of the innermost open group, or of the whole pattern."""
-        if not self._groups:
-            self._adjacent = _NOTHING
-            return
         group = self._groups[-1]
-        group.exits.extend(self._adjacent)
-        self._adjacent = group.entry
+        group.exits.extend(self._runs)
+        group.leads.append([])
+        group.leading = True
+        self._runs = group.entry
+
+    def _count_alternatives(self, group: _Group) -> None:
+        """Multiply the paths through the pattern by those a finished group adds.
+
+        Args:
+            group: The group, or the whole pattern.
+
+        Raises:
+            _RejectedError: A search could take too many paths through the pattern.
+        """
+        self._alternatives *= group.alternatives()
+        if self._alternatives * self._most_paths > MAX_PATHS:
+            raise _RejectedError
 
     def _repeat_atom(self, low: int, high: int | None) -> None:
         """Apply a quantifier to the last atom.
@@ -383,22 +535,35 @@ class _Tokenizer:
             high: The most repeats, or ``None`` when there is no limit.
 
         Raises:
-            _RejectedError: The quantifier has no limit and follows an adjacent one that can match a common
-                character.
+            _RejectedError: A search could take too many paths through the quantifier.
         """
-        adjacent = list(self._adjacent)
+        own = LONG_PATHS if high is None or high > MAX_SHORT_REPEAT else high - low + 1
+        linked = 1
+        apart = 1
+        for run in self._before_atom:
+            if run.links(self._atom):
+                linked = max(linked, run.paths)
+            else:
+                apart = max(apart, run.paths)
+        paths = own * max(linked, self._ambiguity)
+        self._ambiguity *= min(own, linked)
+        self._most_paths = max(self._most_paths, paths, apart * self._ambiguity)
+        if self._most_paths > MAX_PATHS:
+            raise _RejectedError
+        runs = list(self._runs)
         if low == 0:
-            adjacent.extend(self._before_atom)
-        if high is None:
-            if _overlap(self._before_atom, self._atom):
-                raise _RejectedError
-            adjacent.extend(self._atom)
-        self._adjacent = _union(adjacent)
+            runs.extend(self._before_atom)
+        if low != high:
+            runs.append(_Run(self._atom, paths))
+        self._runs = _merge(runs)
+        group = self._groups[-1]
+        if group.leading and low == 0:
+            group.leads[-1].pop()
+        group.leading = False
 
     def _mark_complex(self) -> None:
-        """Record that the innermost open group holds a quantifier or an alternation."""
-        if self._groups:
-            self._groups[-1].complex = True
+        """Record that the innermost open group holds a quantifier, an alternation or a lookahead."""
+        self._groups[-1].complex = True
 
     def _repeat_bound(self) -> int:
         """Consume the decimal digits of a brace quantifier.
@@ -447,8 +612,7 @@ class _Tokenizer:
 
         Raises:
             _RejectedError: A brace quantifier is malformed, the quantifier repeats a group that holds a
-                quantifier or an alternation, or it has no limit and follows an adjacent one that can match a
-                common character.
+                quantifier, an alternation or a lookahead, or a search could take too many paths through it.
         """
         low, high = self._braces() if char == "{" else _SYMBOL_BOUNDS[char]
         if self._complex_atom and (high is None or high > 1):
@@ -465,22 +629,25 @@ class _Tokenizer:
             Whether a quantifier may follow the group.
 
         Raises:
-            _RejectedError: No group is open.
+            _RejectedError: No group is open, or a search could take too many paths through this one.
         """
-        if not self._groups:
+        if len(self._groups) == 1:
             raise _RejectedError
         group = self._groups.pop()
-        if group.complex:
+        self._count_alternatives(group)
+        if group.complex or group.lookahead:
             self._mark_complex()
         self._complex_atom = group.complex
         self._before_atom = group.entry
         if group.lookahead:
-            self._adjacent = group.entry
+            self._runs = group.entry
+            self._scans += group.complex
+            if self._scans > MAX_SCANS:
+                raise _RejectedError
             return False
-        self._adjacent = _union([*group.exits, *self._adjacent])
+        self._runs = _merge([*group.exits, *self._runs])
         self._atom = _union(group.consumed)
-        if self._groups:
-            self._groups[-1].consumed.extend(self._atom)
+        self._groups[-1].consumed.extend(self._atom)
         return True
 
     def _token(self, char: str, *, quantifiable: bool) -> bool:
@@ -511,7 +678,9 @@ class _Tokenizer:
             self._character_class()
             return True
         if char == "(":
-            self._groups.append(_Group(lookahead=self._group_opening(), entry=self._adjacent))
+            lookahead = self._group_opening()
+            self._groups[-1].leading = False
+            self._groups.append(_Group(lookahead=lookahead, entry=self._runs))
             return False
         if char in {"]", "}"}:
             raise _RejectedError
@@ -540,8 +709,9 @@ class _Tokenizer:
             char = self._take()
             quantifiable = self._token(char, quantifiable=quantifiable)
             self._output.append(_PYTHON_END if char == "$" else self._pattern[start : self._position])
-        if self._groups:
+        if len(self._groups) > 1:
             raise _RejectedError
+        self._count_alternatives(self._groups[0])
         return "".join(self._output)
 
 

@@ -72,6 +72,28 @@ ADJACENT: Final = [
     "a*b?a*",
     "(a*|b)a*",
     "a{1,}a{2,}",
+    "a*aa*aa*aa*$",
+    "a{0,99}a{0,99}a{0,99}$",
+    ".*x.*",
+    ".*foo.*bar",
+    "a?" * 12 + "b",
+    "(?:a|a)" * 12 + "b",
+    "a*" + "a" * 17 + "b",
+    "(?=.*b)" * 9,
+    ".*ab" + "a{0,2}" * 6 + "b",
+    "a?" * 11 + r"b\w+c",
+    "(?:a(?=a))*",
+    "a*b*c*d*e*f*g*h*i*",
+]
+
+BOUNDED: Final = [
+    "a*b",
+    "a*" + "a" * 8 + "b",
+    "a*a{1,3}b",
+    "a{0,10}a{0,10}b",
+    "a?" * 8 + "b",
+    "(?:a|aa)" * 8 + "b",
+    "(?=.*b)" * 8,
 ]
 
 REJECTED: Final = [
@@ -198,13 +220,28 @@ def test_rejects_patterns_that_backtrack_catastrophically(pattern: str) -> None:
 
 
 @pytest.mark.parametrize("pattern", ADJACENT)
-def test_rejects_adjacent_quantifiers_that_share_a_character(pattern: str) -> None:
-    """Reject adjacent unbounded quantifiers whose atoms can match a common character.
+def test_rejects_patterns_with_too_many_overlapping_paths(pattern: str) -> None:
+    """Reject quantifiers and alternatives that give a search too many paths over the same text.
 
     Args:
         pattern: A pattern that a backtracking engine can run in polynomial time.
     """
     assert portable_source(pattern) is None
+
+
+@pytest.mark.parametrize("pattern", BOUNDED)
+def test_accepted_overlapping_pattern_searches_1_kib_quickly(pattern: str) -> None:
+    """Accept a pattern near the limits and fail to find it in 1 KiB in under 100 ms.
+
+    Args:
+        pattern: A pattern with some overlap between its parts.
+    """
+    source = portable_source(pattern)
+    assert source is not None
+    compiled = re.compile(source, re.ASCII | re.DOTALL)
+    started = time.perf_counter()
+    assert compiled.search("a" * 1024) is None
+    assert time.perf_counter() - started < 0.1
 
 
 def test_evaluating_a_polynomial_pattern_on_1_kib_is_refused_quickly() -> None:

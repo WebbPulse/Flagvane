@@ -8,16 +8,24 @@
  * backreferences, `\s` and identity escapes of non-syntax characters are outside it. The Python
  * SDK's `regex.py` implements the same tokenizer.
  *
- * The dialect also refuses the shapes that make a backtracking engine run in exponential time: a
- * repeating quantifier (anything but `?`, `{0,1}` or `{1}`) on a group that already holds a
- * quantifier or an alternation, such as `(a+)+`, `(a|a)*` or `(a{1000}){1000}`. With no repeat
- * nested in another, the product of nested repeat bounds never exceeds {@link MAX_REPEAT}. A
- * pattern longer than {@link MAX_PATTERN_LENGTH} code points is refused too.
+ * The dialect also refuses patterns that a backtracking engine can take too long to search with:
  *
- * Adjacent unbounded quantifiers (`*`, `+` or `{n,}`) whose atoms can match a common character, such
- * as `a*a*` or `\w*[a-z]+`, are refused because they backtrack in polynomial time. Two quantifiers
- * are adjacent when everything between them can match the empty string, so `a*b?a*`, `a*\Ba*` and
- * `(a*|b)a*` are refused and `a*b*`, `[a-z]+-[a-z]+` and `.*foo.*` are not.
+ * - A repeating quantifier (anything but `?`, `{0,1}` or `{1}`) on a group that already holds a
+ *   quantifier, an alternation or a lookahead, such as `(a+)+`, `(a|a)*` or `(a{1000}){1000}`.
+ * - Two long quantifiers (`*`, `+`, `{n,}` or a bound above {@link MAX_SHORT_REPEAT}) that can match
+ *   a common character, when every atom between them can match a character both can, such as `a*a*`,
+ *   `a*aa*`, `a{0,99}a{0,99}` or `.*x.*`. `a*b*`, `[a-z]+-[a-z]+` and `[a-z.]+@[a-z.]+` are accepted.
+ * - Short quantifiers, optional atoms and overlapping alternatives that together give more than
+ *   {@link MAX_PATHS} ways to reach one point of the pattern, such as `a?` twelve times or
+ *   `a?a?a?b\w+`, counting a long quantifier as {@link LONG_PATHS}.
+ * - A long quantifier followed by more than {@link MAX_ABSORBED} atoms that can all match one of its
+ *   characters.
+ * - More than {@link MAX_SCANS} lookaheads that hold a quantifier.
+ * - More than eight quantifiers whose end is still open at one point, such as `a*b*c*d*e*f*g*h*i*`.
+ *
+ * A pattern longer than {@link MAX_PATTERN_LENGTH} code points is refused too. These limits bound a
+ * search only on a short attribute, so `matches` never matches one longer than
+ * {@link MAX_SUBJECT_LENGTH} code points.
  *
  * @packageDocumentation
  */
@@ -31,6 +39,24 @@ export const MAX_REPEAT = 1000;
 /** The most code points a pattern may hold. */
 export const MAX_PATTERN_LENGTH = 1024;
 
+/** The most code points an attribute that `matches` searches may hold. */
+export const MAX_SUBJECT_LENGTH = 1024;
+
+/** The largest bound of a short quantifier; one with a larger bound or none is long. */
+export const MAX_SHORT_REPEAT = 10;
+
+/** How many paths a long quantifier counts as. */
+export const LONG_PATHS = 1024;
+
+/** The most paths a search may have to one point of a pattern. */
+export const MAX_PATHS = 3072;
+
+/** The most atoms after a long quantifier that may match one of its characters. */
+export const MAX_ABSORBED = 16;
+
+/** The most lookaheads holding a quantifier. */
+export const MAX_SCANS = 8;
+
 const BOUNDARIES: ReadonlySet<string> = new Set('bB');
 const CONTROL_ESCAPES: ReadonlyMap<string, string> = new Map([
   ['n', '\n'],
@@ -41,6 +67,8 @@ const CONTROL_ESCAPES: ReadonlyMap<string, string> = new Map([
 ]);
 const HEX_DIGITS = /^[0-9a-fA-F]+$/;
 const DECIMAL_DIGITS: ReadonlySet<string> = new Set('0123456789');
+const MAX_RUNS = 8;
+const MAX_SEPARATORS = 64;
 const CLASS_DOUBLES: ReadonlySet<string> = new Set('&~|-');
 const SYMBOL_BOUNDS: ReadonlyMap<string, Bounds> = new Map([
   ['*', [0, Infinity]],
@@ -155,6 +183,24 @@ function complement(chars: CharSet): CharSet {
 }
 
 /**
+ * Builds the set of the characters two sets share.
+ *
+ * @param left - One set.
+ * @param right - The other set.
+ * @returns The characters in both, empty when there are none.
+ */
+function intersect(left: CharSet, right: CharSet): CharSet {
+  return left.flatMap(([low, high]) =>
+    right
+      .filter(([otherLow, otherHigh]) => low <= otherHigh && otherLow <= high)
+      .map(([otherLow, otherHigh]): CharRange => [
+        Math.max(low, otherLow),
+        Math.min(high, otherHigh),
+      ]),
+  );
+}
+
+/**
  * Reports whether two sets share a character.
  *
  * @param left - One set.
@@ -162,9 +208,111 @@ function complement(chars: CharSet): CharSet {
  * @returns Whether any character is in both.
  */
 function overlap(left: CharSet, right: CharSet): boolean {
-  return left.some(([low, high]) =>
-    right.some(([otherLow, otherHigh]) => low <= otherHigh && otherLow <= high),
-  );
+  return intersect(left, right).length > 0;
+}
+
+/**
+ * A quantifier that may have ended anywhere up to the current position.
+ */
+interface Run {
+  /** The characters its atom can match. */
+  readonly chars: CharSet;
+  /** How many ways a search can leave it from one starting point. */
+  readonly paths: number;
+  /** The first atoms read since, each narrowed to `chars`. */
+  readonly separators: readonly CharSet[];
+  /** How many atoms were read since. */
+  readonly absorbed: number;
+}
+
+/**
+ * Reads one more atom after a quantifier.
+ *
+ * @param run - The quantifier.
+ * @param atom - The characters the atom can match.
+ * @returns The run past the atom, in a list that is empty when the atom fixes where the quantifier
+ * ended.
+ * @throws {@link RejectedError} Too many atoms can match one of the quantifier's characters.
+ */
+function absorb({ chars, paths, separators, absorbed }: Run, atom: CharSet): readonly Run[] {
+  const shared = intersect(chars, atom);
+  if (shared.length === 0) {
+    return [];
+  }
+  const budget = LONG_PATHS * MAX_ABSORBED;
+  const total = absorbed + 1;
+  if (paths * total > budget) {
+    const alike = separators.filter((separator) => overlap(separator, shared)).length;
+    if (paths * (alike + total - separators.length) > budget) {
+      throw new RejectedError();
+    }
+  }
+  return [
+    {
+      chars,
+      paths,
+      separators: separators.length < MAX_SEPARATORS ? [...separators, shared] : separators,
+      absorbed: total,
+    },
+  ];
+}
+
+/**
+ * Reports whether a repeat of an atom can match what a quantifier and the atoms since could.
+ *
+ * @param run - The quantifier.
+ * @param atom - The characters the repeated atom can match.
+ * @returns Whether text can move between the two quantifiers.
+ */
+function links(run: Run, atom: CharSet): boolean {
+  const shared = intersect(run.chars, atom);
+  return shared.length > 0 && run.separators.every((separator) => overlap(separator, shared));
+}
+
+/**
+ * Combines the runs that match the same characters, keeping the worst case of each.
+ *
+ * @param runs - The runs.
+ * @returns One run for each set of characters.
+ * @throws {@link RejectedError} More runs are left than the analysis follows.
+ */
+function merge(runs: readonly Run[]): readonly Run[] {
+  const kept = new Map<string, Run>();
+  for (const run of runs) {
+    const key = String(run.chars);
+    const other = kept.get(key) ?? run;
+    const split = other.separators.findIndex(
+      (separator, index) => String(separator) !== String(run.separators[index]),
+    );
+    kept.set(key, {
+      chars: run.chars,
+      paths: Math.max(other.paths, run.paths),
+      separators: split < 0 ? other.separators : other.separators.slice(0, split),
+      absorbed: Math.max(other.absorbed, run.absorbed),
+    });
+  }
+  if (kept.size > MAX_RUNS) {
+    throw new RejectedError();
+  }
+  return [...kept.values()];
+}
+
+/**
+ * Counts the alternatives of a group that can match at the same place.
+ *
+ * @param leads - The first atoms of each alternative.
+ * @returns The most alternatives that no early atom tells apart, at least one.
+ */
+function countAlternatives(leads: readonly (readonly CharSet[])[]): number {
+  return leads.reduce((most, lead, index) => {
+    const alike = leads.slice(0, index).filter((other) =>
+      other.every((chars, position) => {
+        const rival = lead[position];
+        return rival === undefined || overlap(chars, rival);
+      }),
+    );
+    return Math.max(most, alike.length + 1);
+  }, 1);
 }
 
 /**
@@ -173,30 +321,63 @@ function overlap(left: CharSet, right: CharSet): boolean {
 interface Group {
   /** Whether the group is a lookahead, which no quantifier may follow. */
   readonly lookahead: boolean;
-  /** Whether the group holds a quantifier or an alternation, so repeating it can backtrack exponentially. */
+  /** Whether the group holds a quantifier, an alternation or a lookahead, so repeating it can backtrack exponentially. */
   complex: boolean;
-  /** The adjacent repeated characters where the group opened. */
-  readonly entry: CharSet;
-  /** The adjacent repeated characters at the end of each alternative read so far. */
-  readonly exits: CharRange[];
+  /** The live runs where the group opened. */
+  readonly entry: readonly Run[];
+  /** The live runs at the end of each alternative read so far. */
+  readonly exits: Run[];
   /** The characters the group's atoms can match. */
   readonly consumed: CharRange[];
+  /** The first atoms of each finished alternative. */
+  readonly leads: (readonly CharSet[])[];
+  /** The first atoms of the current alternative. */
+  lead: CharSet[];
+  /** Whether the next atom belongs to the current alternative's first atoms. */
+  leading: boolean;
+}
+
+/**
+ * Opens a group.
+ *
+ * @param lookahead - Whether the group is a lookahead.
+ * @param entry - The live runs where it opens.
+ * @returns The group.
+ */
+function openGroup(lookahead: boolean, entry: readonly Run[]): Group {
+  return {
+    lookahead,
+    complex: false,
+    entry,
+    exits: [],
+    consumed: [],
+    leads: [],
+    lead: [],
+    leading: true,
+  };
 }
 
 /**
  * Reads a pattern token by token, code point by code point.
  *
- * `adjacent` holds the characters matched by every unbounded quantifier that can end at the current
- * position, with nothing but empty matches after it. `beforeAtom` is its value before the last atom.
+ * `runs` holds the quantifiers whose end is still ambiguous at the current position, and
+ * `beforeAtom` is its value before the last atom. `ambiguity` is how many ways linked quantifiers can
+ * divide the text read so far, which multiplies the cost of whatever follows. `group` is the innermost open group, or stands for
+ * the whole pattern, and `outer` holds the groups around it.
  */
 class Tokenizer {
   private readonly chars: readonly string[];
   private position = 0;
-  private readonly groups: Group[] = [];
+  private readonly outer: Group[] = [];
+  private group = openGroup(false, []);
   private complexAtom = false;
-  private adjacent: CharSet = [];
-  private beforeAtom: CharSet = [];
+  private runs: readonly Run[] = [];
+  private beforeAtom: readonly Run[] = [];
   private atom: CharSet = [];
+  private alternatives = 1;
+  private mostPaths = 1;
+  private ambiguity = 1;
+  private scans = 0;
 
   /**
    * Starts reading a pattern.
@@ -397,55 +578,82 @@ class Tokenizer {
   }
 
   /**
-   * Records an atom that matches one character, which ends any run of adjacent quantifiers.
+   * Records an atom that matches one character.
    *
    * @param chars - The characters the atom can match.
+   * @throws {@link RejectedError} Too many atoms can match a character of an earlier long quantifier.
    */
   private consume(chars: CharSet): void {
-    this.beforeAtom = this.adjacent;
-    this.adjacent = [];
+    this.beforeAtom = this.runs;
+    this.runs = this.runs.flatMap((run) => absorb(run, chars));
     this.atom = chars;
-    this.groups.at(-1)?.consumed.push(...chars);
+    this.group.consumed.push(...chars);
+    if (this.group.leading) {
+      this.group.lead.push(chars);
+    }
   }
 
   /**
    * Starts another alternative of the innermost open group, or of the whole pattern.
    */
   private nextAlternative(): void {
-    const innermost = this.groups.at(-1);
-    innermost?.exits.push(...this.adjacent);
-    this.adjacent = innermost?.entry ?? [];
+    const { group } = this;
+    group.exits.push(...this.runs);
+    group.leads.push(group.lead);
+    group.lead = [];
+    group.leading = true;
+    this.runs = group.entry;
+  }
+
+  /**
+   * Multiplies the paths through the pattern by those a finished group adds.
+   *
+   * @param group - The group, or the whole pattern.
+   * @throws {@link RejectedError} A search could take too many paths through the pattern.
+   */
+  private finishAlternatives(group: Group): void {
+    this.alternatives *= countAlternatives([...group.leads, group.lead]);
+    if (this.alternatives * this.mostPaths > MAX_PATHS) {
+      throw new RejectedError();
+    }
   }
 
   /**
    * Applies a quantifier to the last atom.
    *
    * @param bounds - The fewest and most repeats.
-   * @throws {@link RejectedError} The quantifier has no limit and follows an adjacent one that can
-   * match a common character.
+   * @throws {@link RejectedError} A search could take too many paths through the quantifier.
    */
   private repeatAtom([low, high]: Bounds): void {
-    const adjacent = [...this.adjacent];
-    if (low === 0) {
-      adjacent.push(...this.beforeAtom);
-    }
-    if (high === Infinity) {
-      if (overlap(this.beforeAtom, this.atom)) {
-        throw new RejectedError();
+    const { atom, beforeAtom, group } = this;
+    const own = high > MAX_SHORT_REPEAT ? LONG_PATHS : high - low + 1;
+    let linked = 1;
+    let apart = 1;
+    for (const run of beforeAtom) {
+      if (links(run, atom)) {
+        linked = Math.max(linked, run.paths);
+      } else {
+        apart = Math.max(apart, run.paths);
       }
-      adjacent.push(...this.atom);
     }
-    this.adjacent = union(adjacent);
-  }
-
-  /**
-   * Records that the innermost open group holds a quantifier or an alternation.
-   */
-  private markComplex(): void {
-    const innermost = this.groups.at(-1);
-    if (innermost !== undefined) {
-      innermost.complex = true;
+    const paths = own * Math.max(linked, this.ambiguity);
+    this.ambiguity *= Math.min(own, linked);
+    this.mostPaths = Math.max(this.mostPaths, paths, apart * this.ambiguity);
+    if (this.mostPaths > MAX_PATHS) {
+      throw new RejectedError();
     }
+    const runs = [...this.runs];
+    if (low === 0) {
+      runs.push(...beforeAtom);
+    }
+    if (low !== high) {
+      runs.push({ chars: atom, paths, separators: [], absorbed: 0 });
+    }
+    this.runs = merge(runs);
+    if (group.leading && low === 0) {
+      group.lead.pop();
+    }
+    group.leading = false;
   }
 
   /**
@@ -501,8 +709,8 @@ class Tokenizer {
    *
    * @param char - The quantifier's first character.
    * @throws {@link RejectedError} A brace quantifier is malformed, the quantifier repeats a group
-   * that holds a quantifier or an alternation, or it has no limit and follows an adjacent one that
-   * can match a common character.
+   * that holds a quantifier, an alternation or a lookahead, or a search could take too many paths
+   * through it.
    */
   private quantifier(char: string): void {
     const bounds = SYMBOL_BOUNDS.get(char) ?? this.braces();
@@ -513,32 +721,38 @@ class Tokenizer {
     if (this.peek() === '?') {
       this.take();
     }
-    this.markComplex();
+    this.group.complex = true;
   }
 
   /**
    * Closes the innermost group, after its closing parenthesis.
    *
    * @returns Whether a quantifier may follow the group.
-   * @throws {@link RejectedError} No group is open.
+   * @throws {@link RejectedError} No group is open, or a search could take too many paths through
+   * this one.
    */
   private closeGroup(): boolean {
-    const group = this.groups.pop();
-    if (group === undefined) {
+    const { group } = this;
+    const parent = this.outer.pop();
+    if (parent === undefined) {
       throw new RejectedError();
     }
-    if (group.complex) {
-      this.markComplex();
-    }
+    this.group = parent;
+    this.finishAlternatives(group);
+    parent.complex ||= group.complex || group.lookahead;
     this.complexAtom = group.complex;
     this.beforeAtom = group.entry;
     if (group.lookahead) {
-      this.adjacent = group.entry;
+      this.runs = group.entry;
+      this.scans += group.complex ? 1 : 0;
+      if (this.scans > MAX_SCANS) {
+        throw new RejectedError();
+      }
       return false;
     }
-    this.adjacent = union([...group.exits, ...this.adjacent]);
+    this.runs = merge([...group.exits, ...this.runs]);
     this.atom = union(group.consumed);
-    this.groups.at(-1)?.consumed.push(...this.atom);
+    parent.consumed.push(...this.atom);
     return true;
   }
 
@@ -571,20 +785,16 @@ class Tokenizer {
       return true;
     }
     if (char === '(') {
-      this.groups.push({
-        lookahead: this.groupOpening(),
-        complex: false,
-        entry: this.adjacent,
-        exits: [],
-        consumed: [],
-      });
+      this.group.leading = false;
+      this.outer.push(this.group);
+      this.group = openGroup(this.groupOpening(), this.runs);
       return false;
     }
     if (char === ']' || char === '}') {
       throw new RejectedError();
     }
     if (char === '|') {
-      this.markComplex();
+      this.group.complex = true;
       this.nextAlternative();
     }
     const matchesCharacter = char !== '|' && char !== '^' && char !== '$';
@@ -611,9 +821,10 @@ class Tokenizer {
       this.take();
       quantifiable = this.token(char, quantifiable);
     }
-    if (this.groups.length > 0) {
+    if (this.outer.length > 0) {
       throw new RejectedError();
     }
+    this.finishAlternatives(this.group);
   }
 }
 
