@@ -1104,8 +1104,11 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   listFlags: FlagvaneApi['listFlags'] = (_org, project, options) =>
     Promise.resolve(
       this.visible(
-        [...this.flags.values()].filter((flag) => flag.project_key === project),
-        options,
+        [...this.flags.values()].filter(
+          (flag) =>
+            flag.project_key === project && (options?.archived === undefined || flag.archived),
+        ),
+        options?.archived === undefined ? options : { ...options, includeArchived: true },
       ),
     );
 
@@ -1176,7 +1179,10 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The restored flag.
    */
   restoreFlag: FlagvaneApi['restoreFlag'] = (_org, project, flag, version) =>
-    Promise.resolve(this.bump(this.flags, `${project}/${flag}`, version, { archived: false }));
+    answer(() => {
+      this.checkWritable();
+      return this.bump(this.flags, `${project}/${flag}`, version, { archived: false });
+    });
 
   /**
    * Reads a flag's configuration in one environment, off with the default targeting until saved.

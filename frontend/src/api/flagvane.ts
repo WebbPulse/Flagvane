@@ -59,6 +59,12 @@ export interface ListOptions {
   signal?: AbortSignal;
 }
 
+/** The paging options of the flag list. */
+export interface FlagListOptions extends ListOptions {
+  /** `only` lists archived flags and nothing else, whatever `includeArchived` says. */
+  archived?: 'only';
+}
+
 /** The paging options of the SDK key list, which has no archived filter. */
 export type SdkKeyListOptions = Omit<ListOptions, 'includeArchived'>;
 
@@ -115,7 +121,7 @@ export interface FlagvaneApi {
     version: number,
   ): Promise<Environment>;
   /** Lists one page of a project's flags. */
-  listFlags(org: string, project: string, options?: ListOptions): Promise<Page<Flag>>;
+  listFlags(org: string, project: string, options?: FlagListOptions): Promise<Page<Flag>>;
   /** Reads a flag. */
   getFlag(org: string, project: string, flag: string, options?: ReadOptions): Promise<Flag>;
   /** Creates a flag; it starts off in every environment. */
@@ -218,7 +224,7 @@ function orgPath(org: string, ...segments: string[]): string {
  * @param options - The paging options.
  * @returns The parameters, without the unset ones.
  */
-function listQuery(options: ListOptions): QueryParams {
+function listQuery(options: FlagListOptions): QueryParams {
   const query: QueryParams = {};
   if (options.cursor !== undefined) {
     query['cursor'] = options.cursor;
@@ -228,6 +234,9 @@ function listQuery(options: ListOptions): QueryParams {
   }
   if (options.includeArchived !== undefined) {
     query['include_archived'] = options.includeArchived;
+  }
+  if (options.archived !== undefined) {
+    query['archived'] = options.archived;
   }
   return query;
 }
@@ -300,7 +309,7 @@ export function createFlagvaneApi(client: ApiClient): FlagvaneApi {
     const response = await client[method](path, body);
     return parse(schema, path, response.data);
   };
-  const list = <T extends z.ZodType>(schema: T, path: string, options: ListOptions = {}) =>
+  const list = <T extends z.ZodType>(schema: T, path: string, options: FlagListOptions = {}) =>
     read(schema, path, { query: listQuery(options), signal: options.signal });
   const sdkKeysPath = (org: string, project: string, environment: string, ...rest: string[]) =>
     orgPath(org, 'projects', project, 'environments', environment, 'sdk-keys', ...rest);

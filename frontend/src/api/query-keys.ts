@@ -66,6 +66,14 @@ export const queryKeys = {
    */
   flags: (org: string, project: string): QueryKey => ['flags', org, project],
   /**
+   * A project's archived flags.
+   *
+   * @param org - The org id.
+   * @param project - The project key.
+   * @returns The key.
+   */
+  archivedFlags: (org: string, project: string): QueryKey => ['archived-flags', org, project],
+  /**
    * One flag.
    *
    * @param org - The org id.

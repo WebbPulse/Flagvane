@@ -654,6 +654,31 @@ class FlagStore:
         await self._get(ctx, _PROJECTS, project_key)
         return await self._page(ctx, _FLAGS, project_key, cursor=cursor, limit=limit, include_archived=include_archived)
 
+    async def list_archived_flags(
+        self, ctx: OrgContext, project_key: str, *, cursor: str | None, limit: int
+    ) -> OrgPage[Flag]:
+        """Read one page of a project's archived flags.
+
+        Stretches of live flags are read past, so a page is empty only when no archived flag
+        is left. It may still hold fewer than ``limit`` flags while a cursor follows.
+
+        Args:
+            ctx: The request's org context.
+            project_key: The project.
+            cursor: The cursor a previous page returned.
+            limit: The most flags to return.
+
+        Returns:
+            The page.
+        """
+        await self._get(ctx, _PROJECTS, project_key)
+        while True:
+            page = await self._page(ctx, _FLAGS, project_key, cursor=cursor, limit=limit, include_archived=True)
+            archived = tuple(flag for flag in page.items if flag.archived)
+            cursor = page.cursor
+            if archived or cursor is None:
+                return OrgPage(items=archived, cursor=cursor)
+
     async def update_flag(self, ctx: OrgContext, project_key: str, flag_key: str, body: FlagUpdate) -> Flag:
         """Update a flag in a live project.
 

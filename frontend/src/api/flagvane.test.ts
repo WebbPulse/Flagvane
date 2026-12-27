@@ -85,6 +85,16 @@ describe('createFlagvaneApi', () => {
     expect(seen[0]?.authorization).toBe('Bearer token-1');
   });
 
+  it('asks the flag list for archived flags only', async () => {
+    const { api, seen } = apiAnswering({ items: [], cursor: null });
+
+    await api.listFlags('org-1', 'web', { archived: 'only' });
+
+    const url = new URL(seen[0]?.url ?? '');
+    expect(url.pathname).toBe('/v1/orgs/org-1/projects/web/flags');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ archived: 'only' });
+  });
+
   it('encodes path segments', async () => {
     const { api, seen } = apiAnswering(fakeFlag('web', 'a.b', 'A'));
 
