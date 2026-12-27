@@ -87,7 +87,7 @@ variable "device_login_enabled" {
 
 module "identity" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/identity"
-  version = "2.83.0"
+  version = "2.95.2"
 
   name_prefix        = local.prefix
   issuer             = local.identity_issuer
@@ -111,7 +111,7 @@ module "identity" {
 
 module "app_secrets" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/app-secrets"
-  version = "2.83.0"
+  version = "2.95.2"
 
   name_prefix = local.prefix
 
@@ -133,7 +133,7 @@ module "app_secrets" {
 
 module "ses" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/ses-identity"
-  version = "2.83.0"
+  version = "2.95.2"
 
   configuration_set_name = "${local.prefix}-transactional"
 
