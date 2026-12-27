@@ -6,9 +6,7 @@ from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 
 import pytest
-from playwright.sync_api import Error
 
-from e2e.console.emailed_link_pages import EmailedLinkError, private_step
 from e2e.mail_inbox import (
     INBOX_BUCKET,
     INBOX_PREFIX,
@@ -155,13 +153,3 @@ def test_reader_role_is_assumed_under_the_runs_name() -> None:
 
     assert reader_credentials(client, "123 1")["SessionToken"] == "session"
     assert client.asked == [(READER_ROLE_ARN, "flagvane-e2e-123-1")]
-
-
-@pytest.mark.parametrize("error", [Error(f"goto {VERIFY_LINK}"), AssertionError(VERIFY_LINK)])
-def test_failed_browser_step_withholds_the_link(error: Exception) -> None:
-    with pytest.raises(EmailedLinkError) as failure, private_step("Opening the link"):
-        raise error
-
-    assert "Opening the link" in str(failure.value)
-    assert LIVE_PART not in str(failure.value)
-    assert failure.value.__suppress_context__

@@ -20,7 +20,6 @@ import pytest
 from playwright.sync_api import Page
 from pydantic import BaseModel
 from webbpulse.e2e import Credentials, E2EEnvironment, LoginForm
-from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.client import E2EClient
 from webbpulse.e2e.ephemeral import generate_password
 from webbpulse.e2e.identity import login
@@ -31,6 +30,7 @@ from e2e.mail_inbox import (
     INBOX_REGION,
     INVITE_LINK_PATH,
     VERIFY_LINK_PATH,
+    MailedLink,
     MailInbox,
     reader_credentials,
     run_address,
@@ -68,14 +68,29 @@ def inbox(e2e_env: E2EEnvironment, boto3_session: Any) -> MailInbox:  # noqa: AN
     if e2e_env.environment != "staging":
         pytest.skip("Only staging sends mail to the test inbox.")
     credentials = reader_credentials(boto3_session.client("sts"), e2e_env.run_id)
-    client = boto3_session.client(
-        "s3",
-        region_name=INBOX_REGION,
-        aws_access_key_id=credentials["AccessKeyId"],
-        aws_secret_access_key=credentials["SecretAccessKey"],
-        aws_session_token=credentials["SessionToken"],
-    )
+    with private_step("Opening the inbox"):
+        client = boto3_session.client(
+            "s3",
+            region_name=INBOX_REGION,
+            aws_access_key_id=credentials["AccessKeyId"],
+            aws_secret_access_key=credentials["SecretAccessKey"],
+            aws_session_token=credentials["SessionToken"],
+        )
     return MailInbox(client, e2e_env.web_base_url.rstrip("/"), since=datetime.now(UTC) - CLOCK_SKEW)
+
+
+@pytest.fixture
+def pages(console_page: Page, login_form: LoginForm) -> EmailedLinkPages:
+    """The journey's pages in a fresh signed-out tab.
+
+    Args:
+        console_page: The tab.
+        login_form: The console's login form.
+
+    Returns:
+        The page object.
+    """
+    return EmailedLinkPages(console_page, login_form)
 
 
 def _new_person(run_id: str) -> Credentials:
@@ -88,6 +103,35 @@ def _new_person(run_id: str) -> Credentials:
         Its address and password.
     """
     return Credentials(email=run_address(run_id), password=generate_password())
+
+
+def _mailed_link(inbox: MailInbox, person: Credentials, path: str) -> MailedLink:
+    """Wait for the link mailed to a person, without showing a message if reading one fails.
+
+    Args:
+        inbox: The staging test inbox.
+        person: Whose mail to wait for.
+        path: The console page the link opens.
+
+    Returns:
+        The link.
+    """
+    with private_step(f"Waiting for the mail linking to {path}"):
+        return inbox.wait_for_link(person.email, path)
+
+
+def _client_of(anon: E2EClient, person: Credentials) -> E2EClient:
+    """Sign a person in to the API, without showing their password if it fails.
+
+    Args:
+        anon: The anonymous client.
+        person: Who to sign in.
+
+    Returns:
+        Their client.
+    """
+    with private_step("Signing in to the API"):
+        return login(anon, person.email, person.password).client
 
 
 def _send_invite(owner: E2EClient, org_id: str, address: str) -> None:
@@ -105,10 +149,9 @@ def _send_invite(owner: E2EClient, org_id: str, address: str) -> None:
         pytest.fail("The invite was created, but SES did not accept its mail.")
 
 
-def test_emailed_links_verify_an_account_and_accept_an_invite(  # noqa: PLR0913, PLR0917
+def test_emailed_links_verify_an_account_and_accept_an_invite(
     request: pytest.FixtureRequest,
-    console_page: Page,
-    login_form: LoginForm,
+    pages: EmailedLinkPages,
     e2e_env: E2EEnvironment,
     anon: E2EClient,
     inbox: MailInbox,
@@ -117,30 +160,27 @@ def test_emailed_links_verify_an_account_and_accept_an_invite(  # noqa: PLR0913,
 
     Args:
         request: The pytest request, for teardown warnings.
-        console_page: A fresh signed-out page.
-        login_form: The console's login form.
+        pages: The journey's pages, signed out.
         e2e_env: The run's environment.
         anon: The anonymous client.
         inbox: The staging test inbox.
     """
-    pages = EmailedLinkPages(console_page, login_form)
     inviter = _new_person(e2e_env.run_id)
     invitee = _new_person(e2e_env.run_id)
 
     pages.register(inviter)
-    pages.verify(inbox.wait_for_link(inviter.email, VERIFY_LINK_PATH))
-    owner = login(anon, inviter.email, inviter.password).client
+    pages.verify(_mailed_link(inbox, inviter, VERIFY_LINK_PATH))
+    owner = _client_of(anon, inviter)
 
     org = create_org(owner, org_slug(e2e_env.run_id, "mail"))
     try:
         _send_invite(owner, org.org_id, invitee.email)
-        pages.open_invite_signed_out(inbox.wait_for_link(invitee.email, INVITE_LINK_PATH))
+        pages.open_invite_signed_out(_mailed_link(inbox, invitee, INVITE_LINK_PATH))
         pages.register(invitee)
-        pages.verify(inbox.wait_for_link(invitee.email, VERIFY_LINK_PATH))
-        with private_step("Signing in as the invitee"):
-            sign_in(console_page, login_form, e2e_env, invitee)
+        pages.verify(_mailed_link(inbox, invitee, VERIFY_LINK_PATH))
+        pages.sign_in(e2e_env, invitee)
         pages.accept_invite(org.name)
-        find_listed_org(login(anon, invitee.email, invitee.password).client, org_id=org.org_id)
+        find_listed_org(_client_of(anon, invitee), org_id=org.org_id)
     finally:
         response = owner.request("DELETE", f"/v1/orgs/{org.org_id}")
         if response.status_code not in {HTTPStatus.OK, HTTPStatus.NOT_FOUND}:
