@@ -421,8 +421,8 @@ describe('FlagvaneClient over HTTP', () => {
     ],
     [
       'an unknown schema version',
-      { status: 200, body: '{"schema_version": 2}' },
-      'the config snapshot is invalid: unsupported schema_version 2; this SDK reads 1',
+      { status: 200, body: '{"schema_version": 3}' },
+      'the config snapshot is invalid: unsupported schema_version 3; this SDK reads 1 to 2',
     ],
   ])('serves defaults after %s', async (_name, reply: Reply, cause) => {
     service.reply(reply);
@@ -437,7 +437,7 @@ describe('FlagvaneClient over HTTP', () => {
   it('keeps the last good snapshot when a later one is invalid', async () => {
     service.reply(
       { status: 200, body: SERVER_SNAPSHOT, etag: '"v42"' },
-      { status: 200, body: '{"schema_version": 2}', etag: '"v2"' },
+      { status: 200, body: '{"schema_version": 3}', etag: '"v2"' },
     );
     const flagvane = client({ pollIntervalMs: 10 });
     await until(() => logger.at('warn').length === 1);

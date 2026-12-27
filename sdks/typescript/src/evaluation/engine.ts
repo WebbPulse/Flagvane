@@ -5,6 +5,7 @@
  */
 
 import { bucket } from './bucketing.js';
+import { valueDigest } from './hashing.js';
 import {
   field,
   isList,
@@ -20,6 +21,7 @@ import {
   type Rollout,
   type Segment,
   type Serve,
+  type Target,
 } from './model.js';
 import { isNumber } from './operators.js';
 import { EvaluationError, fail, type EvaluationResult, type Reason } from './result.js';
@@ -35,6 +37,7 @@ import { EvaluationError, fail, type EvaluationResult, type Reason } from './res
  * @param context - The evaluation context, shaped like `EvaluationContext`.
  * @param segments - Segment configs keyed by segment key, each shaped like `SegmentConfig`.
  * @param flagsByKey - Flag configs keyed by flag key, used to resolve prerequisites.
+ * @param hashSalt - The client snapshot's `hash_salt`, which hashed targets and clauses need.
  * @returns The served value with its variation index, reason and, where applicable, rule id.
  */
 export function evaluate(
@@ -42,9 +45,10 @@ export function evaluate(
   context: unknown,
   segments: unknown,
   flagsByKey: unknown,
+  hashSalt: string | null = null,
 ): EvaluationResult {
   try {
-    const parsedFlag = parseFlag(flag);
+    const parsedFlag = parseFlag(flag, hashSalt);
     const parsedContext = parseContext(context);
     if (!isMapping(segments)) {
       return fail('MALFORMED_SEGMENT');
@@ -52,7 +56,9 @@ export function evaluate(
     if (!isMapping(flagsByKey)) {
       return fail('MALFORMED_FLAG');
     }
-    return new Evaluation(parsedContext, segments, flagsByKey).flag(parsedFlag, [parsedFlag.key]);
+    return new Evaluation(parsedContext, segments, flagsByKey, hashSalt).flag(parsedFlag, [
+      parsedFlag.key,
+    ]);
   } catch (error) {
     return {
       value: null,
@@ -72,6 +78,7 @@ class Evaluation {
   private readonly context: ReadonlyMap<string, ContextPart>;
   private readonly segments: Mapping;
   private readonly flagsByKey: Mapping;
+  private readonly hashSalt: string | null;
   private readonly parsedSegments = new Map<string, Segment>();
 
   /**
@@ -80,11 +87,36 @@ class Evaluation {
    * @param context - The parsed context.
    * @param segments - Raw segments keyed by segment key.
    * @param flagsByKey - Raw flags keyed by flag key.
+   * @param hashSalt - The client snapshot's `hash_salt`, if it has one.
    */
-  constructor(context: ReadonlyMap<string, ContextPart>, segments: Mapping, flagsByKey: Mapping) {
+  constructor(
+    context: ReadonlyMap<string, ContextPart>,
+    segments: Mapping,
+    flagsByKey: Mapping,
+    hashSalt: string | null,
+  ) {
     this.context = context;
     this.segments = segments;
     this.flagsByKey = flagsByKey;
+    this.hashSalt = hashSalt;
+  }
+
+  /**
+   * Reports whether a context's targeting key is in a target list.
+   *
+   * @param target - The target.
+   * @returns Whether the target's kind has a key listed, by digest when the list is hashed.
+   */
+  private targeted(target: Target): boolean {
+    const key = this.context.get(target.contextKind)?.targetingKey;
+    if (key === undefined || key === null) {
+      return false;
+    }
+    if (!target.hashed) {
+      return target.values.has(key);
+    }
+    const digest = valueDigest(this.hashSalt ?? '', key);
+    return digest !== null && target.values.has(digest);
   }
 
   /**
@@ -105,8 +137,7 @@ class Evaluation {
       }
     }
     for (const target of flag.targets) {
-      const key = this.context.get(target.contextKind)?.targetingKey;
-      if (key !== undefined && key !== null && target.values.has(key)) {
+      if (this.targeted(target)) {
         return this.serveIndex(flag, target.variation, 'TARGETING_MATCH', null);
       }
     }
@@ -157,7 +188,7 @@ class Evaluation {
     if (raw === undefined) {
       return false;
     }
-    const parsed = parseFlag(raw);
+    const parsed = parseFlag(raw, this.hashSalt);
     if (!parsed.on) {
       return false;
     }
@@ -248,7 +279,7 @@ class Evaluation {
     if (raw === undefined) {
       return null;
     }
-    const segment = parseSegment(raw);
+    const segment = parseSegment(raw, this.hashSalt);
     this.parsedSegments.set(key, segment);
     return segment;
   }

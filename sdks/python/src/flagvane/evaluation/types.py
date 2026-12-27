@@ -46,6 +46,7 @@ class ClauseConfig(_ClauseRequired, total=False):
     attribute: str
     context_kind: str
     negate: bool
+    hashed: bool
 
 
 class WeightedVariation(TypedDict):
@@ -86,6 +87,7 @@ class TargetConfig(_TargetRequired, total=False):
     """Serves a variation to listed targeting keys of one context kind."""
 
     context_kind: str
+    hashed: bool
 
 
 class _RuleRequired(TypedDict):

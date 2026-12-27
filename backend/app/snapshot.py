@@ -1,16 +1,25 @@
-"""Render stored flags as schema version 1 flag configs and whole-environment config snapshots.
+"""Render stored flags as flag configs and whole-environment config snapshots.
 
 `flag_config` produces the ``flag`` shape of ``spec/snapshot/schema.json``, exactly what the
 evaluation engine in the SDKs consumes. `environment_snapshot` assembles a whole environment's
 snapshot for a server or a client key, and `encode_snapshot` serializes it canonically with the
 strong, content-addressed ETag the config endpoint and the published S3 objects carry.
+
+A server snapshot is schema version 1. A client snapshot, which anyone holding the public client
+key can read, is schema version 2: it holds only client-side flags and the segments they reach,
+no segment member lists, and its targets and ``eq`` and ``in`` clauses list keyed digests of
+their values instead of the values, so targeted users and allowlists are never published.
 """
 
 import hashlib
+import hmac
 import json
+import math
+import re
+import struct
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Final, Literal, TypedDict
+from typing import Final, Literal, NotRequired, TypedDict
 
 from flagvane.evaluation.types import (
     ClauseConfig,
@@ -20,6 +29,7 @@ from flagvane.evaluation.types import (
     RolloutConfig,
     RuleConfig,
     SegmentConfig,
+    SegmentRuleConfig,
     ServeConfig,
     TargetConfig,
     WeightedVariation,
@@ -28,7 +38,17 @@ from flagvane.evaluation.types import (
 from app.models import Clause, Flag, FlagEnvironment, Rollout, Rule, Serve, Target
 
 SCHEMA_VERSION: Final = 1
-"""The snapshot wire format's major version."""
+"""The server snapshot wire format's major version."""
+
+CLIENT_SCHEMA_VERSION: Final = 2
+"""The client snapshot wire format's major version, which adds ``hash_salt`` and hashed values."""
+
+HASHED_OPS: Final = frozenset({"eq", "in"})
+"""The clause operators whose values a client snapshot hashes."""
+
+_SEGMENT_MATCH: Final = "segment_match"
+_HASH_SALT_CONTEXT: Final = b"flagvane client snapshot hash salt"
+_SURROGATES: Final = re.compile(r"[\ud800-\udfff]")
 
 type SnapshotVariant = Literal["server", "client"]
 """Which keys a snapshot is for: a client snapshot holds only what a client key may read."""
@@ -37,11 +57,24 @@ SNAPSHOT_VARIANTS: Final[tuple[SnapshotVariant, ...]] = ("server", "client")
 """Every snapshot variant, in publishing order."""
 
 
+class HashedClauseConfig(ClauseConfig, total=False):
+    """A clause of a client snapshot, whose ``eq`` and ``in`` values may be digests."""
+
+    hashed: bool
+
+
+class HashedTargetConfig(TargetConfig, total=False):
+    """A target of a client snapshot, whose values are digests of the targeting keys."""
+
+    hashed: bool
+
+
 class ConfigSnapshot(TypedDict):
     """A whole environment's config, the document of ``spec/snapshot/schema.json``.
 
     Attributes:
-        schema_version: The wire format's major version.
+        schema_version: The wire format's major version: 1 for a server, 2 for a client snapshot.
+        hash_salt: The client snapshot's key for hashed values.
         version: The environment's config version; it grows with every flag change.
         project: The project key.
         environment: The environment key.
@@ -49,7 +82,8 @@ class ConfigSnapshot(TypedDict):
         segments: Segment configs keyed by segment key.
     """
 
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
+    hash_salt: NotRequired[str]
     version: int
     project: str
     environment: str
@@ -193,29 +227,221 @@ def flag_config(flag: Flag, configuration: FlagEnvironment) -> FlagConfig:
     }
 
 
-def _client_segment(segment: SegmentConfig) -> SegmentConfig:
-    """Strip a segment down to what a client key may read: no included or excluded member lists.
+def client_hash_salt(org_id: str, project_key: str, environment_key: str) -> str:
+    """Derive an environment's client snapshot hash salt.
+
+    The salt is published in the client snapshot, so it is not a secret. It differs per
+    environment, so digests cannot be precomputed once for every customer or correlated across
+    environments, and it is stable, so an unchanged config keeps its content address.
+
+    Args:
+        org_id: The org.
+        project_key: The project.
+        environment_key: The environment.
+
+    Returns:
+        The salt: a lowercase hex HMAC-SHA256.
+    """
+    scope = json.dumps([org_id, project_key, environment_key], separators=(",", ":")).encode()
+    return hmac.new(_HASH_SALT_CONTEXT, scope, hashlib.sha256).hexdigest()
+
+
+def _tagged(value: JSONValue) -> str | None:
+    """Encode a scalar with its JSON type, as ``spec/snapshot/schema.json`` specifies.
+
+    Args:
+        value: The clause or target value.
+
+    Returns:
+        The tagged encoding, or ``None`` for a value no context value can equal.
+    """
+    if isinstance(value, bool):
+        return "b:true" if value else "b:false"
+    if isinstance(value, str):
+        return f"s:{value}"
+    if isinstance(value, int | float) and math.isfinite(value):
+        return f"n:{struct.pack('>d', float(value) + 0.0).hex()}"
+    return None
+
+
+def value_digest(salt: str, value: JSONValue) -> str | None:
+    """Digest a value the way the SDKs digest a context value before matching it.
+
+    Args:
+        salt: The client snapshot's hash salt.
+        value: The clause or target value.
+
+    Returns:
+        The lowercase hex HMAC-SHA256 of the value's tagged encoding, or ``None`` when the
+        value is not a string, boolean or finite number.
+    """
+    tagged = _tagged(value)
+    if tagged is None:
+        return None
+    message = _SURROGATES.sub("\ufffd", tagged).encode()
+    return hmac.new(_SURROGATES.sub("\ufffd", salt).encode(), message, hashlib.sha256).hexdigest()
+
+
+def _digests(salt: str, values: Iterable[JSONValue], *, distinct: bool) -> list[JSONValue]:
+    """Digest a list of values.
+
+    A value that cannot be hashed, such as an object, becomes ``null``: the SDKs refuse a
+    hashed list holding anything but digests, just as they refuse such a value unhashed.
+
+    Args:
+        salt: The hash salt.
+        values: The values.
+        distinct: Whether to drop duplicate digests; an ``eq`` clause keeps its value count,
+            since more than one value makes it malformed.
+
+    Returns:
+        The digests, sorted so their order reveals nothing about the values, then any ``null``.
+    """
+    digests = [value_digest(salt, value) for value in values]
+    present = [digest for digest in digests if digest is not None]
+    ordered: list[str] = sorted(set(present) if distinct else present)
+    unhashable: list[JSONValue] = [None] * (len(digests) - len(present))
+    return [*ordered, *unhashable]
+
+
+def _digests_of_keys(salt: str, keys: Iterable[str]) -> list[str]:
+    """Digest a target's targeting keys.
+
+    Args:
+        salt: The hash salt.
+        keys: The targeting keys.
+
+    Returns:
+        The sorted, distinct digests.
+    """
+    return sorted({f"{value_digest(salt, key)}" for key in keys})
+
+
+def _client_clause(clause: ClauseConfig, salt: str) -> ClauseConfig:
+    """Hash an ``eq`` or ``in`` clause's values; other clauses are kept as they are.
+
+    Args:
+        clause: The clause.
+        salt: The hash salt.
+
+    Returns:
+        The clause as a client snapshot carries it.
+    """
+    op = clause["op"]
+    if op not in HASHED_OPS:
+        return clause
+    hashed: HashedClauseConfig = {
+        **clause,
+        "values": _digests(salt, clause["values"], distinct=op == "in"),
+        "hashed": True,
+    }
+    return hashed
+
+
+def _client_clauses(clauses: Iterable[ClauseConfig], salt: str) -> list[ClauseConfig]:
+    """Hash a rule's clauses.
+
+    Args:
+        clauses: The clauses.
+        salt: The hash salt.
+
+    Returns:
+        Copies hashed where they can be.
+    """
+    return [_client_clause(clause, salt) for clause in clauses]
+
+
+def _client_flag(config: FlagConfig, salt: str) -> FlagConfig:
+    """Hash a client-side flag's targets and ``eq`` and ``in`` clause values.
+
+    Args:
+        config: The flag config.
+        salt: The hash salt.
+
+    Returns:
+        The flag as a client snapshot carries it.
+    """
+    targets: list[TargetConfig] = []
+    for target in config.get("targets", []):
+        hashed: HashedTargetConfig = {**target, "values": _digests_of_keys(salt, target["values"]), "hashed": True}
+        targets.append(hashed)
+    rules: list[RuleConfig] = [
+        {**rule, "clauses": _client_clauses(rule["clauses"], salt)} for rule in config.get("rules", [])
+    ]
+    return {**config, "targets": targets, "rules": rules}
+
+
+def _client_segment(segment: SegmentConfig, salt: str) -> SegmentConfig:
+    """Strip a segment down to what a client key may read: no member lists, hashed values.
 
     Args:
         segment: The segment config.
+        salt: The hash salt.
 
     Returns:
-        A copy without ``included`` and ``excluded``.
+        A copy without ``included`` and ``excluded``, whose ``eq`` and ``in`` values are hashed.
     """
     stripped: SegmentConfig = {"key": segment.get("key", "")}
     if "context_kind" in segment:
         stripped["context_kind"] = segment["context_kind"]
     if "rules" in segment:
-        stripped["rules"] = segment["rules"]
+        rules: list[SegmentRuleConfig] = [
+            {**rule, "clauses": _client_clauses(rule["clauses"], salt)} for rule in segment["rules"]
+        ]
+        stripped["rules"] = rules
     return stripped
 
 
-def environment_snapshot(
+def _referenced_segments(clauses: Iterable[ClauseConfig]) -> set[str]:
+    """Collect the segment keys a list of clauses matches against.
+
+    Args:
+        clauses: The clauses.
+
+    Returns:
+        The keys of every ``segment_match`` clause's segments.
+    """
+    return {
+        value
+        for clause in clauses
+        if clause["op"] == _SEGMENT_MATCH
+        for value in clause["values"]
+        if isinstance(value, str)
+    }
+
+
+def _reachable_segments(flags: Iterable[FlagConfig], segments: dict[str, SegmentConfig]) -> set[str]:
+    """Find every segment the flags reference, directly or through other segments' rules.
+
+    Args:
+        flags: The flags.
+        segments: Every segment, keyed by segment key.
+
+    Returns:
+        The keys of the reachable segments that exist.
+    """
+    pending = _referenced_segments(
+        clause for flag in flags for rule in flag.get("rules", []) for clause in rule["clauses"]
+    )
+    reached: set[str] = set()
+    while pending:
+        key = pending.pop()
+        segment = segments.get(key)
+        if key in reached or segment is None:
+            continue
+        reached.add(key)
+        pending |= _referenced_segments(clause for rule in segment.get("rules", []) for clause in rule["clauses"])
+    return reached
+
+
+def environment_snapshot(  # noqa: PLR0913
     project_key: str,
     environment_key: str,
     flags: Iterable[tuple[Flag, FlagEnvironment]],
     variant: SnapshotVariant,
     segments: Iterable[SegmentConfig] = (),
+    *,
+    hash_salt: str | None = None,
 ) -> ConfigSnapshot:
     """Assemble an environment's config snapshot for a server or a client key.
 
@@ -227,12 +453,18 @@ def environment_snapshot(
         project_key: The project.
         environment_key: The environment.
         flags: Every flag of the project, archived ones included, with its configuration here.
-        variant: ``server`` for every live flag; ``client`` for live client-side flags only,
-            with segment member lists stripped.
+        variant: ``server`` for every live flag at schema version 1; ``client`` for live
+            client-side flags only at schema version 2, with only the segments they reach,
+            no segment member lists, and hashed targets and ``eq`` and ``in`` values.
         segments: The environment's segment configs.
+        hash_salt: The client snapshot's hash salt, from `client_hash_salt`; required for a
+            client snapshot and unused for a server one.
 
     Returns:
         The snapshot.
+
+    Raises:
+        ValueError: A client snapshot was asked for without a hash salt.
     """
     version = 0
     configs: dict[str, FlagConfig] = {}
@@ -241,14 +473,28 @@ def environment_snapshot(
         if flag.archived or (variant == "client" and not flag.client_side):
             continue
         configs[flag.key] = flag_config(flag, configuration)
-    rendered = (_client_segment(segment) if variant == "client" else segment for segment in segments)
+    keyed = {segment.get("key", ""): segment for segment in segments}
+    if variant == "server":
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "version": version,
+            "project": project_key,
+            "environment": environment_key,
+            "flags": dict(sorted(configs.items())),
+            "segments": keyed,
+        }
+    if not hash_salt:
+        message = "a client snapshot needs a hash salt"
+        raise ValueError(message)
+    reachable = _reachable_segments(configs.values(), keyed)
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": CLIENT_SCHEMA_VERSION,
+        "hash_salt": hash_salt,
         "version": version,
         "project": project_key,
         "environment": environment_key,
-        "flags": dict(sorted(configs.items())),
-        "segments": {segment.get("key", ""): segment for segment in rendered},
+        "flags": {key: _client_flag(config, hash_salt) for key, config in sorted(configs.items())},
+        "segments": {key: _client_segment(segment, hash_salt) for key, segment in keyed.items() if key in reachable},
     }
 
 

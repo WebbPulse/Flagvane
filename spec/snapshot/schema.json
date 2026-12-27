@@ -1,15 +1,27 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Flagvane config snapshot, schema version 1",
-  "description": "Every flag and segment of one project environment, served to SDKs for local evaluation (FLAG-6) and consumed by the Python and TypeScript SDKs. The service answers GET {base_url}/v1/config with this document, authorised by 'Authorization: Bearer <sdk key>', with a strong content-addressed ETag, and with 304 Not Modified to a matching If-None-Match. Flags and segments are keyed by their key and use exactly the shape the evaluation engine consumes (spec/conformance), so an SDK passes 'flags' and 'segments' to the engine unchanged. Members not listed here are reserved: producers must not add them under schema_version 1, and consumers ignore unknown members inside flags and segments. A client-key snapshot omits server-only flags and the included and excluded lists of segments.",
+  "title": "Flagvane config snapshot, schema versions 1 and 2",
+  "description": "Every flag and segment of one project environment, served to SDKs for local evaluation (FLAG-6) and consumed by the Python and TypeScript SDKs. The service answers GET {base_url}/v1/config with this document, authorised by 'Authorization: Bearer <sdk key>', with a strong content-addressed ETag, and with 304 Not Modified to a matching If-None-Match. Flags and segments are keyed by their key and use exactly the shape the evaluation engine consumes (spec/conformance), so an SDK passes 'flags' and 'segments' to the engine unchanged. Members not listed here are reserved: producers must not add them under schema_version 1, and consumers ignore unknown members inside flags and segments. A client-key snapshot omits server-only flags, segments no client-side flag references, and the included and excluded lists of segments. Schema version 2, which client-key snapshots use (FLAG-89), adds 'hash_salt' and lets targets and eq and in clauses carry 'hashed': true, meaning their values are digests rather than raw values: the lowercase hex HMAC-SHA256, keyed by the UTF-8 hash_salt, of the value's type-tagged encoding, 's:' and the string, 'b:true' or 'b:false', or 'n:' and the 16 lowercase hex digits of the number's IEEE 754 binary64 big-endian bits with negative zero read as zero, strings UTF-8 encoded with lone surrogates replaced by U+FFFD. An engine matches a hashed list by digesting the context value the same way. Server-key snapshots stay at schema version 1.",
+  "allOf": [
+    {
+      "if": { "properties": { "schema_version": { "const": 2 } }, "required": ["schema_version"] },
+      "then": { "required": ["hash_salt"] },
+      "else": { "not": { "required": ["hash_salt"] } }
+    }
+  ],
   "type": "object",
   "required": ["schema_version", "version", "project", "environment", "flags", "segments"],
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string", "description": "Allowed in example files only; the service never sends it." },
     "schema_version": {
-      "const": 1,
+      "enum": [1, 2],
       "description": "The wire format's major version. A breaking change to this document increments it; SDKs reject versions they do not know and keep serving their last good snapshot."
+    },
+    "hash_salt": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Schema version 2 only: the per-environment key hashed values are digested under."
     },
     "version": {
       "type": "integer",
@@ -82,7 +94,8 @@
           ]
         },
         "values": { "type": "array" },
-        "negate": { "type": "boolean" }
+        "negate": { "type": "boolean" },
+        "hashed": { "type": "boolean", "description": "Schema version 2 only, on eq and in clauses: values are digests under hash_salt." }
       }
     },
     "target": {
@@ -92,7 +105,8 @@
       "properties": {
         "values": { "type": "array", "items": { "type": "string" }, "description": "Targeting keys." },
         "variation": { "$ref": "#/$defs/index" },
-        "context_kind": { "$ref": "#/$defs/key" }
+        "context_kind": { "$ref": "#/$defs/key" },
+        "hashed": { "type": "boolean", "description": "Schema version 2 only: values are digests of the targeting keys under hash_salt." }
       }
     },
     "rule": {

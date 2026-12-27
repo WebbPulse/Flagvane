@@ -526,6 +526,7 @@ export class FlagvaneClient {
       context ?? {},
       snapshot.segments,
       snapshot.flags,
+      snapshot.hashSalt,
     );
     if (result.reason === 'ERROR') {
       return fallback('ERROR', result.error_code);
