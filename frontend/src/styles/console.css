@@ -17,6 +17,7 @@
 }
 
 .fv-brand {
+  display: flex;
   font-size: var(--fv-font-size-brand);
   font-weight: var(--fv-font-weight-brand);
   text-transform: uppercase;
@@ -298,6 +299,10 @@
     flex-wrap: wrap;
     gap: var(--wp-space-2);
     padding: var(--wp-space-2) var(--wp-space-4);
+  }
+
+  .fv-brand {
+    font-size: var(--wp-font-size-sm);
   }
 
   .fv-nav {

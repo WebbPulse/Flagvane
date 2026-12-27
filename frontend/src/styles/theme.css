@@ -131,7 +131,7 @@
   --fv-switch-state-width: 1.75em;
   --fv-font-size-lg: 1.1875rem;
   --fv-font-size-xl: 2.125rem;
-  --fv-font-mono: ui-monospace, monospace;
+  --fv-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --fv-color-link: #7a5600;
   --fv-color-link-hover: var(--wp-color-foreground);
   --fv-color-production: #c8281c;

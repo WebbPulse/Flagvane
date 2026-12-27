@@ -59,6 +59,10 @@ a:hover {
   text-decoration: underline;
 }
 
+p a {
+  text-decoration: underline;
+}
+
 a:focus-visible {
   outline: var(--wp-focus-ring-width) solid var(--wp-color-ring);
   outline-offset: var(--wp-focus-ring-offset);
