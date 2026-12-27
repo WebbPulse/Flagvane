@@ -24,7 +24,7 @@ locals {
 
 module "snapshots_bucket" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/s3-bucket"
-  version = "2.83.0"
+  version = "2.95.2"
 
   bucket            = "${local.prefix}-snapshots"
   versioning_status = "Suspended"
