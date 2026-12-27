@@ -12,7 +12,7 @@ import { queryKeys } from '../api/query-keys';
 import { flagEnvironmentSchema, type Flag, type FlagEnvironment } from '../api/schemas';
 import { BillingLapsedNotice } from './BillingLapsedNotice';
 import { SignalFlag } from './Brand';
-import { flagState, formatFlagState } from './flag-state';
+import { flagState, formatFlagState, type FlagState } from './flag-state';
 
 /** How often a switch re-reads its configuration, in milliseconds. */
 const TOGGLE_POLL_MS = 60_000;
@@ -33,10 +33,44 @@ export interface FlagToggleProps {
   production?: boolean;
 }
 
+/** Props of {@link StateChange}. */
+interface StateChangeProps {
+  /** The state the flag is in. */
+  before: FlagState;
+  /** The state the change leaves it in. */
+  after: FlagState;
+}
+
+/**
+ * Shows a flag's state before and after a change, each drawn and in words.
+ *
+ * @param props - The two states.
+ * @returns The two states, side by side.
+ */
+function StateChange({ before, after }: StateChangeProps) {
+  return (
+    <dl className="fv-state-change">
+      {[
+        { term: 'Now', state: before },
+        { term: 'After', state: after },
+      ].map(({ term, state }) => (
+        <div key={term}>
+          <dt>{term}</dt>
+          <dd>
+            <SignalFlag rollout={state.rollout} on={state.on} />
+            {formatFlagState(state)}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 /**
  * Renders a switch showing whether the flag is on in the environment, which
  * turns it on or off while keeping the environment's targeting unchanged. In
- * production the change waits until a confirmation dialog is accepted. A
+ * production the change waits until a dialog, which names the project and draws
+ * the state before and after, is accepted. A
  * signal flag and a label repeat the state, so it never rests on colour alone;
  * both are hidden from assistive technology, which reads on or off from the
  * switch itself and a partial rollout's share from the switch's name.
@@ -126,7 +160,16 @@ export function FlagToggle({
             setPending(null);
           }}
         >
-          This changes what live users of {environmentName} see straight away.
+          <p>
+            This changes what live users of {environmentName} in project <code>{project}</code> see
+            straight away.
+          </p>
+          {config.data === null || state === null ? null : (
+            <StateChange
+              before={state}
+              after={flagState(flag, { ...config.data, on: pending ?? !config.data.on })}
+            />
+          )}
         </ConfirmDialog>
       ) : null}
       {failure === null ? null : (

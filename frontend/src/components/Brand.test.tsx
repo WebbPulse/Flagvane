@@ -6,7 +6,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { Brand, ProductionPennant, SignalFlag, SignalHoist } from './Brand';
+import { Brand, ProductionPennant, RaisedFlag, SignalFlag, SignalHoist } from './Brand';
 
 afterEach(cleanup);
 
@@ -66,6 +66,13 @@ describe('decorative marks', () => {
       flag.getAttribute('data-state'),
     );
     expect(states).toEqual(['on', 'partial', 'off']);
+    expect(container.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('raises a solid flag, never a struck-through one, hidden from assistive technology', () => {
+    const { container } = render(<RaisedFlag />);
+
+    expect(container.querySelector('svg')?.getAttribute('data-state')).toBe('on');
     expect(container.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
   });
 

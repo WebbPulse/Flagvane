@@ -187,6 +187,16 @@ describe('FlagList', () => {
     });
     expect(within(dialog).getByRole('button', { name: action })).toBeTruthy();
     expect(dialog.closest('.fv-confirm--production')).not.toBeNull();
+    expect(dialog.textContent).toContain('in project web');
+    const [before, after] = on ? ['on', 'off'] : ['off', 'on'];
+    const states = [...dialog.querySelectorAll('svg')].map((flag) =>
+      flag.getAttribute('data-state'),
+    );
+    expect(states).toEqual([before, after]);
+    const words = within(dialog)
+      .getAllByRole('definition')
+      .map((state) => state.textContent.toLowerCase());
+    expect(words).toEqual([before, after]);
   });
 
   it('shows a refused production change in words, never as a signal flag', async () => {
@@ -397,6 +407,13 @@ describe('FlagList', () => {
     const api = new FakeFlagvaneApi().seed(fakeProject('web', 'Web app'), [], []);
     renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
 
-    expect(await screen.findByText('This project has no flags yet.')).toBeTruthy();
+    const empty = (await screen.findByText('This project has no flags yet.')).closest(
+      '.wp-empty-state',
+    );
+    expect(empty?.textContent).toContain('A flag turns a feature on or off');
+    expect(empty?.querySelector('svg')?.getAttribute('data-state')).toBe('on');
+    expect(
+      screen.getByRole('link', { name: 'Create your first flag' }).getAttribute('href'),
+    ).toMatch(/\/projects\/web\/flags\/new$/);
   });
 });

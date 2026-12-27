@@ -151,7 +151,11 @@
   --fv-auth-max-width: 26rem;
   --fv-header-height: 3.5rem;
   --fv-switch-state-width: 5rem;
-  --fv-hoist-flag-width: 4rem;
+  --fv-hoist-height: calc(100dvh - var(--fv-header-height) - 2 * var(--wp-space-8));
+  --fv-hoist-min-height: 30rem;
+  --fv-hoist-pole-width: 0.5rem;
+  --fv-raised-flag-width: 15rem;
+  --fv-state-flag-width: 6rem;
   --fv-empty-flag-width: 4rem;
   --fv-pennant-width: 0.875rem;
   --fv-font-size-lg: 1.1875rem;

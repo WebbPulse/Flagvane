@@ -157,13 +157,71 @@
   height: auto;
 }
 
+.fv-main > .fv-sign-in {
+  display: grid;
+  grid-template-columns: auto minmax(0, var(--fv-auth-max-width));
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wp-space-8);
+}
+
+.fv-sign-in-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wp-space-4);
+  padding: var(--wp-space-8);
+  border: var(--wp-border-width) solid var(--wp-color-border);
+  border-radius: var(--wp-radius-lg);
+  background: var(--wp-color-surface);
+}
+
 .fv-hoist {
   display: flex;
-  gap: var(--wp-space-2);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--wp-space-4);
+  height: var(--fv-hoist-height);
+  min-height: var(--fv-hoist-min-height);
+  border-left: var(--fv-hoist-pole-width) solid var(--fv-color-flag-outline);
 }
 
 .fv-hoist > svg {
-  width: var(--fv-hoist-flag-width);
+  flex: 1;
+  width: auto;
+  min-height: 0;
+  aspect-ratio: 3 / 2;
+}
+
+.fv-raised-flag {
+  display: inline-flex;
+  align-items: flex-start;
+  padding-bottom: var(--wp-space-8);
+  border-left: var(--fv-hoist-pole-width) solid var(--fv-color-flag-outline);
+}
+
+.fv-raised-flag > svg {
+  width: var(--fv-raised-flag-width);
+  height: auto;
+  aspect-ratio: 3 / 2;
+}
+
+.fv-state-change {
+  display: flex;
+  gap: var(--wp-space-8);
+  margin: var(--wp-space-4) 0 0;
+}
+
+.fv-state-change dd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wp-space-1);
+  margin: var(--wp-space-1) 0 0;
+  color: var(--wp-color-foreground);
+  font-weight: var(--wp-font-weight-semibold);
+}
+
+.fv-state-change svg {
+  width: var(--fv-state-flag-width);
   height: auto;
 }
 
@@ -224,7 +282,7 @@
   background: var(--fv-color-flag-on-foreground);
 }
 
-.fv-toggle--production .fv-switch {
+:is(.fv-toggle--production .fv-switch, .fv-confirm--production) {
   --fv-color-flag-on: var(--fv-color-production);
   --fv-color-flag-on-foreground: var(--fv-color-production-foreground);
   --fv-color-flag-partial: var(--fv-color-production);
@@ -336,6 +394,26 @@
   align-items: center;
   gap: var(--wp-space-2);
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 60rem) {
+  .fv-main > .fv-sign-in {
+    grid-template-columns: minmax(0, var(--fv-auth-max-width));
+    justify-content: center;
+  }
+
+  .fv-hoist {
+    flex-direction: row;
+    gap: var(--wp-space-2);
+    height: auto;
+    min-height: 0;
+    border-left: 0;
+  }
+
+  .fv-hoist > svg {
+    min-width: 0;
+    height: auto;
+  }
 }
 
 @media (max-width: 40rem) {

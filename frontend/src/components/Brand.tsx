@@ -107,10 +107,11 @@ export function ProductionPennant() {
 const HOIST_ROLLOUTS: readonly number[] = [100, 25, 0];
 
 /**
- * Draws the three signal flags, on, partly on and off, as decoration. It shows
- * no real flag's state and is hidden from assistive technology.
+ * Draws the three signal flags, on, partly on and off, as large decoration on
+ * one pole. It shows no real flag's state and is hidden from assistive
+ * technology.
  *
- * @returns The row of flags.
+ * @returns The hoist of flags.
  */
 export function SignalHoist() {
   return (
@@ -119,6 +120,20 @@ export function SignalHoist() {
         <SignalFlag key={rollout} rollout={rollout} />
       ))}
     </div>
+  );
+}
+
+/**
+ * Draws one large signal flag flying from a pole, as decoration where there are
+ * no flags yet. It is solid, because a struck-through flag means off.
+ *
+ * @returns The flag on its pole.
+ */
+export function RaisedFlag() {
+  return (
+    <span className="fv-raised-flag" aria-hidden="true">
+      <SignalFlag rollout={100} />
+    </span>
   );
 }
 
