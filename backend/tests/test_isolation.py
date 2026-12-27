@@ -29,7 +29,7 @@ from webbpulse.e2e.isolation import (
 )
 from webbpulse.tenancy.core import OrgDirectory
 
-from e2e.isolation_cases import SeededOrg, build_cases, owner_user_id, seed_org
+from e2e.isolation_cases import SeededOrg, build_cases, invite_body, owner_user_id, seed_org
 from tests.conftest import Tenancy
 
 pytest_plugins = ["webbpulse.e2e.isolation"]
@@ -100,7 +100,7 @@ def _created(response: ProbeResponse) -> ProbeResponse:
 
 
 def _seed(tenant: Tenant) -> IsolationSeeding:
-    """Create a project, environment, flag and SDK key in an org through its owner's client, and name its owner.
+    """Create a project, environment, flag, SDK key and invite in an org through its owner's client.
 
     Args:
         tenant: The org and its owner's client.
@@ -126,12 +126,15 @@ def _seed(tenant: Tenant) -> IsolationSeeding:
     _created(owner.request("POST", f"{project}/flags", json=flag))
     keys = f"{project}/environments/{environment_key}/sdk-keys"
     minted = json.loads(_created(owner.request("POST", keys, json={"kind": "server", "name": "Backend"})).text)
+    invites = f"/v1/orgs/{tenant.org.org_id}/invites"
+    invited = json.loads(_created(owner.request("POST", invites, json=invite_body(suffix))).text)
     params = {
         "project_key": project_key,
         "environment_key": environment_key,
         "flag_key": flag_key,
         "key_id": minted["id"],
         "sdk_key_secret": minted["secret"],
+        "invite_id": invited["invite_id"],
         "user_id": owner_user_id(owner, tenant.org.org_id),
     }
     flags = "/v1/orgs/{org_id}/projects/{project_key}/flags"
@@ -140,6 +143,7 @@ def _seed(tenant: Tenant) -> IsolationSeeding:
         ("POST", flags): {**flag, "key": f"intruder-{suffix}"},
         ("PUT", f"{flags}/{{flag_key}}/environments/{{environment_key}}"): configuration,
         ("PATCH", "/v1/orgs/{org_id}/members/{user_id}"): {"role": "member"},
+        ("POST", "/v1/orgs/{org_id}/invites"): invite_body(f"intruder-{suffix}"),
     }
     return IsolationSeeding(params=params, bodies=bodies)
 

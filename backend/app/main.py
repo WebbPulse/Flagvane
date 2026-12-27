@@ -1,4 +1,4 @@
-"""The Flagvane FastAPI application: health, sign-in, orgs and members, billing, the management and SDK routes."""
+"""The Flagvane FastAPI application: health, sign-in, orgs, members, invites, billing, management and SDK routes."""
 
 from functools import cache
 from typing import Literal
@@ -25,6 +25,14 @@ from app.erasure_sweep import PendingErasures
 from app.evaluate_routes import evaluate_router
 from app.evaluation import FlagEvaluator
 from app.identity import build_device_grant_stores, build_identity_router
+from app.invite_routes import (
+    INVITE_EXCEPTIONS,
+    INVITES_STATE,
+    accept_router,
+    build_invite_service,
+    invite_router,
+)
+from app.invites import InviteService
 from app.me_routes import me_router
 from app.member_routes import member_router
 from app.org_deletion import (
@@ -47,6 +55,7 @@ from app.usage import METER_STATE, EvaluationMeter, usage_counter, usage_reader
 API_VERSION = "1.0.0"
 
 EXCEPTIONS: ExceptionMap = {
+    **INVITE_EXCEPTIONS,
     NotFoundError: ErrorSpec(404, error_code="not_found"),
     AlreadyExistsError: ErrorSpec(409, message="A resource with that key already exists.", error_code="already_exists"),
     VersionConflictError: ErrorSpec(
@@ -88,6 +97,7 @@ def create_app(  # noqa: PLR0913, PLR0917
     device_grant_stores: DeviceGrantStores | None = None,
     keyring: TenantKeyring | None = None,
     eraser: OrgEraser | None = None,
+    invites: InviteService | None = None,
 ) -> FastAPI:
     """Build the Flagvane API application.
 
@@ -106,6 +116,8 @@ def create_app(  # noqa: PLR0913, PLR0917
             store and shared KMS key. With neither, ``DELETE /v1/orgs/{org_id}`` is not registered.
         eraser: What erases a deleted org's data, defaulting to one over the configured tables,
             snapshot bucket and distribution.
+        invites: The invite service, defaulting to one keeping invites in the flags table, reading
+            seats from the billing service, and mailing through the identity mail path.
 
     Returns:
         The application with every route registered and its OpenAPI document at ``/openapi.json``.
@@ -164,6 +176,8 @@ def create_app(  # noqa: PLR0913, PLR0917
         return Health(status="ok", service=settings.service_name, environment=settings.environment)
 
     resolved_billing = billing or build_billing_service(settings, resolved_directory, usage_reader(counter))
+    resolved_invites = invites or build_invite_service(settings, resolved_directory, resolved_billing, flags)
+    setattr(application.state, INVITES_STATE, resolved_invites)
     shared_context = org_context_dependency(resolved_directory, claims_dependency=caller_claims)
     org_context = Depends(shared_context)
     writable_context = Depends(require_writable(resolved_billing, context_dependency=shared_context))
@@ -171,6 +185,8 @@ def create_app(  # noqa: PLR0913, PLR0917
     application.include_router(build_billing_router(resolved_billing, settings))
     application.include_router(evaluate_router, dependencies=[org_context])
     application.include_router(member_router, dependencies=[org_context])
+    application.include_router(invite_router, dependencies=[org_context])
+    application.include_router(accept_router)
     if resolved_keyring is not None:
         deletion_context = Depends(deletion_context_dependency(resolved_directory, claims_dependency=caller_claims))
         application.include_router(org_deletion_router, dependencies=[deletion_context])
