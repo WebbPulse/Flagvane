@@ -1,4 +1,6 @@
 locals {
+  email_from = "no-reply@${local.domain_name}"
+
   identity_api_host = replace(local.api_url, "https://", "")
 
   identity_issuer = coalesce(var.identity_issuer, "https://${local.identity_api_host}/api/auth")
@@ -36,7 +38,7 @@ locals {
       IDENTITY_RP_NAME           = "Flagvane"
       IDENTITY_FRONTEND_BASE_URL = local.console_url
 
-      IDENTITY_EMAIL_FROM            = var.email_from
+      IDENTITY_EMAIL_FROM            = local.email_from
       IDENTITY_SES_CONFIGURATION_SET = module.ses.configuration_set_name
 
       IDENTITY_REGISTRATION_ENABLED = "true"
@@ -160,12 +162,25 @@ module "ses" {
 
   configuration_set_name = "${local.prefix}-transactional"
 
-  sender_address = var.email_from
+  domain           = local.domain_name
+  mail_from_domain = "bounce.${local.domain_name}"
+
+  dkim_records_zone_id     = module.zone.zone_id
+  create_dkim_records      = true
+  dkim_record_ttl          = 60
+  dmarc_record             = "v=DMARC1; p=none;"
+  dmarc_record_ttl         = 60
+  create_mail_from_records = true
 
   verified_recipients = var.ses_verified_recipients
 
   tags           = { Name = "${local.prefix}-transactional" }
   recipient_tags = { Name = "${local.prefix}-ses-recipient" }
+}
+
+moved {
+  from = module.ses.aws_sesv2_email_identity.sender[0]
+  to   = module.ses.aws_sesv2_email_identity.recipient["flagvane-staging@webbpulse.com"]
 }
 
 resource "aws_iam_role_policy" "lambda_api_identity" {
