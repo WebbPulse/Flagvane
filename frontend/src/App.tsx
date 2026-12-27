@@ -1,27 +1,24 @@
 /**
  * Root component of the Flagvane console: the session, the API client and the
- * routes.
+ * routes built from the page registry.
  */
 
-import { RequireAuth, RequireGuest } from '@webbpulse/auth/react-router';
+import { RequireAuth } from '@webbpulse/auth/react-router';
 import { AuthProvider, type AnyAuthClient } from '@webbpulse/auth/react';
 import { Spinner } from '@webbpulse/ui';
+import { Suspense, type ReactElement } from 'react';
 import { Route, Routes } from 'react-router-dom';
 
 import { FlagvaneApiContext } from './api/context';
 import type { FlagvaneApi } from './api/flagvane';
-import { BillingPage } from './components/BillingPage';
-import { FlagCreatePage } from './components/FlagCreatePage';
-import { FlagEditPage } from './components/FlagEditPage';
-import { FlagList } from './components/FlagList';
 import { Layout } from './components/Layout';
-import { OrgPicker } from './components/OrgPicker';
 import { OrgRoute } from './components/OrgRoute';
-import { ProjectPicker } from './components/ProjectPicker';
-import { RegisterPage } from './components/RegisterPage';
-import { SignInPage } from './components/SignInPage';
-import { VerifyEmailPage } from './components/VerifyEmailPage';
-import { REGISTER_PATH, SIGN_IN_PATH, VERIFY_EMAIL_PATH } from './routes';
+import type { PageProps, PageScope, RegisteredPage } from './pages/console-page';
+import { NotFoundPage } from './pages/not-found/NotFoundPage';
+import { CONSOLE_PAGES } from './pages/registry';
+import { SIGN_IN_PATH } from './routes';
+
+export { DEVICE_APPROVAL_PATH } from './routes';
 
 /** Props of {@link App}. */
 export interface AppProps {
@@ -39,6 +36,8 @@ export interface AppProps {
    * device approval page; defaults to a full navigation.
    */
   redirect?: (url: string) => void;
+  /** The pages to route; defaults to every page module under `pages/`. */
+  pages?: readonly RegisteredPage[];
 }
 
 /**
@@ -50,76 +49,73 @@ function assignLocation(url: string): void {
   window.location.assign(url);
 }
 
-/** Where the identity routes serve the `flagvane login` approval page. */
-export const DEVICE_APPROVAL_PATH = '/api/auth/device';
-
-/** The identity pages a signed-in visitor on sign-in may be handed back to. */
-const DEVICE_HAND_OFF_PATHS: readonly string[] = [DEVICE_APPROVAL_PATH];
-
-/** Shown while the session settles. */
-const SESSION_LOADING = <Spinner label="Loading" />;
+/** Shown while the session settles or a page's chunk loads. */
+const LOADING = <Spinner label="Loading" />;
 
 /**
- * Renders the console's routes inside the shell. Every page but sign-in,
- * registration and email verification needs a session; a visitor without one, or whose session ends, is sent to sign-in
- * and returned afterwards. A sign-in reached from the device approval page
- * hands the browser back to it, after a fresh sign-in when it asks for one.
- * The caller supplies the router.
+ * Builds the routes of one scope's pages, relative to the scope's parent
+ * route.
  *
- * @param props - The API and session clients, the identity origin, and the
- *   redirect out of the console.
+ * @param pages - Every registered page.
+ * @param scope - The scope to build.
+ * @param props - What every page component receives.
+ * @returns One route per page in the scope.
+ */
+function scopeRoutes(
+  pages: readonly RegisteredPage[],
+  scope: PageScope,
+  props: PageProps,
+): ReactElement[] {
+  return pages
+    .filter((page) => page.scope === scope)
+    .map(({ component: Page, path, source }) => {
+      const element = (
+        <Suspense fallback={LOADING}>
+          <Page {...props} />
+        </Suspense>
+      );
+      return path === '' ? (
+        <Route key={source} index element={element} />
+      ) : (
+        <Route key={source} path={path} element={element} />
+      );
+    });
+}
+
+/**
+ * Renders the console's routes inside the shell. Public pages, such as
+ * sign-in, registration and email verification, guard themselves; every other
+ * page needs a session, and a visitor without one, or whose session ends, is
+ * sent to sign-in and returned afterwards. Org pages sit behind the org id
+ * check. A URL matching no page renders the not-found page. The caller
+ * supplies the router.
+ *
+ * @param props - The API and session clients, the identity origin, the
+ *   redirect out of the console, and the pages to route.
  * @returns The console.
  */
-export function App({ api, auth, identityOrigin, redirect = assignLocation }: AppProps) {
+export function App({
+  api,
+  auth,
+  identityOrigin,
+  redirect = assignLocation,
+  pages = CONSOLE_PAGES,
+}: AppProps) {
+  const pageProps: PageProps = { identityOrigin, redirect };
   return (
     <AuthProvider client={auth}>
       <FlagvaneApiContext value={api}>
         <Routes>
           <Route element={<Layout />}>
-            <Route
-              path={SIGN_IN_PATH}
-              element={
-                <RequireGuest
-                  home="/"
-                  signInPath={SIGN_IN_PATH}
-                  handOffPaths={DEVICE_HAND_OFF_PATHS}
-                  identityOrigin={identityOrigin}
-                  onHandOff={redirect}
-                  fallback={SESSION_LOADING}
-                >
-                  <SignInPage
-                    handOffPaths={DEVICE_HAND_OFF_PATHS}
-                    identityOrigin={identityOrigin}
-                    onHandOff={redirect}
-                  />
-                </RequireGuest>
-              }
-            />
-            <Route
-              path={REGISTER_PATH}
-              element={
-                <RequireGuest
-                  home="/"
-                  signInPath={SIGN_IN_PATH}
-                  identityOrigin=""
-                  fallback={SESSION_LOADING}
-                >
-                  <RegisterPage />
-                </RequireGuest>
-              }
-            />
-            <Route path={VERIFY_EMAIL_PATH} element={<VerifyEmailPage />} />
-            <Route element={<RequireAuth signInPath={SIGN_IN_PATH} fallback={SESSION_LOADING} />}>
-              <Route index element={<OrgPicker />} />
+            {scopeRoutes(pages, 'public', pageProps)}
+            <Route element={<RequireAuth signInPath={SIGN_IN_PATH} fallback={LOADING} />}>
+              {scopeRoutes(pages, 'account', pageProps)}
               <Route path="orgs/:org" element={<OrgRoute />}>
-                <Route index element={<ProjectPicker />} />
-                <Route path="billing" element={<BillingPage redirect={redirect} />} />
-                <Route path="projects/:project" element={<FlagList />} />
-                <Route path="projects/:project/flags/new" element={<FlagCreatePage />} />
-                <Route path="projects/:project/flags/:flag" element={<FlagEditPage />} />
+                {scopeRoutes(pages, 'org', pageProps)}
+                <Route path="projects/:project">{scopeRoutes(pages, 'project', pageProps)}</Route>
               </Route>
             </Route>
-            <Route path="*" element={<p>Page not found.</p>} />
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Routes>
       </FlagvaneApiContext>
