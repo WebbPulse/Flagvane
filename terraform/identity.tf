@@ -50,9 +50,18 @@ locals {
     local.identity_ephemeral_environment,
   )
 
+  ephemeral_users_sweep_statements = local.ephemeral_users_enabled ? [
+    {
+      Sid      = "SweepEphemeralE2eUsers"
+      Effect   = "Allow"
+      Action   = ["dynamodb:Scan"]
+      Resource = [local.users_table_arn]
+    },
+  ] : []
+
   lambda_api_identity_policy_json = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid    = "ReadWriteUsersTable"
         Effect = "Allow"
@@ -82,7 +91,7 @@ locals {
         ]
       },
       module.app_secrets.read_policy_statement,
-    ]
+    ], local.ephemeral_users_sweep_statements)
   })
 }
 
@@ -93,7 +102,7 @@ variable "device_login_enabled" {
 }
 
 variable "ephemeral_users_enabled" {
-  description = "Whether the API mounts the admin-only ephemeral e2e user routes, POST /api/auth/e2e/users and DELETE /api/auth/e2e/users/{user_id}, and the deploy role may sign the admin token that calls them with the identity signing key. The e2e suite then creates one throwaway user per tenant and deletes it at teardown. Staging only: production ignores it, so neither the flag nor the signing grant can reach production."
+  description = "Whether the API mounts the admin-only ephemeral e2e user routes, POST /api/auth/e2e/users, DELETE /api/auth/e2e/users/{user_id} and POST /api/auth/e2e/users/sweep, the API role may Scan the users table for the sweep, and the deploy role may sign the admin token that calls them with the identity signing key. The e2e suite then creates one throwaway user per tenant and deletes it at teardown. Staging only: production ignores it, so neither the flag, the Scan grant nor the signing grant can reach production."
   type        = bool
   default     = false
   nullable    = false
