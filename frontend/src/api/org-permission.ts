@@ -14,14 +14,14 @@ import { queryKeys } from './query-keys';
  *
  * @param org - The org id.
  * @param permission - The permission.
- * @returns True once the role is known to grant it.
+ * @returns Whether the role grants it, or undefined until the role is known.
  */
-export function useOrgPermission(org: string, permission: OrgPermission): boolean {
+export function useOrgPermission(org: string, permission: OrgPermission): boolean | undefined {
   const api = useFlagvaneApi();
   const orgs = usePolledQuery(
     async ({ signal }) => (await api.http.get(MY_ORGS_PATH, { signal })).data,
     { queryKey: queryKeys.myOrgs(), parse: parseOrgSummaries },
   );
   const summary = orgs.data?.find(({ orgId }) => orgId === org);
-  return summary !== undefined && canInOrg(summary, permission);
+  return summary === undefined ? undefined : canInOrg(summary, permission);
 }

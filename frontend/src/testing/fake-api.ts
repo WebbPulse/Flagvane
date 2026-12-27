@@ -79,7 +79,13 @@ function conflict(): ApiError {
   return new ApiError({
     status: 409,
     statusText: 'Conflict',
-    body: { detail: 'The version is stale.' },
+    body: {
+      success: false,
+      status: 409,
+      message: 'The resource changed since it was read; re-read it and retry.',
+      request_id: 'req-fake',
+      error_code: 'version_conflict',
+    },
     url: 'fake',
     method: 'PUT',
   });

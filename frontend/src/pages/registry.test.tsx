@@ -79,6 +79,7 @@ describe('the page registry', () => {
       '/orgs/:org/projects/:project',
       '/orgs/:org/projects/:project/flags/:flag',
       '/orgs/:org/projects/:project/flags/new',
+      '/orgs/:org/projects/:project/settings',
       '/register',
       '/verify-email',
     ]);

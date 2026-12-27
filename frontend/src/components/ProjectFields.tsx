@@ -22,6 +22,8 @@ export interface ProjectFieldProps {
   onChange: (value: string) => void;
   /** The form's field errors. */
   errors: FieldErrors;
+  /** Whether the value can be read but not changed. */
+  readOnly?: boolean;
 }
 
 /**
@@ -30,7 +32,7 @@ export interface ProjectFieldProps {
  * @param props - The value, the change handler and the form's errors.
  * @returns The input.
  */
-export function ProjectNameField({ value, onChange, errors }: ProjectFieldProps) {
+export function ProjectNameField({ value, onChange, errors, readOnly }: ProjectFieldProps) {
   return (
     <Field label="Name" required error={errors['name']}>
       {(control) => (
@@ -38,6 +40,7 @@ export function ProjectNameField({ value, onChange, errors }: ProjectFieldProps)
           {...control}
           name="name"
           maxLength={200}
+          readOnly={readOnly}
           value={value}
           onChange={(event) => {
             onChange(event.target.value);
@@ -54,7 +57,7 @@ export function ProjectNameField({ value, onChange, errors }: ProjectFieldProps)
  * @param props - The value, the change handler and the form's errors.
  * @returns The input.
  */
-export function ProjectDescriptionField({ value, onChange, errors }: ProjectFieldProps) {
+export function ProjectDescriptionField({ value, onChange, errors, readOnly }: ProjectFieldProps) {
   return (
     <Field label="Description" error={errors['description']}>
       {(control) => (
@@ -62,6 +65,7 @@ export function ProjectDescriptionField({ value, onChange, errors }: ProjectFiel
           {...control}
           name="description"
           maxLength={2000}
+          readOnly={readOnly}
           value={value}
           onChange={(event) => {
             onChange(event.target.value);

@@ -392,6 +392,15 @@
   color: var(--wp-color-muted-foreground);
 }
 
+.fv-conflict {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--wp-space-3);
+  max-width: var(--fv-form-max-width);
+  margin-bottom: var(--wp-space-6);
+}
+
 .fv-danger-zone {
   display: flex;
   flex-direction: column;

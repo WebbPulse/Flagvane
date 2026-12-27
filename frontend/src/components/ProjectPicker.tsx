@@ -98,7 +98,7 @@ export function ProjectPicker() {
           {
             value: 'archived',
             label: 'Archived',
-            content: <ArchivedProjects org={org} canRestore={canWrite} />,
+            content: <ArchivedProjects org={org} canRestore={canWrite === true} />,
           },
         ]}
       />

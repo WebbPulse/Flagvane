@@ -78,6 +78,17 @@ export function projectPath(org: string, project: string): string {
 }
 
 /**
+ * The path of a project's settings page.
+ *
+ * @param org - The org id.
+ * @param project - The project key.
+ * @returns The path.
+ */
+export function projectSettingsPath(org: string, project: string): string {
+  return `${projectPath(org, project)}/settings`;
+}
+
+/**
  * The path of the form creating a flag in a project.
  *
  * @param org - The org id.

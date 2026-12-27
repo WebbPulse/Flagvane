@@ -42,6 +42,14 @@ export const queryKeys = {
    */
   archivedProjects: (org: string): QueryKey => ['archived-projects', org],
   /**
+   * One project.
+   *
+   * @param org - The org id.
+   * @param project - The project key.
+   * @returns The key.
+   */
+  project: (org: string, project: string): QueryKey => ['project', org, project],
+  /**
    * A project's environments, the flag list's columns.
    *
    * @param org - The org id.
