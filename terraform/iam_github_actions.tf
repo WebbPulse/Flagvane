@@ -34,6 +34,14 @@ locals {
     },
   ] : []
 
+  mail_test_inbox_policy_statements = var.environment == "staging" ? [
+    {
+      sid       = "ReadStagingMailTestInbox"
+      actions   = ["sts:AssumeRole", "sts:TagSession"]
+      resources = ["arn:aws:iam::007773500034:role/webbpulse-mail-test-inbox-flagvane-staging"]
+    },
+  ] : []
+
   github_ci_subjects = flatten([
     for prefix in local.github_subject_prefixes : [
       "${prefix}:pull_request",
@@ -65,6 +73,7 @@ module "github_actions_role" {
   policy_statements = concat(
     local.e2e_user_seed_policy_statements,
     local.e2e_mint_policy_statements,
+    local.mail_test_inbox_policy_statements,
     flatten(module.staging_access_gate[*].ci_reader_policy_statements),
     module.api.e2e_reader_policy_statements,
   )
