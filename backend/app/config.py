@@ -15,6 +15,8 @@ class Settings(BaseServiceSettings):
         directory_table: Name of the DynamoDB org directory table: orgs, slugs and the
             user-to-org mirror, read by the service role only.
         sdk_keys_table: Name of the DynamoDB table holding SDK key hashes.
+        rate_limits_table: Name of the DynamoDB table the SDK routes' per-key and
+            failed-authentication counters live in.
         identity_enabled: Whether the API serves the console's sign-in under ``/api/auth``.
             Off until the identity tables, signing keys and ``IDENTITY_*`` variables exist.
         identity_device_grant_enabled: Whether ``flagvane login`` can sign a person in through the
@@ -42,6 +44,7 @@ class Settings(BaseServiceSettings):
     flags_table: str = Field(default="flagvane-local-flags")
     directory_table: str = Field(default="flagvane-local-directory")
     sdk_keys_table: str = Field(default="flagvane-local-sdk-keys")
+    rate_limits_table: str = Field(default="flagvane-local-rate-limits")
     identity_enabled: bool = Field(default=False)
     identity_device_grant_enabled: bool = Field(default=False)
     identity_table_prefix: str = Field(default="flagvane-local")
