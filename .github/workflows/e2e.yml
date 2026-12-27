@@ -66,6 +66,9 @@ jobs:
       gate-signing-key-ssm-parameter: /flagvane-staging/access-gate/signing-private-key
       gate-key-pair-id: K1OV9J7W2CMBD2
       gate-cookie-domain: staging.flagvane.dev
+      kms-key-id: alias/flagvane-staging-identity-signing
+      issuer: https://api.staging.flagvane.dev/api/auth
+      audience: flagvane-staging-api
       browser-channel: chromium
       page-budget-config: page-budget.json
       enforce-page-budget: false

@@ -7,6 +7,12 @@ locals {
 
   identity_device_audience = "${local.identity_issuer}/device"
 
+  ephemeral_users_enabled = var.ephemeral_users_enabled && !local.is_production
+
+  identity_ephemeral_environment = local.ephemeral_users_enabled ? {
+    IDENTITY_EPHEMERAL_USERS_ENABLED = "true"
+  } : {}
+
   identity_device_environment = var.device_login_enabled ? {
     IDENTITY_DEVICE_GRANT_ENABLED    = "true"
     IDENTITY_DEVICE_CLIENTS          = jsonencode({ "flagvane-cli" = "Flagvane CLI" })
@@ -41,6 +47,7 @@ locals {
       IDENTITY_COOKIE_SAMESITE = "none"
     },
     local.identity_device_environment,
+    local.identity_ephemeral_environment,
   )
 
   lambda_api_identity_policy_json = jsonencode({
@@ -83,6 +90,13 @@ variable "device_login_enabled" {
   description = "Whether `flagvane login` can sign a person in through the OAuth device grant, and the management API accepts the device tokens it issues. On in every environment."
   type        = bool
   default     = true
+}
+
+variable "ephemeral_users_enabled" {
+  description = "Whether the API mounts the admin-only ephemeral e2e user routes, POST /api/auth/e2e/users and DELETE /api/auth/e2e/users/{user_id}, and the deploy role may sign the admin token that calls them with the identity signing key. The e2e suite then creates one throwaway user per tenant and deletes it at teardown. Staging only: production ignores it, so neither the flag nor the signing grant can reach production."
+  type        = bool
+  default     = false
+  nullable    = false
 }
 
 module "identity" {
