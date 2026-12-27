@@ -25,9 +25,11 @@ from webbpulse.e2e.isolation import (
     Requester,
     Tenant,
     assert_isolated,
+    run_isolation,
 )
 from webbpulse.tenancy.core import OrgDirectory
 
+from e2e.isolation_cases import SeededOrg, build_cases, seed_org
 from tests.conftest import Tenancy
 
 pytest_plugins = ["webbpulse.e2e.isolation"]
@@ -185,3 +187,16 @@ def test_an_sdk_key_reaches_only_its_own_orgs_flags(
     assert not [marker for marker in foreign if marker in config.text]
     assert evaluation.status_code == HTTPStatus.NOT_FOUND, evaluation.text
     assert not [marker for marker in foreign - {owner["flag_key"]} if marker in evaluation.text]
+
+
+def test_the_staging_table_holds_in_process(isolation_tenants: tuple[Tenant, ...]) -> None:
+    """Every staging case, sent by each org at the other's seeded resources, is refused and leaks nothing.
+
+    Args:
+        isolation_tenants: Two provisioned orgs with their owners' clients.
+    """
+    seeded: dict[str, SeededOrg] = {
+        tenant.org.org_id: seed_org(tenant.requester, tenant.org.org_id) for tenant in isolation_tenants
+    }
+
+    assert_isolated(run_isolation(build_cases(lambda tenant: seeded[tenant.org.org_id]), isolation_tenants))
