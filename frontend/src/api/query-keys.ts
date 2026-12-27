@@ -21,6 +21,13 @@ export const queryKeys = {
    */
   members: (org: string): QueryKey => ['members', org],
   /**
+   * An org's pending invites.
+   *
+   * @param org - The org id.
+   * @returns The key.
+   */
+  invites: (org: string): QueryKey => ['invites', org],
+  /**
    * An org's projects.
    *
    * @param org - The org id.

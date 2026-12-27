@@ -71,6 +71,7 @@ describe('the page registry', () => {
   it('finds every page module under pages/', () => {
     expect(CONSOLE_PAGES.map(({ pattern }) => pattern).sort()).toEqual([
       '/',
+      '/invites',
       '/login',
       '/orgs/:org',
       '/orgs/:org/billing',

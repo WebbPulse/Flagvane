@@ -17,6 +17,9 @@ export const DEVICE_HAND_OFF_PATHS: readonly string[] = [DEVICE_APPROVAL_PATH];
 /** The registration page's path. */
 export const REGISTER_PATH = '/register';
 
+/** The path an invite email links to, with the invite's token in the fragment. */
+export const INVITES_PATH = '/invites';
+
 /** The query parameter the sign-in page reads to say an address was just verified. */
 export const VERIFIED_PARAM = 'verified';
 
