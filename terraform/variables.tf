@@ -128,17 +128,6 @@ variable "staging_access_users" {
   }
 }
 
-variable "email_from" {
-  description = "Sender address of the identity emails: verification, password reset and change notices. Flagvane has no sending domain yet, so it is verified in SES as a single address identity; SES mails a confirmation link to it on the first apply, and sending fails until that link is opened."
-  type        = string
-  nullable    = false
-
-  validation {
-    condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.email_from))
-    error_message = "email_from must be a single email address such as flagvane@webbpulse.com."
-  }
-}
-
 variable "ses_verified_recipients" {
   description = "Addresses verified as SES recipient identities, so the account can mail them while SES is still in the sandbox. Each receives a confirmation link on the first apply. Leave empty once the account has SES production access."
   type        = list(string)
