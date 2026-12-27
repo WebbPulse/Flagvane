@@ -17,7 +17,15 @@
 }
 
 .fv-brand {
-  font-size: var(--fv-font-size-lg);
+  display: flex;
+  font-size: var(--fv-font-size-brand);
+  font-weight: var(--fv-font-weight-brand);
+  text-transform: uppercase;
+}
+
+.fv-brand-mark {
+  width: var(--fv-brand-mark-size);
+  height: var(--fv-brand-mark-size);
 }
 
 .fv-brand-link {
@@ -60,8 +68,8 @@
 }
 
 .fv-nav a[aria-current='page'] {
-  background: var(--wp-color-primary-soft);
-  color: var(--wp-color-primary);
+  background: var(--wp-color-primary);
+  color: var(--wp-color-primary-foreground);
 }
 
 .fv-account {
@@ -164,13 +172,48 @@
   color: var(--wp-color-muted-foreground);
 }
 
+.wp-switch {
+  border-radius: var(--wp-radius-sm);
+  background: var(--fv-color-flag-off);
+  outline: var(--wp-border-width) solid var(--fv-color-flag-outline);
+}
+
+.wp-switch-thumb {
+  border-radius: var(--wp-radius-sm);
+  background: var(--fv-color-flag-outline);
+  box-shadow: none;
+}
+
+.wp-switch[data-state='checked'] {
+  background: var(--fv-color-flag-on);
+}
+
+.wp-switch[data-state='checked'] .wp-switch-thumb {
+  background: var(--fv-color-flag-on-foreground);
+}
+
+.fv-toggle--production .wp-switch {
+  outline-color: var(--fv-color-production);
+}
+
 .fv-toggle--production .wp-switch[data-state='checked'] {
   background: var(--fv-color-production);
 }
 
-.fv-toggle--production .wp-switch {
-  outline: var(--wp-border-width) solid var(--fv-color-production);
-  outline-offset: var(--wp-border-width);
+.fv-toggle--production .wp-switch[data-state='checked'] .wp-switch-thumb {
+  background: var(--fv-color-production-foreground);
+}
+
+.wp-switch:focus-visible {
+  outline: var(--wp-focus-ring-width) solid var(--wp-color-ring);
+  outline-offset: var(--wp-focus-ring-offset);
+}
+
+.wp-select-item-indicator,
+.wp-combobox-indicator,
+.wp-button--link,
+.wp-toast-action {
+  color: var(--fv-color-link);
 }
 
 .fv-main form {
@@ -256,6 +299,10 @@
     flex-wrap: wrap;
     gap: var(--wp-space-2);
     padding: var(--wp-space-2) var(--wp-space-4);
+  }
+
+  .fv-brand {
+    font-size: var(--wp-font-size-sm);
   }
 
   .fv-nav {
