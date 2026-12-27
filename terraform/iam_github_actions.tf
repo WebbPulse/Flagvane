@@ -45,7 +45,7 @@ locals {
 
 module "github_actions_role" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
-  version = "2.95.2"
+  version = "2.97.1"
 
   role_name        = "${local.prefix}-github-actions-deploy"
   role_description = "Deploys WebbPulse/Flagvane to ${var.environment}: uploads the API zip, publishes the function and moves its live alias, smokes it, and reads CodeArtifact for the build and the e2e suite."
@@ -77,7 +77,7 @@ resource "aws_iam_role_policy_attachment" "github_actions_lambda_api_deploy" {
 
 module "github_actions_ci_role" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
-  version = "2.95.2"
+  version = "2.97.1"
 
   role_name        = "${local.prefix}-github-actions-ci"
   role_description = "Read only CodeArtifact access for pull request CI in WebbPulse/Flagvane. Deploy permissions live on the separate github-actions-deploy role."

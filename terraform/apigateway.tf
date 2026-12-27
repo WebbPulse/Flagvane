@@ -43,7 +43,7 @@ locals {
 
 module "api" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/http-api"
-  version = "2.95.2"
+  version = "2.97.1"
 
   name        = "${local.prefix}-api"
   description = "Flagvane ${var.environment} API"

@@ -1,6 +1,6 @@
 module "tenant_foundation" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/tenant-foundation"
-  version = "2.95.2"
+  version = "2.97.1"
 
   product     = local.project
   environment = var.environment
