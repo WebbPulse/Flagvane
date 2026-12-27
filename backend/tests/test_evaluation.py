@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from collections import Counter
 from collections.abc import Callable
 from http import HTTPStatus
@@ -15,6 +16,7 @@ from pydantic import JsonValue, ValidationError
 from webbpulse.tenancy.core import Org, OrgContext, OrgId, new_org_id
 
 from app.evaluation import FlagEvaluator
+from app.matching import MATCH_BUDGET_SECONDS
 from app.models import EvaluationRequest, Flag, FlagEnvironment
 from app.snapshot import flag_config
 from app.store import NotFoundError
@@ -257,6 +259,30 @@ def test_a_prerequisite_cycle_is_an_error_result(seeded: Seeded, sdk: TestClient
     result = _evaluate(sdk, seeded.key(), "a", {"targetingKey": "u-1"})
 
     assert (result["reason"], result["error_code"]) == ("ERROR", "PREREQUISITE_CYCLE")
+
+
+def test_many_slow_rules_in_one_request_share_one_cpu_budget(seeded: Seeded, sdk: TestClient) -> None:
+    """Slow rules across a flag and its prerequisite cost one budget in total, then answer ``ERROR``."""
+    rules = [
+        {
+            "id": f"slow-{index}",
+            "clauses": [{"attribute": "name", "op": "matches", "values": ["(?:.+a|.+a|.+a)(?=b)"]}],
+            "variation": 0,
+        }
+        for index in range(100)
+    ]
+    seeded.flag("slow", {"fallthrough": {"variation": 0}, "rules": rules})
+    seeded.flag(
+        "checkout",
+        {"fallthrough": {"variation": 0}, "rules": rules, "prerequisites": [{"key": "slow", "variation": 0}]},
+    )
+    secret = seeded.key()
+    started = time.process_time()
+
+    result = _evaluate(sdk, secret, "checkout", {"targetingKey": "u-1", "attributes": {"name": "a" * 1024}})
+
+    assert (result["reason"], result["error_code"]) == ("ERROR", "MALFORMED_FLAG")
+    assert time.process_time() - started < 2 * MATCH_BUDGET_SECONDS
 
 
 def test_an_archived_prerequisite_is_unmet(seeded: Seeded, sdk: TestClient) -> None:

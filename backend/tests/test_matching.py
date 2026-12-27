@@ -199,6 +199,52 @@ def _spend_cpu(seconds: float) -> None:
         pass
 
 
+SLOW_PATTERN: Final = "(?:.+a|.+a|.+a)(?=b)"
+"""A supported pattern that takes tens of milliseconds to search 1 KiB for."""
+
+
+def _slow_flag(key: str, prerequisites: list[str]) -> dict[str, JsonValue]:
+    """Build a flag with twenty slow rules, none of which matches.
+
+    Args:
+        key: The flag's key.
+        prerequisites: The keys of the flags it requires.
+
+    Returns:
+        The flag config.
+    """
+    rules: list[JsonValue] = [
+        {
+            "id": f"rule-{index}",
+            "clauses": [{"attribute": "attr", "op": "matches", "values": [SLOW_PATTERN]}],
+            "variation": 1,
+        }
+        for index in range(20)
+    ]
+    required: list[JsonValue] = [{"key": required_key, "variation": 0} for required_key in prerequisites]
+    return {**_flag(SLOW_PATTERN), "key": key, "rules": rules, "prerequisites": required}
+
+
+def test_the_budget_caps_all_slow_rules_and_prerequisites_of_one_evaluation() -> None:
+    """Slow rules spread over a flag and its prerequisites share one budget and end in the documented error."""
+    names = [f"required-{index}" for index in range(10)]
+    flags = {name: _slow_flag(name, []) for name in names}
+    started = time.thread_time()
+    with match_budget(0.2):
+        result = evaluate(_slow_flag("flag", names), _context("a" * MAX_CONTEXT_STRING_BYTES), {}, flags)
+
+    assert (result.reason, result.error_code) == ("ERROR", "MALFORMED_FLAG")
+    assert 0.2 <= time.thread_time() - started < 0.4
+
+
+def test_compiling_patterns_spends_the_budget() -> None:
+    """A spent budget stops a ``matches`` clause from compiling, even if no attribute would be searched."""
+    with match_budget(0.02):
+        _spend_cpu(0.03)
+        with pytest.raises(EvaluationError):
+            bounded_build_predicate("matches", ["^user-[0-9]+$"], "MALFORMED_FLAG")
+
+
 def test_a_stalled_process_does_not_spend_the_budget() -> None:
     """A pause longer than the budget leaves a harmless search its full time."""
     predicate = bounded_build_predicate("matches", ["^user-[0-9]+$"], "MALFORMED_FLAG")

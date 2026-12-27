@@ -6,10 +6,10 @@ and polynomial time on adjacent ones such as ``a*a*a*$``, and either pins the sh
 This module swaps the engine's predicate builder for one that, for ``matches`` only, refuses every
 pattern the SDKs refuse, by the rule in `app.portable_regex`, and searches with the ``regex``
 package under one CPU time budget per evaluation. The rule bounds each search; the budget bounds
-their total, since one flag may hold thousands of patterns. It counts CPU time, so a
-stalled process does not spend it. A clause whose search overruns the budget fails with the clause's
-malformed code, so the evaluation answers ``ERROR`` with ``MALFORMED_FLAG`` instead of hanging. Every
-other operator is still the engine's own.
+the total of compiling and searching, across every rule and prerequisite, since one flag may hold
+thousands of patterns. It counts CPU time, so a stalled process does not spend it. A clause that
+overruns the budget fails with the clause's malformed code, so the evaluation answers ``ERROR``
+with ``MALFORMED_FLAG`` instead of hanging. Every other operator is still the engine's own.
 """
 
 from __future__ import annotations
@@ -28,13 +28,32 @@ from flagvane.evaluation.result import EvaluationError
 from app.portable_regex import portable_source
 
 MATCH_BUDGET_SECONDS: Final = 1.0
-"""The most CPU time all ``matches`` searches of one evaluation may take together."""
+"""The most CPU time the ``matches`` clauses of one evaluation may take together, in seconds."""
 
 _FLAGS: Final = regex.ASCII | regex.DOTALL
 
 _deadline: ContextVar[float | None] = ContextVar("matches_deadline", default=None)
 
 Predicate = Callable[[object], bool]
+
+
+def _remaining(code: ErrorCode) -> float:
+    """Read what is left of the evaluation's budget.
+
+    Args:
+        code: The error code when nothing is left.
+
+    Returns:
+        The CPU seconds left, or the whole budget outside `match_budget`.
+
+    Raises:
+        EvaluationError: Nothing is left.
+    """
+    deadline = _deadline.get()
+    remaining = MATCH_BUDGET_SECONDS if deadline is None else deadline - time.thread_time()
+    if remaining <= 0:
+        raise EvaluationError(code)
+    return remaining
 
 
 def _search(compiled: regex.Pattern[str], attribute: str, code: ErrorCode) -> bool:
@@ -51,10 +70,7 @@ def _search(compiled: regex.Pattern[str], attribute: str, code: ErrorCode) -> bo
     Raises:
         EvaluationError: The budget ran out before or during the search.
     """
-    deadline = _deadline.get()
-    remaining = MATCH_BUDGET_SECONDS if deadline is None else deadline - time.thread_time()
-    if remaining <= 0:
-        raise EvaluationError(code)
+    remaining = _remaining(code)
     try:
         return compiled.search(attribute, timeout=remaining) is not None
     except TimeoutError as error:
@@ -62,20 +78,22 @@ def _search(compiled: regex.Pattern[str], attribute: str, code: ErrorCode) -> bo
 
 
 def _bounded_matches(values: Sequence[object], code: ErrorCode) -> Predicate:
-    """Build a ``matches`` predicate whose searches run under the evaluation's budget.
+    """Build a ``matches`` predicate that compiles and searches under the evaluation's budget.
 
     Args:
-        values: The clause values, already accepted by the engine's own builder.
+        values: The clause values; the engine's own builder checks each one too.
         code: The error code for malformed values or an overrun budget.
 
     Returns:
         A predicate true when a string attribute contains a match for any pattern.
 
     Raises:
-        EvaluationError: A pattern is one the SDKs refuse.
+        EvaluationError: A pattern is one the SDKs refuse, or the budget ran out while compiling.
     """
     compiled: list[regex.Pattern[str]] = []
     for value in values:
+        _remaining(code)
+        build_predicate("matches", [value], code)
         source = portable_source(value) if isinstance(value, str) else None
         if source is None:
             raise EvaluationError(code)
@@ -86,7 +104,7 @@ def _bounded_matches(values: Sequence[object], code: ErrorCode) -> Predicate:
 
 
 def bounded_build_predicate(op: str, values: Sequence[object], code: ErrorCode) -> Predicate:
-    """Build an attribute predicate as the engine does, bounding ``matches`` searches.
+    """Build an attribute predicate as the engine does, bounding ``matches``.
 
     Args:
         op: The operator.
@@ -97,11 +115,10 @@ def bounded_build_predicate(op: str, values: Sequence[object], code: ErrorCode) 
         The engine's predicate, or for ``matches`` a bounded one with the same meaning.
 
     Raises:
-        EvaluationError: The operator or values are malformed.
+        EvaluationError: The operator or values are malformed, or the budget for ``matches`` ran out.
     """
-    predicate = build_predicate(op, values, code)
-    if op != "matches":
-        return predicate
+    if op != "matches" or not values:
+        return build_predicate(op, values, code)
     return _bounded_matches(values, code)
 
 
@@ -112,7 +129,7 @@ def install_bounded_matches() -> None:
 
 @contextmanager
 def match_budget(seconds: float = MATCH_BUDGET_SECONDS) -> Iterator[None]:
-    """Share one CPU time budget among all ``matches`` searches inside the block.
+    """Share one CPU time budget among all ``matches`` clauses built or searched inside the block.
 
     Args:
         seconds: The budget, in CPU seconds of the calling thread.

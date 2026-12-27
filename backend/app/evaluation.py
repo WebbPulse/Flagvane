@@ -5,8 +5,8 @@ prerequisites reach, as the snapshot schema's flag configs and hands them to
 ``flagvane.evaluation.evaluate``, the engine both SDKs run locally and the shared conformance
 fixtures pin. A server evaluation and a local SDK evaluation of the same config therefore
 agree on hashing, bucketing, rule semantics, reasons and error codes. The one exception is
-time: ``app.matching`` bounds the engine's ``matches`` searches, so a pattern that would
-backtrack for seconds evaluates as ``MALFORMED_FLAG`` instead.
+time: ``app.matching`` gives all ``matches`` clauses of one evaluation, prerequisites included,
+one CPU time budget, and an evaluation that overruns it is an ``ERROR`` with ``MALFORMED_FLAG``.
 """
 
 import asyncio
