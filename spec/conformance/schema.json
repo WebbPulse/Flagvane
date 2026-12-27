@@ -1,10 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Flagvane evaluation conformance fixtures",
-  "description": "A fixture file holds either evaluation cases or bucketing golden values. Every Flagvane evaluation engine must pass every file in this directory. The flag, context and segments inside a case are deliberately untyped: malformed input is part of the contract.",
+  "description": "A fixture file holds evaluation cases, bucketing golden values or `matches` pattern outcomes. Every Flagvane evaluation engine must pass every file in this directory. The flag, context and segments inside a case are deliberately untyped: malformed input is part of the contract.",
   "oneOf": [
     { "$ref": "#/$defs/caseFile" },
-    { "$ref": "#/$defs/bucketingFile" }
+    { "$ref": "#/$defs/bucketingFile" },
+    { "$ref": "#/$defs/patternsFile" }
   ],
   "$defs": {
     "caseFile": {
@@ -68,6 +69,32 @@
           ]
         },
         "prerequisite_key": { "type": ["string", "null"] }
+      }
+    },
+    "patternsFile": {
+      "type": "object",
+      "required": ["description", "patterns"],
+      "additionalProperties": false,
+      "properties": {
+        "$schema": { "type": "string" },
+        "description": { "type": "string" },
+        "patterns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["pattern", "subject", "outcome"],
+            "additionalProperties": false,
+            "properties": {
+              "pattern": { "type": "string", "description": "The value of a `matches` clause." },
+              "subject": { "type": "string", "description": "The attribute value the clause tests." },
+              "outcome": {
+                "enum": ["refused", "found", "absent"],
+                "description": "refused: the flag evaluates to ERROR with MALFORMED_FLAG. found or absent: the clause matches or does not."
+              }
+            }
+          }
+        }
       }
     },
     "bucketingFile": {

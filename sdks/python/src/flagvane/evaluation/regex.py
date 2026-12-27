@@ -11,24 +11,31 @@ quantifier (anything but ``?``, ``{0,1}`` or ``{1}``) on a group that already ho
 alternation, such as ``(a+)+``, ``(a|a)*`` or ``(a{1000}){1000}``. With no repeat nested in another, the
 product of nested repeat bounds never exceeds ``MAX_REPEAT``. A pattern longer than ``MAX_PATTERN_LENGTH``
 code points is refused too.
+
+Adjacent unbounded quantifiers (``*``, ``+`` or ``{n,}``) whose atoms can match a common character, such as
+``a*a*`` or ``\w*[a-z]+``, are refused because they backtrack in polynomial time. Two quantifiers are adjacent
+when everything between them can match the empty string, so ``a*b?a*``, ``a*\Ba*`` and ``(a*|b)a*`` are refused
+and ``a*b*``, ``[a-z]+-[a-z]+`` and ``.*foo.*`` are not.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Final
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 SYNTAX_CHARACTERS: Final = frozenset("^$\\.*+?()[]{}|/")
 MAX_REPEAT: Final = 1000
 MAX_PATTERN_LENGTH: Final = 1024
 
-_CLASS_SHORTHANDS: Final = frozenset("dDwW")
 _BOUNDARIES: Final = frozenset("bB")
 _CONTROL_ESCAPES: Final[dict[str, str]] = {"n": "\n", "r": "\r", "t": "\t", "f": "\f", "v": "\v"}
 _HEX_DIGITS: Final = frozenset("0123456789abcdefABCDEF")
 _DECIMAL_DIGITS: Final = frozenset("0123456789")
 _CLASS_DOUBLES: Final = frozenset("&~|-")
-_QUANTIFIERS: Final = frozenset("*+?")
+_SYMBOL_BOUNDS: Final[dict[str, tuple[int, int | None]]] = {"*": (0, None), "+": (1, None), "?": (0, 1)}
 _LOOKAHEADS: Final = frozenset("=!")
 _FIRST_SURROGATE: Final = 0xD800
 _LAST_SURROGATE: Final = 0xDFFF
@@ -36,6 +43,20 @@ _HEX_BASE: Final = 16
 _BYTE_ESCAPE_LENGTH: Final = 2
 _UNIT_ESCAPE_LENGTH: Final = 4
 _PYTHON_END: Final = "\\Z"
+_LAST_CODE_POINT: Final = 0x10FFFF
+
+_CharSet = tuple[tuple[int, int], ...]
+"""The characters an atom can match, as sorted, disjoint, inclusive code point ranges."""
+
+_NOTHING: Final[_CharSet] = ()
+_ANYTHING: Final[_CharSet] = ((0, _LAST_CODE_POINT),)
+_DIGITS: Final[_CharSet] = ((ord("0"), ord("9")),)
+_WORD: Final[_CharSet] = (
+    (ord("0"), ord("9")),
+    (ord("A"), ord("Z")),
+    (ord("_"), ord("_")),
+    (ord("a"), ord("z")),
+)
 
 
 class _RejectedError(Exception):
@@ -54,6 +75,77 @@ def _is_surrogate(code_point: int) -> bool:
     return _FIRST_SURROGATE <= code_point <= _LAST_SURROGATE
 
 
+def _single(code_point: int) -> _CharSet:
+    """Build the set holding one character.
+
+    Args:
+        code_point: The character's code point.
+
+    Returns:
+        The set.
+    """
+    return ((code_point, code_point),)
+
+
+def _union(ranges: Iterable[tuple[int, int]]) -> _CharSet:
+    """Merge ranges in any order, overlapping or not, into one set.
+
+    Args:
+        ranges: Inclusive code point ranges.
+
+    Returns:
+        The set of every character in any range.
+    """
+    merged: list[tuple[int, int]] = []
+    for low, high in sorted(ranges):
+        if merged and low <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], high))
+        else:
+            merged.append((low, high))
+    return tuple(merged)
+
+
+def _complement(chars: _CharSet) -> _CharSet:
+    """Build the set of every character outside a set.
+
+    Args:
+        chars: The set.
+
+    Returns:
+        Its complement.
+    """
+    gaps: list[tuple[int, int]] = []
+    start = 0
+    for low, high in chars:
+        if start < low:
+            gaps.append((start, low - 1))
+        start = high + 1
+    if start <= _LAST_CODE_POINT:
+        gaps.append((start, _LAST_CODE_POINT))
+    return tuple(gaps)
+
+
+def _overlap(left: _CharSet, right: _CharSet) -> bool:
+    """Report whether two sets share a character.
+
+    Args:
+        left: One set.
+        right: The other set.
+
+    Returns:
+        Whether any character is in both.
+    """
+    return any(low <= other_high and other_low <= high for low, high in left for other_low, other_high in right)
+
+
+_SHORTHANDS: Final[dict[str, _CharSet]] = {
+    "d": _DIGITS,
+    "D": _complement(_DIGITS),
+    "w": _WORD,
+    "W": _complement(_WORD),
+}
+
+
 @dataclass
 class _Group:
     """An open group while the tokenizer reads its contents.
@@ -62,14 +154,24 @@ class _Group:
         lookahead: Whether the group is a lookahead, which no quantifier may follow.
         complex: Whether the group holds a quantifier or an alternation, so repeating it can backtrack
             exponentially.
+        entry: The adjacent repeated characters where the group opened.
+        exits: The adjacent repeated characters at the end of each alternative read so far.
+        consumed: The characters the group's atoms can match.
     """
 
     lookahead: bool
+    entry: _CharSet
     complex: bool = False
+    exits: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
+    consumed: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
 
 
 class _Tokenizer:
-    """Reads a pattern token by token and emits the equivalent Python ``re`` source."""
+    """Reads a pattern token by token and emits the equivalent Python ``re`` source.
+
+    ``_adjacent`` holds the characters matched by every unbounded quantifier that can end at the current
+    position, with nothing but empty matches after it. ``_before_atom`` is its value before the last atom.
+    """
 
     def __init__(self, pattern: str) -> None:
         """Start reading a pattern.
@@ -82,6 +184,9 @@ class _Tokenizer:
         self._output: list[str] = []
         self._groups: list[_Group] = []
         self._complex_atom = False
+        self._adjacent: _CharSet = _NOTHING
+        self._before_atom: _CharSet = _NOTHING
+        self._atom: _CharSet = _NOTHING
 
     def _peek(self, offset: int = 0) -> str | None:
         """Look ahead without consuming.
@@ -162,19 +267,22 @@ class _Tokenizer:
             _RejectedError: The escape is outside the subset.
         """
         letter = self._take()
-        if letter in _CLASS_SHORTHANDS:
+        if letter in _SHORTHANDS:
+            self._consume(_SHORTHANDS[letter])
             return True
         if letter in _BOUNDARIES:
             return False
-        if self._character_escape(letter) is None:
+        code_point = self._character_escape(letter)
+        if code_point is None:
             raise _RejectedError
+        self._consume(_single(code_point))
         return True
 
-    def _class_atom(self) -> int | None:
+    def _class_atom(self) -> int | _CharSet:
         r"""Read one member of a character class.
 
         Returns:
-            The code point of a single character, or ``None`` for a shorthand such as ``\d``.
+            The code point of a single character, or the characters of a shorthand such as ``\d``.
 
         Raises:
             _RejectedError: The member is outside the subset.
@@ -182,8 +290,8 @@ class _Tokenizer:
         char = self._take()
         if char == "\\":
             letter = self._take()
-            if letter in _CLASS_SHORTHANDS:
-                return None
+            if letter in _SHORTHANDS:
+                return _SHORTHANDS[letter]
             if letter == "-":
                 return ord(letter)
             code_point = self._character_escape(letter)
@@ -200,10 +308,12 @@ class _Tokenizer:
         Raises:
             _RejectedError: The class is empty, unterminated or holds a construct outside the subset.
         """
-        if self._peek() == "^":
+        negated = self._peek() == "^"
+        if negated:
             self._take()
         if self._peek() == "]":
             raise _RejectedError
+        members: list[tuple[int, int]] = []
         first = True
         while self._peek() != "]":
             dash = self._peek() == "-"
@@ -214,11 +324,16 @@ class _Tokenizer:
             if self._peek() == "-" and self._peek(1) not in {"]", None}:
                 self._take()
                 high = self._class_atom()
-                if low is None or high is None or low > high:
+                if not isinstance(low, int) or not isinstance(high, int) or low > high:
                     raise _RejectedError
                 if self._peek() == "-" and self._peek(1) != "]":
                     raise _RejectedError
+                members.append((low, high))
+            else:
+                members.extend(_single(low) if isinstance(low, int) else low)
         self._take()
+        chars = _union(members)
+        self._consume(_complement(chars) if negated else chars)
 
     def _group_opening(self) -> bool:
         """Read what follows an opening parenthesis.
@@ -238,6 +353,47 @@ class _Tokenizer:
         if kind in _LOOKAHEADS:
             return True
         raise _RejectedError
+
+    def _consume(self, chars: _CharSet) -> None:
+        """Record an atom that matches one character, which ends any run of adjacent quantifiers.
+
+        Args:
+            chars: The characters the atom can match.
+        """
+        self._before_atom = self._adjacent
+        self._adjacent = _NOTHING
+        self._atom = chars
+        if self._groups:
+            self._groups[-1].consumed.extend(chars)
+
+    def _next_alternative(self) -> None:
+        """Start another alternative of the innermost open group, or of the whole pattern."""
+        if not self._groups:
+            self._adjacent = _NOTHING
+            return
+        group = self._groups[-1]
+        group.exits.extend(self._adjacent)
+        self._adjacent = group.entry
+
+    def _repeat_atom(self, low: int, high: int | None) -> None:
+        """Apply a quantifier to the last atom.
+
+        Args:
+            low: The fewest repeats.
+            high: The most repeats, or ``None`` when there is no limit.
+
+        Raises:
+            _RejectedError: The quantifier has no limit and follows an adjacent one that can match a common
+                character.
+        """
+        adjacent = list(self._adjacent)
+        if low == 0:
+            adjacent.extend(self._before_atom)
+        if high is None:
+            if _overlap(self._before_atom, self._atom):
+                raise _RejectedError
+            adjacent.extend(self._atom)
+        self._adjacent = _union(adjacent)
 
     def _mark_complex(self) -> None:
         """Record that the innermost open group holds a quantifier or an alternation."""
@@ -261,11 +417,11 @@ class _Tokenizer:
             raise _RejectedError
         return int(digits)
 
-    def _braces(self) -> int | None:
+    def _braces(self) -> tuple[int, int | None]:
         """Read a ``{n}``, ``{n,}`` or ``{n,m}`` quantifier, after its opening brace.
 
         Returns:
-            The upper bound, or ``None`` when the quantifier has none.
+            The lower bound, and the upper bound or ``None`` when the quantifier has none.
 
         Raises:
             _RejectedError: The quantifier is malformed, out of range or has its bounds reversed.
@@ -281,7 +437,7 @@ class _Tokenizer:
                     raise _RejectedError
         if self._take() != "}":
             raise _RejectedError
-        return high
+        return low, high
 
     def _quantifier(self, char: str) -> None:
         """Read the rest of a quantifier and its optional lazy marker.
@@ -290,12 +446,14 @@ class _Tokenizer:
             char: The quantifier's first character.
 
         Raises:
-            _RejectedError: A brace quantifier is malformed, or the quantifier repeats a group that holds a
-                quantifier or an alternation.
+            _RejectedError: A brace quantifier is malformed, the quantifier repeats a group that holds a
+                quantifier or an alternation, or it has no limit and follows an adjacent one that can match a
+                common character.
         """
-        high = self._braces() if char == "{" else None if char in "*+" else 1
+        low, high = self._braces() if char == "{" else _SYMBOL_BOUNDS[char]
         if self._complex_atom and (high is None or high > 1):
             raise _RejectedError
+        self._repeat_atom(low, high)
         if self._peek() == "?":
             self._take()
         self._mark_complex()
@@ -315,7 +473,15 @@ class _Tokenizer:
         if group.complex:
             self._mark_complex()
         self._complex_atom = group.complex
-        return not group.lookahead
+        self._before_atom = group.entry
+        if group.lookahead:
+            self._adjacent = group.entry
+            return False
+        self._adjacent = _union([*group.exits, *self._adjacent])
+        self._atom = _union(group.consumed)
+        if self._groups:
+            self._groups[-1].consumed.extend(self._atom)
+        return True
 
     def _token(self, char: str, *, quantifiable: bool) -> bool:
         """Read one token outside a character class, after its first character.
@@ -332,7 +498,7 @@ class _Tokenizer:
         """
         if char == ")":
             return self._close_group()
-        if char in _QUANTIFIERS or char == "{":
+        if char in _SYMBOL_BOUNDS or char == "{":
             if not quantifiable:
                 raise _RejectedError
             self._quantifier(char)
@@ -345,13 +511,17 @@ class _Tokenizer:
             self._character_class()
             return True
         if char == "(":
-            self._groups.append(_Group(lookahead=self._group_opening()))
+            self._groups.append(_Group(lookahead=self._group_opening(), entry=self._adjacent))
             return False
         if char in {"]", "}"}:
             raise _RejectedError
         if char == "|":
             self._mark_complex()
-        return char not in {"|", "^", "$"}
+            self._next_alternative()
+        matches_character = char not in {"|", "^", "$"}
+        if matches_character:
+            self._consume(_ANYTHING if char == "." else _single(ord(char)))
+        return matches_character
 
     def run(self) -> str:
         """Read the whole pattern.

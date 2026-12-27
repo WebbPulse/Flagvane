@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { evaluate } from './index.js';
 import { MAX_PATTERN_LENGTH, portableSource } from './regex.js';
 
 const ACCEPTED: readonly string[] = [
@@ -55,6 +56,15 @@ const CATASTROPHIC: readonly string[] = [
   '((a)+)+',
   '(?:(?:a|b)c)+',
   '(?=a)(a+)+',
+];
+
+const ADJACENT: readonly string[] = [
+  'a*a*$',
+  'a*a*a*(?=b)',
+  '\\w*\\w*\\w*[^\\w!]',
+  'a*b?a*',
+  '(a*|b)a*',
+  'a{1,}a{2,}',
 ];
 
 const REJECTED: readonly string[] = [
@@ -132,6 +142,33 @@ describe('portableSource', () => {
 
   it.each(CATASTROPHIC)('rejects %j, which can backtrack catastrophically', (pattern) => {
     expect(portableSource(pattern)).toBeNull();
+  });
+
+  it.each(ADJACENT)('rejects %j, whose adjacent quantifiers share a character', (pattern) => {
+    expect(portableSource(pattern)).toBeNull();
+  });
+
+  it('refuses a*a*a*(?=b) against 1 KiB in under 100 ms', () => {
+    const flag = {
+      key: 'flag',
+      on: true,
+      salt: 'salt',
+      variations: [false, true],
+      off_variation: 0,
+      fallthrough: { variation: 0 },
+      rules: [
+        {
+          id: 'rule',
+          clauses: [{ attribute: 'attr', op: 'matches', values: ['a*a*a*(?=b)'] }],
+          variation: 1,
+        },
+      ],
+    };
+    const attributes = { attr: 'a'.repeat(1024) };
+    const started = performance.now();
+    const result = evaluate(flag, { kind: 'user', targetingKey: 'user-1', attributes }, {}, {});
+    expect(performance.now() - started).toBeLessThan(100);
+    expect(result).toMatchObject({ reason: 'ERROR', error_code: 'MALFORMED_FLAG' });
   });
 
   it.each(['^(a+)+$', '(a|a)*$', '(a*)*$', '^(a+)?(a+)?$', '^(?:ab)+$'])(

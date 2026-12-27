@@ -36,11 +36,20 @@ interface DigestCase {
   readonly digest: string;
 }
 
+type PatternOutcome = 'refused' | 'found' | 'absent';
+
+interface PatternCase {
+  readonly pattern: string;
+  readonly subject: string;
+  readonly outcome: PatternOutcome;
+}
+
 interface FixtureFile {
   readonly stem: string;
   readonly cases: readonly Case[];
   readonly buckets: readonly BucketCase[];
   readonly digests: readonly DigestCase[];
+  readonly patterns: readonly PatternCase[];
 }
 
 /**
@@ -141,6 +150,27 @@ function toDigestCase(value: unknown): DigestCase {
 }
 
 /**
+ * Narrows one `matches` pattern outcome.
+ *
+ * @param value - The raw pattern outcome.
+ * @returns The pattern outcome.
+ * @throws Error when a field has the wrong type.
+ */
+function toPatternCase(value: unknown): PatternCase {
+  if (
+    isRecord(value) &&
+    typeof value['pattern'] === 'string' &&
+    typeof value['subject'] === 'string' &&
+    (value['outcome'] === 'refused' ||
+      value['outcome'] === 'found' ||
+      value['outcome'] === 'absent')
+  ) {
+    return { pattern: value['pattern'], subject: value['subject'], outcome: value['outcome'] };
+  }
+  throw new Error(`Malformed pattern fixture: ${JSON.stringify(value)}`);
+}
+
+/**
  * Loads every fixture file except the schema.
  *
  * @returns The fixture files in name order.
@@ -160,6 +190,7 @@ function loadFixtures(): FixtureFile[] {
         cases: listField(data, 'cases').map(toCase),
         buckets: listField(data, 'buckets').map(toBucketCase),
         digests: listField(data, 'digests').map(toDigestCase),
+        patterns: listField(data, 'patterns').map(toPatternCase),
       };
     });
 }
@@ -167,13 +198,21 @@ function loadFixtures(): FixtureFile[] {
 const FILES = loadFixtures();
 const BUCKETS = FILES.flatMap((file) => file.buckets);
 const DIGESTS = FILES.flatMap((file) => file.digests);
+const PATTERNS = FILES.flatMap((file) => file.patterns);
+const PATTERN_RESULTS: Readonly<Record<PatternOutcome, Readonly<Record<string, unknown>>>> = {
+  refused: { value: null, reason: 'ERROR', error_code: 'MALFORMED_FLAG' },
+  found: { value: true, reason: 'TARGETING_MATCH', error_code: null },
+  absent: { value: false, reason: 'DEFAULT', error_code: null },
+};
 
 describe('conformance fixtures', () => {
   it('are present, non-empty and uniquely named per file', () => {
     expect(FILES.length).toBeGreaterThan(0);
     for (const file of FILES) {
       const names = file.cases.map((entry) => entry.name);
-      expect(names.length + file.buckets.length, file.stem).toBeGreaterThan(0);
+      expect(names.length + file.buckets.length + file.patterns.length, file.stem).toBeGreaterThan(
+        0,
+      );
       expect(new Set(names).size, file.stem).toBe(names.length);
     }
     expect(BUCKETS.length).toBeGreaterThanOrEqual(50);
@@ -200,5 +239,33 @@ describe('value digest golden values', () => {
 
   it.each(DIGESTS)('$salt.$value', (entry) => {
     expect(valueDigest(entry.salt, entry.value)).toBe(entry.digest);
+  });
+});
+
+describe('matches pattern outcomes', () => {
+  it('cover refused and working patterns', () => {
+    expect(new Set(PATTERNS.map((entry) => entry.outcome))).toEqual(
+      new Set(Object.keys(PATTERN_RESULTS)),
+    );
+  });
+
+  it.each(PATTERNS)('$pattern is $outcome', ({ pattern, subject, outcome }) => {
+    const flag = {
+      key: 'flag',
+      on: true,
+      salt: 'salt',
+      variations: [false, true],
+      off_variation: 0,
+      fallthrough: { variation: 0 },
+      rules: [
+        {
+          id: 'rule',
+          clauses: [{ attribute: 'attr', op: 'matches', values: [pattern] }],
+          variation: 1,
+        },
+      ],
+    };
+    const context = { kind: 'user', targetingKey: 'user-1', attributes: { attr: subject } };
+    expect(evaluate(flag, context, {}, {})).toMatchObject(PATTERN_RESULTS[outcome]);
   });
 });

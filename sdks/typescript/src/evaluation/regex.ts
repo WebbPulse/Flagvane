@@ -14,6 +14,11 @@
  * nested in another, the product of nested repeat bounds never exceeds {@link MAX_REPEAT}. A
  * pattern longer than {@link MAX_PATTERN_LENGTH} code points is refused too.
  *
+ * Adjacent unbounded quantifiers (`*`, `+` or `{n,}`) whose atoms can match a common character, such
+ * as `a*a*` or `\w*[a-z]+`, are refused because they backtrack in polynomial time. Two quantifiers
+ * are adjacent when everything between them can match the empty string, so `a*b?a*`, `a*\Ba*` and
+ * `(a*|b)a*` are refused and `a*b*`, `[a-z]+-[a-z]+` and `.*foo.*` are not.
+ *
  * @packageDocumentation
  */
 
@@ -26,7 +31,6 @@ export const MAX_REPEAT = 1000;
 /** The most code points a pattern may hold. */
 export const MAX_PATTERN_LENGTH = 1024;
 
-const CLASS_SHORTHANDS: ReadonlySet<string> = new Set('dDwW');
 const BOUNDARIES: ReadonlySet<string> = new Set('bB');
 const CONTROL_ESCAPES: ReadonlyMap<string, string> = new Map([
   ['n', '\n'],
@@ -38,13 +42,42 @@ const CONTROL_ESCAPES: ReadonlyMap<string, string> = new Map([
 const HEX_DIGITS = /^[0-9a-fA-F]+$/;
 const DECIMAL_DIGITS: ReadonlySet<string> = new Set('0123456789');
 const CLASS_DOUBLES: ReadonlySet<string> = new Set('&~|-');
-const QUANTIFIERS: ReadonlySet<string> = new Set('*+?');
+const SYMBOL_BOUNDS: ReadonlyMap<string, Bounds> = new Map([
+  ['*', [0, Infinity]],
+  ['+', [1, Infinity]],
+  ['?', [0, 1]],
+]);
 const LOOKAHEADS: ReadonlySet<string> = new Set('=!');
 const FIRST_SURROGATE = 0xd800;
 const LAST_SURROGATE = 0xdfff;
 const HEX_BASE = 16;
 const BYTE_ESCAPE_LENGTH = 2;
 const UNIT_ESCAPE_LENGTH = 4;
+const LAST_CODE_POINT = 0x10ffff;
+
+/** The fewest and most repeats of a quantifier, the most being `Infinity` when it has no limit. */
+type Bounds = readonly [low: number, high: number];
+
+/** An inclusive range of code points. */
+type CharRange = readonly [low: number, high: number];
+
+/** The characters an atom can match, as sorted, disjoint ranges. */
+type CharSet = readonly CharRange[];
+
+const ANYTHING: CharSet = [[0, LAST_CODE_POINT]];
+const DIGITS: CharSet = [[0x30, 0x39]];
+const WORD: CharSet = [
+  [0x30, 0x39],
+  [0x41, 0x5a],
+  [0x5f, 0x5f],
+  [0x61, 0x7a],
+];
+const SHORTHANDS: ReadonlyMap<string, CharSet> = new Map([
+  ['d', DIGITS],
+  ['D', complement(DIGITS)],
+  ['w', WORD],
+  ['W', complement(WORD)],
+]);
 
 /**
  * Thrown inside the tokenizer when the pattern leaves the portable subset.
@@ -72,6 +105,69 @@ function codePoint(char: string): number {
 }
 
 /**
+ * Builds the set holding one character.
+ *
+ * @param value - The character's code point.
+ * @returns The set.
+ */
+function single(value: number): CharSet {
+  return [[value, value]];
+}
+
+/**
+ * Merges ranges in any order, overlapping or not, into one set.
+ *
+ * @param ranges - Inclusive code point ranges.
+ * @returns The set of every character in any range.
+ */
+function union(ranges: readonly CharRange[]): CharSet {
+  const merged: CharRange[] = [];
+  for (const [low, high] of [...ranges].sort((left, right) => left[0] - right[0])) {
+    const last = merged.at(-1);
+    if (last !== undefined && low <= last[1] + 1) {
+      merged[merged.length - 1] = [last[0], Math.max(last[1], high)];
+    } else {
+      merged.push([low, high]);
+    }
+  }
+  return merged;
+}
+
+/**
+ * Builds the set of every character outside a set.
+ *
+ * @param chars - The set.
+ * @returns Its complement.
+ */
+function complement(chars: CharSet): CharSet {
+  const gaps: CharRange[] = [];
+  let start = 0;
+  for (const [low, high] of chars) {
+    if (start < low) {
+      gaps.push([start, low - 1]);
+    }
+    start = high + 1;
+  }
+  if (start <= LAST_CODE_POINT) {
+    gaps.push([start, LAST_CODE_POINT]);
+  }
+  return gaps;
+}
+
+/**
+ * Reports whether two sets share a character.
+ *
+ * @param left - One set.
+ * @param right - The other set.
+ * @returns Whether any character is in both.
+ */
+function overlap(left: CharSet, right: CharSet): boolean {
+  return left.some(([low, high]) =>
+    right.some(([otherLow, otherHigh]) => low <= otherHigh && otherLow <= high),
+  );
+}
+
+/**
  * An open group while the tokenizer reads its contents.
  */
 interface Group {
@@ -79,16 +175,28 @@ interface Group {
   readonly lookahead: boolean;
   /** Whether the group holds a quantifier or an alternation, so repeating it can backtrack exponentially. */
   complex: boolean;
+  /** The adjacent repeated characters where the group opened. */
+  readonly entry: CharSet;
+  /** The adjacent repeated characters at the end of each alternative read so far. */
+  readonly exits: CharRange[];
+  /** The characters the group's atoms can match. */
+  readonly consumed: CharRange[];
 }
 
 /**
  * Reads a pattern token by token, code point by code point.
+ *
+ * `adjacent` holds the characters matched by every unbounded quantifier that can end at the current
+ * position, with nothing but empty matches after it. `beforeAtom` is its value before the last atom.
  */
 class Tokenizer {
   private readonly chars: readonly string[];
   private position = 0;
   private readonly groups: Group[] = [];
   private complexAtom = false;
+  private adjacent: CharSet = [];
+  private beforeAtom: CharSet = [];
+  private atom: CharSet = [];
 
   /**
    * Starts reading a pattern.
@@ -178,30 +286,35 @@ class Tokenizer {
    */
   private escape(): boolean {
     const letter = this.take();
-    if (CLASS_SHORTHANDS.has(letter)) {
+    const shorthand = SHORTHANDS.get(letter);
+    if (shorthand !== undefined) {
+      this.consume(shorthand);
       return true;
     }
     if (BOUNDARIES.has(letter)) {
       return false;
     }
-    if (this.characterEscape(letter) === null) {
+    const value = this.characterEscape(letter);
+    if (value === null) {
       throw new RejectedError();
     }
+    this.consume(single(value));
     return true;
   }
 
   /**
    * Reads one member of a character class.
    *
-   * @returns The code point of a single character, or `null` for a shorthand such as `\d`.
+   * @returns The code point of a single character, or the characters of a shorthand such as `\d`.
    * @throws {@link RejectedError} The member is outside the subset.
    */
-  private classAtom(): number | null {
+  private classAtom(): number | CharSet {
     const char = this.take();
     if (char === '\\') {
       const letter = this.take();
-      if (CLASS_SHORTHANDS.has(letter)) {
-        return null;
+      const shorthand = SHORTHANDS.get(letter);
+      if (shorthand !== undefined) {
+        return shorthand;
       }
       if (letter === '-') {
         return codePoint(letter);
@@ -225,12 +338,14 @@ class Tokenizer {
    * the subset.
    */
   private characterClass(): void {
-    if (this.peek() === '^') {
+    const negated = this.peek() === '^';
+    if (negated) {
       this.take();
     }
     if (this.peek() === ']') {
       throw new RejectedError();
     }
+    const members: CharRange[] = [];
     let first = true;
     while (this.peek() !== ']') {
       const dash = this.peek() === '-';
@@ -243,15 +358,20 @@ class Tokenizer {
       if (this.peek() === '-' && after !== ']' && after !== undefined) {
         this.take();
         const high = this.classAtom();
-        if (low === null || high === null || low > high) {
+        if (typeof low !== 'number' || typeof high !== 'number' || low > high) {
           throw new RejectedError();
         }
         if (this.peek() === '-' && this.peek(1) !== ']') {
           throw new RejectedError();
         }
+        members.push([low, high]);
+      } else {
+        members.push(...(typeof low === 'number' ? single(low) : low));
       }
     }
     this.take();
+    const chars = union(members);
+    this.consume(negated ? complement(chars) : chars);
   }
 
   /**
@@ -274,6 +394,48 @@ class Tokenizer {
       return true;
     }
     throw new RejectedError();
+  }
+
+  /**
+   * Records an atom that matches one character, which ends any run of adjacent quantifiers.
+   *
+   * @param chars - The characters the atom can match.
+   */
+  private consume(chars: CharSet): void {
+    this.beforeAtom = this.adjacent;
+    this.adjacent = [];
+    this.atom = chars;
+    this.groups.at(-1)?.consumed.push(...chars);
+  }
+
+  /**
+   * Starts another alternative of the innermost open group, or of the whole pattern.
+   */
+  private nextAlternative(): void {
+    const innermost = this.groups.at(-1);
+    innermost?.exits.push(...this.adjacent);
+    this.adjacent = innermost?.entry ?? [];
+  }
+
+  /**
+   * Applies a quantifier to the last atom.
+   *
+   * @param bounds - The fewest and most repeats.
+   * @throws {@link RejectedError} The quantifier has no limit and follows an adjacent one that can
+   * match a common character.
+   */
+  private repeatAtom([low, high]: Bounds): void {
+    const adjacent = [...this.adjacent];
+    if (low === 0) {
+      adjacent.push(...this.beforeAtom);
+    }
+    if (high === Infinity) {
+      if (overlap(this.beforeAtom, this.atom)) {
+        throw new RejectedError();
+      }
+      adjacent.push(...this.atom);
+    }
+    this.adjacent = union(adjacent);
   }
 
   /**
@@ -311,16 +473,16 @@ class Tokenizer {
   /**
    * Reads a `{n}`, `{n,}` or `{n,m}` quantifier, after its opening brace.
    *
-   * @returns The upper bound, or `null` when the quantifier has none.
+   * @returns The fewest and most repeats.
    * @throws {@link RejectedError} The quantifier is malformed, out of range or has its bounds
    * reversed.
    */
-  private braces(): number | null {
+  private braces(): Bounds {
     const low = this.repeatBound();
-    let high: number | null = low;
+    let high = low;
     if (this.peek() === ',') {
       this.take();
-      high = null;
+      high = Infinity;
       if (this.peek() !== '}') {
         high = this.repeatBound();
         if (high < low) {
@@ -331,26 +493,23 @@ class Tokenizer {
     if (this.take() !== '}') {
       throw new RejectedError();
     }
-    return high;
+    return [low, high];
   }
 
   /**
    * Reads the rest of a quantifier and its optional lazy marker.
    *
    * @param char - The quantifier's first character.
-   * @throws {@link RejectedError} A brace quantifier is malformed, or the quantifier repeats a
-   * group that holds a quantifier or an alternation.
+   * @throws {@link RejectedError} A brace quantifier is malformed, the quantifier repeats a group
+   * that holds a quantifier or an alternation, or it has no limit and follows an adjacent one that
+   * can match a common character.
    */
   private quantifier(char: string): void {
-    let high: number | null = 1;
-    if (char === '{') {
-      high = this.braces();
-    } else if (char === '*' || char === '+') {
-      high = null;
-    }
-    if (this.complexAtom && (high === null || high > 1)) {
+    const bounds = SYMBOL_BOUNDS.get(char) ?? this.braces();
+    if (this.complexAtom && bounds[1] > 1) {
       throw new RejectedError();
     }
+    this.repeatAtom(bounds);
     if (this.peek() === '?') {
       this.take();
     }
@@ -372,7 +531,15 @@ class Tokenizer {
       this.markComplex();
     }
     this.complexAtom = group.complex;
-    return !group.lookahead;
+    this.beforeAtom = group.entry;
+    if (group.lookahead) {
+      this.adjacent = group.entry;
+      return false;
+    }
+    this.adjacent = union([...group.exits, ...this.adjacent]);
+    this.atom = union(group.consumed);
+    this.groups.at(-1)?.consumed.push(...this.atom);
+    return true;
   }
 
   /**
@@ -387,7 +554,7 @@ class Tokenizer {
     if (char === ')') {
       return this.closeGroup();
     }
-    if (QUANTIFIERS.has(char) || char === '{') {
+    if (SYMBOL_BOUNDS.has(char) || char === '{') {
       if (!quantifiable) {
         throw new RejectedError();
       }
@@ -404,7 +571,13 @@ class Tokenizer {
       return true;
     }
     if (char === '(') {
-      this.groups.push({ lookahead: this.groupOpening(), complex: false });
+      this.groups.push({
+        lookahead: this.groupOpening(),
+        complex: false,
+        entry: this.adjacent,
+        exits: [],
+        consumed: [],
+      });
       return false;
     }
     if (char === ']' || char === '}') {
@@ -412,8 +585,13 @@ class Tokenizer {
     }
     if (char === '|') {
       this.markComplex();
+      this.nextAlternative();
     }
-    return char !== '|' && char !== '^' && char !== '$';
+    const matchesCharacter = char !== '|' && char !== '^' && char !== '$';
+    if (matchesCharacter) {
+      this.consume(char === '.' ? ANYTHING : single(codePoint(char)));
+    }
+    return matchesCharacter;
   }
 
   /**

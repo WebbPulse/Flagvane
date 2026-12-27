@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, TypedDict
+from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
 import pytest
 
@@ -54,13 +54,22 @@ class DigestCase(TypedDict):
     digest: str
 
 
+class PatternCase(TypedDict):
+    """One ``matches`` pattern and what every engine does with it."""
+
+    pattern: str
+    subject: str
+    outcome: Literal["refused", "found", "absent"]
+
+
 class FixtureFile(TypedDict, total=False):
-    """A fixture file: either evaluation cases or bucketing golden values."""
+    """A fixture file: evaluation cases, bucketing golden values or ``matches`` pattern outcomes."""
 
     description: str
     cases: list[Case]
     buckets: list[BucketCase]
     digests: list[DigestCase]
+    patterns: list[PatternCase]
 
 
 def _load() -> dict[str, FixtureFile]:
@@ -92,6 +101,17 @@ DIGESTS: Final = [
     for entry in data.get("digests", [])
 ]
 
+PATTERNS: Final = [
+    pytest.param(entry, id=f"{entry['pattern']} {entry['outcome']}")
+    for data in FILES.values()
+    for entry in data.get("patterns", [])
+]
+PATTERN_RESULTS: Final[dict[str, tuple[JSONValue, str, str | None]]] = {
+    "refused": (None, "ERROR", "MALFORMED_FLAG"),
+    "found": (True, "TARGETING_MATCH", None),
+    "absent": (False, "DEFAULT", None),
+}
+
 
 def _canonical(value: object) -> str:
     """Serialize a value so that booleans and numbers never compare equal.
@@ -110,7 +130,7 @@ def test_fixtures_are_present() -> None:
     assert FILES
     for stem, data in FILES.items():
         names = [case["name"] for case in data.get("cases", [])]
-        assert names or data.get("buckets"), stem
+        assert names or data.get("buckets") or data.get("patterns"), stem
         assert len(names) == len(set(names)), stem
     assert len(BUCKETS) >= 50
 
@@ -143,3 +163,35 @@ def test_digest_golden_values_are_present() -> None:
 def test_value_digests_match_golden_values(entry: DigestCase) -> None:
     """The engine digests a value exactly as the service does when it renders a client snapshot."""
     assert value_digest(entry["salt"], entry["value"]) == entry["digest"]
+
+
+def test_pattern_outcomes_are_present() -> None:
+    """The shared fixtures pin both refused and working ``matches`` patterns."""
+    outcomes = {entry["outcome"] for data in FILES.values() for entry in data.get("patterns", [])}
+    assert outcomes == set(PATTERN_RESULTS)
+
+
+@pytest.mark.parametrize("entry", PATTERNS)
+def test_matches_patterns_have_the_shared_outcome(entry: PatternCase) -> None:
+    """The engine refuses, finds or misses a pattern exactly as the fixture says."""
+    result = evaluate(
+        {
+            "key": "flag",
+            "on": True,
+            "salt": "salt",
+            "variations": [False, True],
+            "off_variation": 0,
+            "fallthrough": {"variation": 0},
+            "rules": [
+                {
+                    "id": "rule",
+                    "clauses": [{"attribute": "attr", "op": "matches", "values": [entry["pattern"]]}],
+                    "variation": 1,
+                }
+            ],
+        },
+        {"kind": "user", "targetingKey": "user-1", "attributes": {"attr": entry["subject"]}},
+        {},
+        {},
+    )
+    assert (result.value, result.reason, result.error_code) == PATTERN_RESULTS[entry["outcome"]]

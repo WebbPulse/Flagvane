@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
+from flagvane.evaluation import evaluate
 from flagvane.evaluation.regex import MAX_PATTERN_LENGTH, portable_source
+
+if TYPE_CHECKING:
+    from flagvane.evaluation import JSONValue
 
 ACCEPTED: Final = [
     "",
@@ -59,6 +63,15 @@ CATASTROPHIC: Final = [
     "((a)+)+",
     "(?:(?:a|b)c)+",
     "(?=a)(a+)+",
+]
+
+ADJACENT: Final = [
+    "a*a*$",
+    "a*a*a*(?=b)",
+    r"\w*\w*\w*[^\w!]",
+    "a*b?a*",
+    "(a*|b)a*",
+    "a{1,}a{2,}",
 ]
 
 REJECTED: Final = [
@@ -182,6 +195,39 @@ def test_rejects_patterns_that_backtrack_catastrophically(pattern: str) -> None:
         pattern: A pattern that a backtracking engine can run in exponential time.
     """
     assert portable_source(pattern) is None
+
+
+@pytest.mark.parametrize("pattern", ADJACENT)
+def test_rejects_adjacent_quantifiers_that_share_a_character(pattern: str) -> None:
+    """Reject adjacent unbounded quantifiers whose atoms can match a common character.
+
+    Args:
+        pattern: A pattern that a backtracking engine can run in polynomial time.
+    """
+    assert portable_source(pattern) is None
+
+
+def test_evaluating_a_polynomial_pattern_on_1_kib_is_refused_quickly() -> None:
+    """Answer a flag error, without searching, for ``a*a*a*(?=b)`` against 1 KiB in under 100 ms."""
+    flag: JSONValue = {
+        "key": "flag",
+        "on": True,
+        "salt": "salt",
+        "variations": [False, True],
+        "off_variation": 0,
+        "fallthrough": {"variation": 0},
+        "rules": [
+            {
+                "id": "rule",
+                "clauses": [{"attribute": "attr", "op": "matches", "values": ["a*a*a*(?=b)"]}],
+                "variation": 1,
+            }
+        ],
+    }
+    started = time.perf_counter()
+    result = evaluate(flag, {"kind": "user", "targetingKey": "user-1", "attributes": {"attr": "a" * 1024}}, {}, {})
+    assert time.perf_counter() - started < 0.1
+    assert (result.reason, result.error_code) == ("ERROR", "MALFORMED_FLAG")
 
 
 @pytest.mark.parametrize("pattern", ["^(a+)+$", "(a|a)*$", "(a*)*$", "^(a+)?(a+)?$", "^(?:ab)+$"])
