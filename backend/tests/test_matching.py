@@ -1,6 +1,8 @@
 """The API's bounded ``matches`` evaluation, save-time pattern limits and context string cap."""
 
+import json
 import time
+from pathlib import Path
 from typing import Final
 
 import pytest
@@ -8,17 +10,21 @@ from flagvane.evaluation import evaluate
 from flagvane.evaluation.result import EvaluationError
 from pydantic import JsonValue, ValidationError
 
-from app.matching import (
-    MAX_PATTERN_LENGTH,
-    bounded_build_predicate,
-    install_bounded_matches,
-    is_bounded_pattern,
-    match_budget,
-)
+from app.matching import bounded_build_predicate, install_bounded_matches, match_budget
 from app.models import MAX_CONTEXT_STRING_BYTES, Clause, EvaluationRequest
+from app.portable_regex import MAX_PATTERN_LENGTH
+
+ROOT: Final = Path(__file__).resolve().parents[2]
+SDK_RULE: Final = ROOT / "sdks" / "python" / "src" / "flagvane" / "evaluation" / "regex.py"
+API_RULE: Final = ROOT / "backend" / "app" / "portable_regex.py"
+SHARED_PATTERNS: Final = json.loads((ROOT / "spec" / "conformance" / "matches.json").read_text())["patterns"]
 
 CATASTROPHIC: Final = ["^(a+)+$", "(a|a)*$", "(a*)*$", "(a{1000}){1000}", "(?:a|b)+", "((a+)?)*", "(a?){2,3}"]
 BOUNDED: Final = [
+    ".*foo.*",
+    "^.*foo.*$",
+    "^.*@.*$",
+    r"^[^@]+@[^@]+\.[^@]+$",
     "^user-[0-9]+$",
     "(a+)?",
     "(a|b)?",
@@ -77,45 +83,68 @@ def _bounded() -> None:
     install_bounded_matches()
 
 
-@pytest.mark.parametrize("pattern", CATASTROPHIC)
-def test_nested_repetition_is_not_bounded(pattern: str) -> None:
-    """A repeating quantifier on a group holding a quantifier or an alternation is refused.
+def _save(pattern: JsonValue) -> Clause:
+    """Validate a ``matches`` clause as saving a flag does.
 
     Args:
-        pattern: A pattern that backtracks exponentially.
+        pattern: The clause's only operand.
+
+    Returns:
+        The validated clause.
     """
-    assert not is_bounded_pattern(pattern)
+    return Clause.model_validate({"attribute": "attr", "op": "matches", "values": [pattern]})
+
+
+def test_the_api_and_the_python_sdk_hold_the_same_rule() -> None:
+    """The API's copy of the pattern rule is byte for byte the Python SDK's."""
+    assert API_RULE.read_bytes() == SDK_RULE.read_bytes(), f"copy {SDK_RULE} over {API_RULE}"
+
+
+@pytest.mark.parametrize("entry", SHARED_PATTERNS)
+def test_a_pattern_saves_exactly_when_the_sdks_run_it(entry: dict[str, str]) -> None:
+    """Saving accepts and refuses each shared conformance pattern as every SDK does.
+
+    Args:
+        entry: A pattern with the outcome all SDKs share.
+    """
+    if entry["outcome"] == "refused":
+        with pytest.raises(ValidationError):
+            _save(entry["pattern"])
+    else:
+        assert _save(entry["pattern"]).values == [entry["pattern"]]
 
 
 @pytest.mark.parametrize("pattern", BOUNDED)
-def test_patterns_without_nested_repetition_are_bounded(pattern: str) -> None:
-    """A portable pattern with no nested repetition is accepted.
+def test_an_ordinary_pattern_saves_as_written(pattern: str) -> None:
+    """A pattern the SDKs run is stored unchanged.
 
     Args:
-        pattern: A portable pattern.
+        pattern: A supported pattern.
     """
-    assert is_bounded_pattern(pattern)
+    assert _save(pattern).values == [pattern]
 
 
-@pytest.mark.parametrize("pattern", ["x" * (MAX_PATTERN_LENGTH + 1), "(?i)a", "("])
-def test_long_or_non_portable_patterns_are_not_bounded(pattern: str) -> None:
-    """A pattern over the length cap or outside the portable dialect is refused.
+@pytest.mark.parametrize(
+    "pattern", [*CATASTROPHIC, "x" * (MAX_PATTERN_LENGTH + 1), "(?i)a", "(", r"a\s", "foo.*bar.*baz", 7]
+)
+def test_an_unsupported_pattern_is_refused_at_save_with_what_to_write(pattern: JsonValue) -> None:
+    """Saving a pattern the SDKs refuse fails, naming the operand and the supported alternatives.
 
     Args:
-        pattern: The pattern.
+        pattern: An operand the SDKs refuse.
     """
-    assert not is_bounded_pattern(pattern)
+    with pytest.raises(ValidationError, match=r"values\.0: this matches pattern .* a\+ instead of \(a\+\)\+"):
+        _save(pattern)
 
 
-@pytest.mark.parametrize("pattern", CATASTROPHIC)
-def test_a_clause_with_nested_repetition_is_refused_at_save(pattern: str) -> None:
-    """Saving a ``matches`` clause with nested repetition fails validation.
+@pytest.mark.parametrize("pattern", ["^foo.*bar.*baz", "[ab]*", "a+", r"a[ \t\n]"])
+def test_the_suggested_rewrites_save(pattern: str) -> None:
+    """Every rewrite the refusal suggests is itself accepted.
 
     Args:
-        pattern: A pattern that backtracks exponentially.
+        pattern: A suggested rewrite.
     """
-    with pytest.raises(ValidationError):
-        Clause.model_validate({"attribute": "attr", "op": "matches", "values": [pattern]})
+    assert _save(pattern).values == [pattern]
 
 
 @pytest.mark.parametrize("pattern", CATASTROPHIC)
@@ -133,36 +162,105 @@ def test_a_stored_flag_with_nested_repetition_evaluates_as_malformed(pattern: st
 
 
 @pytest.mark.parametrize(
-    ("pattern", "reason"),
-    [("a*a*a*$", "TARGETING_MATCH"), ("a*a*a*(?=b)", "ERROR"), (r"\w*\w*\w*[^\w!]", "ERROR")],
+    ("pattern", "reason", "code"),
+    [
+        ("a*a*a*$", "TARGETING_MATCH", None),
+        ("a*a*a*(?=b)", "DEFAULT", None),
+        ("ba*a*a*c", "ERROR", "MALFORMED_FLAG"),
+        (r"x\w*\w*\w*[^\w!]", "ERROR", "MALFORMED_FLAG"),
+    ],
 )
-def test_polynomial_backtracking_on_a_long_input_finishes_under_100_ms(pattern: str, reason: str) -> None:
-    """Adjacent quantifiers against a 1 KiB adversarial input answer, or stop at the budget, in under 100 ms.
+def test_adjacent_quantifiers_on_a_long_input_answer_as_the_sdks_do(
+    pattern: str, reason: str, code: str | None
+) -> None:
+    """Adjacent quantifiers against a 1 KiB adversarial input answer, or are refused, in under 100 ms.
 
     Args:
         pattern: A pattern with adjacent quantifiers that Python ``re`` backtracks on for seconds.
-        reason: The expected reason: the real answer, or ``ERROR`` when the search overruns the budget.
+        reason: The expected reason.
+        code: The expected error code.
     """
     started = time.perf_counter()
     with match_budget():
         result = evaluate(_flag(pattern), _context("a" * (MAX_CONTEXT_STRING_BYTES - 1) + "!"), {}, {})
 
     assert time.perf_counter() - started < 0.1
-    assert result.reason == reason
-    assert result.error_code == (None if reason != "ERROR" else "MALFORMED_FLAG")
+    assert (result.reason, result.error_code) == (reason, code)
+
+
+def _spend_cpu(seconds: float) -> None:
+    """Keep the calling thread busy.
+
+    Args:
+        seconds: How much CPU time to use.
+    """
+    end = time.thread_time() + seconds
+    while time.thread_time() < end:
+        pass
+
+
+SLOW_PATTERN: Final = "(?:.+a|.+a|.+a)(?=b)"
+"""A supported pattern that takes tens of milliseconds to search 1 KiB for."""
+
+
+def _slow_flag(key: str, prerequisites: list[str]) -> dict[str, JsonValue]:
+    """Build a flag with twenty slow rules, none of which matches.
+
+    Args:
+        key: The flag's key.
+        prerequisites: The keys of the flags it requires.
+
+    Returns:
+        The flag config.
+    """
+    rules: list[JsonValue] = [
+        {
+            "id": f"rule-{index}",
+            "clauses": [{"attribute": "attr", "op": "matches", "values": [SLOW_PATTERN]}],
+            "variation": 1,
+        }
+        for index in range(20)
+    ]
+    required: list[JsonValue] = [{"key": required_key, "variation": 0} for required_key in prerequisites]
+    return {**_flag(SLOW_PATTERN), "key": key, "rules": rules, "prerequisites": required}
+
+
+def test_the_budget_caps_all_slow_rules_and_prerequisites_of_one_evaluation() -> None:
+    """Slow rules spread over a flag and its prerequisites share one budget and end in the documented error."""
+    names = [f"required-{index}" for index in range(10)]
+    flags = {name: _slow_flag(name, []) for name in names}
+    started = time.thread_time()
+    with match_budget(0.2):
+        result = evaluate(_slow_flag("flag", names), _context("a" * MAX_CONTEXT_STRING_BYTES), {}, flags)
+
+    assert (result.reason, result.error_code) == ("ERROR", "MALFORMED_FLAG")
+    assert 0.2 <= time.thread_time() - started < 0.4
+
+
+def test_compiling_patterns_spends_the_budget() -> None:
+    """A spent budget stops a ``matches`` clause from compiling, even if no attribute would be searched."""
+    with match_budget(0.02):
+        _spend_cpu(0.03)
+        with pytest.raises(EvaluationError):
+            bounded_build_predicate("matches", ["^user-[0-9]+$"], "MALFORMED_FLAG")
+
+
+def test_a_stalled_process_does_not_spend_the_budget() -> None:
+    """A pause longer than the budget leaves a harmless search its full time."""
+    predicate = bounded_build_predicate("matches", ["^user-[0-9]+$"], "MALFORMED_FLAG")
+    with match_budget(0.02):
+        time.sleep(0.06)
+        assert predicate("user-42")
 
 
 def test_the_budget_is_shared_by_every_search_in_an_evaluation() -> None:
-    """Once one search spends the budget, the next fails at once instead of starting a new one."""
-    predicate = bounded_build_predicate("matches", ["a*a*a*(?=b)"], "MALFORMED_FLAG")
-    hostile = "a" * (MAX_CONTEXT_STRING_BYTES - 1) + "!"
-    started = time.perf_counter()
-    with match_budget():
-        for _ in range(5):
-            with pytest.raises(EvaluationError):
-                predicate(hostile)
-
-    assert time.perf_counter() - started < 0.1
+    """Once the budget is spent, the next search fails at once instead of starting a new one."""
+    predicate = bounded_build_predicate("matches", ["^user-[0-9]+$"], "MALFORMED_FLAG")
+    with match_budget(0.02):
+        assert predicate("user-42")
+        _spend_cpu(0.03)
+        with pytest.raises(EvaluationError):
+            predicate("user-42")
 
 
 @pytest.mark.parametrize(
