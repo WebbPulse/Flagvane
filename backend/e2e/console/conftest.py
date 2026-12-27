@@ -1,13 +1,15 @@
 """Fixtures every console journey shares: a throwaway org to act in and a fresh browser page.
 
-The page's context carries no trace and saves no screenshot, so the password typed into the
-sign-in form never lands in an artifact, whichever user the run signs in as.
+The page's context records no trace, which would carry the session and the staging gate cookies
+into a public artifact. A failed journey leaves one screenshot instead, with the sign-in fields
+masked, in the directory the shared e2e workflow uploads.
 """
 
 import secrets
 from collections.abc import Iterator
 from dataclasses import dataclass
 from http import HTTPStatus
+from pathlib import Path
 from typing import Final
 
 import pytest
@@ -17,6 +19,7 @@ from webbpulse.e2e.client import E2EClient
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.identity import login
 
+from e2e.console.failure_capture import capture_page, should_capture
 from e2e.console.sign_in_page import SignInPage
 from e2e.isolation_cases import create_org, org_slug, seed_org
 
@@ -92,13 +95,23 @@ def console_project(
 
 
 @pytest.fixture
-def console_page(browser: Browser, e2e_env: E2EEnvironment, gate_cookies: GateCookies | None) -> Iterator[Page]:
-    """A page in a fresh, signed-out browser context that records nothing to disk.
+def console_page(  # noqa: PLR0913, PLR0917
+    request: pytest.FixtureRequest,
+    browser: Browser,
+    e2e_env: E2EEnvironment,
+    gate_cookies: GateCookies | None,
+    login_form: LoginForm,
+    browser_artifacts_dir: Path,
+) -> Iterator[Page]:
+    """A page in a fresh, signed-out browser context, captured in a screenshot when its test fails.
 
     Args:
+        request: The pytest request, whose node carries the outcome the shared plugin records.
         browser: The run's browser.
         e2e_env: The run's environment.
         gate_cookies: The staging web gate cookies, or None where there is no gate.
+        login_form: The console's login form, whose fields a screenshot masks.
+        browser_artifacts_dir: The directory the shared e2e workflow uploads.
 
     Yields:
         The page.
@@ -107,8 +120,12 @@ def console_page(browser: Browser, e2e_env: E2EEnvironment, gate_cookies: GateCo
     context.set_default_timeout(e2e_env.browser_timeout_ms)
     if gate_cookies is not None:
         context.add_cookies(gate_cookies.as_playwright_cookies())  # pyright: ignore[reportArgumentType]
+    page = context.new_page()
     try:
-        yield context.new_page()
+        yield page
+        failed = bool(getattr(request.node, "_webbpulse_e2e_failed", False))
+        if should_capture(e2e_env, failed=failed):
+            capture_page(page, login_form, browser_artifacts_dir, request.node.nodeid)
     finally:
         context.close()
 
