@@ -36,7 +36,7 @@ locals {
 
       IDENTITY_PRODUCT_NAME      = "Flagvane"
       IDENTITY_RP_NAME           = "Flagvane"
-      IDENTITY_FRONTEND_BASE_URL = local.console_url
+      IDENTITY_FRONTEND_BASE_URL = "https://${local.domain_name}"
 
       IDENTITY_EMAIL_FROM            = local.email_from
       IDENTITY_SES_CONFIGURATION_SET = module.ses.configuration_set_name
