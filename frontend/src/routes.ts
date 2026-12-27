@@ -8,6 +8,12 @@ import { useParams } from 'react-router-dom';
 /** The sign-in page's path. */
 export const SIGN_IN_PATH = '/login';
 
+/** Where the identity routes serve the `flagvane login` approval page. */
+export const DEVICE_APPROVAL_PATH = '/api/auth/device';
+
+/** The identity pages a signed-in visitor on sign-in may be handed back to. */
+export const DEVICE_HAND_OFF_PATHS: readonly string[] = [DEVICE_APPROVAL_PATH];
+
 /** The registration page's path. */
 export const REGISTER_PATH = '/register';
 

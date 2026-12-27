@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DEVICE_APPROVAL_PATH } from './App';
 import { SIGN_IN_FAILED } from './components/SignInPage';
+import { NOT_FOUND_HOME_LINK, NOT_FOUND_TITLE } from './pages/not-found/NotFoundPage';
 import { FAKE_ORG_ID, FakeFlagvaneApi, fakeOrg, fakeProject } from './testing/fake-api';
 import { FAKE_API_BASE_URL, FAKE_EMAIL, FAKE_PASSWORD, FakeIdentity } from './testing/fake-auth';
 import { renderConsole } from './testing/render';
@@ -221,9 +222,11 @@ describe('App', () => {
     expect(await screen.findByText('This organization has no projects yet.')).toBeTruthy();
   });
 
-  it('renders a not found page for an unknown path', () => {
+  it('renders the not-found page with a way home for an unknown path', async () => {
     renderConsole(new FakeFlagvaneApi(), '/nowhere');
 
-    expect(screen.getByText('Page not found.')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: NOT_FOUND_TITLE })).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: NOT_FOUND_HOME_LINK }));
+    expect(await screen.findByRole('heading', { name: 'Choose an organization' })).toBeTruthy();
   });
 });
