@@ -4,7 +4,9 @@ The API does not reimplement evaluation. It renders the stored flag, and every f
 prerequisites reach, as the snapshot schema's flag configs and hands them to
 ``flagvane.evaluation.evaluate``, the engine both SDKs run locally and the shared conformance
 fixtures pin. A server evaluation and a local SDK evaluation of the same config therefore
-agree on hashing, bucketing, rule semantics, reasons and error codes.
+agree on hashing, bucketing, rule semantics, reasons and error codes. The one exception is
+time: ``app.matching`` bounds the engine's ``matches`` searches, so a pattern that would
+backtrack for seconds evaluates as ``MALFORMED_FLAG`` instead.
 """
 
 import asyncio
@@ -15,12 +17,15 @@ from flagvane.evaluation import FlagConfig, evaluate
 from pydantic import JsonValue
 from webbpulse.tenancy.core import OrgContext
 
+from app.matching import install_bounded_matches, match_budget
 from app.models import Evaluation, Flag, FlagEnvironment
 from app.snapshot import flag_config
 from app.store import NotFoundError
 
 MAX_PREREQUISITE_FLAGS: Final = 100
 """The most prerequisite flags one evaluation loads; the rest are treated as missing, so unmet."""
+
+install_bounded_matches()
 
 
 class FlagSource(Protocol):
@@ -154,7 +159,8 @@ class FlagEvaluator:
             raise NotFoundError(msg)
         root, version = rendered
         flags = await self._prerequisites(ctx, project_key, environment_key, root)
-        result = evaluate(root, context, {}, flags)
+        with match_budget():
+            result = evaluate(root, context, {}, flags)
         return Evaluation(
             flag_key=flag_key,
             value=result.value,

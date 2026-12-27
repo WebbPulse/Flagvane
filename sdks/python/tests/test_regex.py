@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import Final
 
 import pytest
 
-from flagvane.evaluation.regex import portable_source
+from flagvane.evaluation.regex import MAX_PATTERN_LENGTH, portable_source
 
 ACCEPTED: Final = [
     "",
@@ -28,7 +29,12 @@ ACCEPTED: Final = [
     "a{2,}",
     "a{2,3}?",
     "a*?b+?c??",
-    "(?:a|b)*",
+    "(?:a|b)?",
+    "(a+)?",
+    "(a+){0,1}",
+    "(a*){1}",
+    "(ab){3}",
+    "(?:ab)+",
     "(a)(b)",
     "(?=a)a",
     "(?!b)a",
@@ -36,6 +42,23 @@ ACCEPTED: Final = [
     "x$|y",
     "café",
     "\U0001f600+",
+    "x" * MAX_PATTERN_LENGTH,
+]
+
+CATASTROPHIC: Final = [
+    "^(a+)+$",
+    "(a|a)*$",
+    "(a*)*$",
+    "(a{1000}){1000}",
+    "(?:a|b)*",
+    "(a+)*",
+    "(a+){2}",
+    "(a+){1,}",
+    "(a?){2,3}",
+    "((a+)?)+",
+    "((a)+)+",
+    "(?:(?:a|b)c)+",
+    "(?=a)(a+)+",
 ]
 
 REJECTED: Final = [
@@ -97,6 +120,7 @@ REJECTED: Final = [
     r"[\b]",
     r"[\q]",
     "x\ud800",
+    "x" * (MAX_PATTERN_LENGTH + 1),
 ]
 
 
@@ -148,3 +172,29 @@ def test_compiled_source_has_portable_semantics(pattern: str, subject: str, *, f
     source = portable_source(pattern)
     assert source is not None
     assert (re.compile(source, re.ASCII | re.DOTALL).search(subject) is not None) is found
+
+
+@pytest.mark.parametrize("pattern", CATASTROPHIC)
+def test_rejects_patterns_that_backtrack_catastrophically(pattern: str) -> None:
+    """Reject a repeating quantifier on a group that holds a quantifier or an alternation.
+
+    Args:
+        pattern: A pattern that a backtracking engine can run in exponential time.
+    """
+    assert portable_source(pattern) is None
+
+
+@pytest.mark.parametrize("pattern", ["^(a+)+$", "(a|a)*$", "(a*)*$", "^(a+)?(a+)?$", "^(?:ab)+$"])
+def test_hostile_pattern_on_long_input_is_refused_or_fast(pattern: str) -> None:
+    """Refuse a hostile pattern, or search a long adversarial input with it in under 100 ms.
+
+    Args:
+        pattern: A pattern aimed at backtracking.
+    """
+    source = portable_source(pattern)
+    if source is None:
+        return
+    compiled = re.compile(source, re.ASCII | re.DOTALL)
+    started = time.perf_counter()
+    compiled.search("a" * 1024 + "b")
+    assert time.perf_counter() - started < 0.1

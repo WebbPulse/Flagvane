@@ -3662,6 +3662,96 @@
         "reason": "TARGETING_MATCH",
         "rule_id": "rule-1"
       }
+    },
+    {
+      "name": "matches: an optional group holding a quantifier is portable",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^(a+)?b$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "aab"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
+    },
+    {
+      "name": "matches: an exact repeat of a plain group is portable",
+      "flag": {
+        "key": "flag",
+        "on": true,
+        "salt": "salt",
+        "variations": [
+          "fallthrough",
+          "matched",
+          "off"
+        ],
+        "off_variation": 2,
+        "fallthrough": {
+          "variation": 0
+        },
+        "rules": [
+          {
+            "id": "rule-1",
+            "clauses": [
+              {
+                "attribute": "attr",
+                "op": "matches",
+                "values": [
+                  "^(ab){3}$"
+                ]
+              }
+            ],
+            "variation": 1
+          }
+        ]
+      },
+      "context": {
+        "kind": "user",
+        "targetingKey": "user-1",
+        "attributes": {
+          "attr": "ababab"
+        }
+      },
+      "expected": {
+        "value": "matched",
+        "variation_index": 1,
+        "reason": "TARGETING_MATCH",
+        "rule_id": "rule-1"
+      }
     }
   ]
 }
