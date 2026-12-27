@@ -12,6 +12,7 @@ from webbpulse.http import ErrorSpec, ExceptionMap
 from webbpulse.http import create_app as create_service_app
 from webbpulse.identity import DeviceGrantStores
 from webbpulse.identity.api_keys import ApiKeyStore, DynamoApiKeyStore
+from webbpulse.identity.email import EmailSender
 from webbpulse.tenancy.core import Forbidden, LastOwnerError, MembershipConflict, SlugUnavailable
 from webbpulse.tenancy.crypto import TenantKeyring
 from webbpulse.tenancy.fastapi import FORBIDDEN_ERROR_CODE, org_context_dependency
@@ -98,6 +99,7 @@ def create_app(  # noqa: PLR0913, PLR0917
     keyring: TenantKeyring | None = None,
     eraser: OrgEraser | None = None,
     invites: InviteService | None = None,
+    email_sender: EmailSender | None = None,
 ) -> FastAPI:
     """Build the Flagvane API application.
 
@@ -118,6 +120,8 @@ def create_app(  # noqa: PLR0913, PLR0917
             snapshot bucket and distribution.
         invites: The invite service, defaulting to one keeping invites in the flags table, reading
             seats from the billing service, and mailing through the identity mail path.
+        email_sender: What sends the identity routes' mail, defaulting to SES when the
+            ``IDENTITY_*`` environment names a from address.
 
     Returns:
         The application with every route registered and its OpenAPI document at ``/openapi.json``.
@@ -194,7 +198,9 @@ def create_app(  # noqa: PLR0913, PLR0917
     application.include_router(me_router)
     application.include_router(org_router)
     if settings.identity_enabled:
-        application.include_router(build_identity_router(settings, device_grant_stores=resolved_device_stores))
+        application.include_router(
+            build_identity_router(settings, device_grant_stores=resolved_device_stores, email_sender=email_sender)
+        )
     return application
 
 

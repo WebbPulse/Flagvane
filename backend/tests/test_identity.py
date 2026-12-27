@@ -3,20 +3,24 @@
 import base64
 from collections.abc import Iterator
 from http import HTTPStatus
+from urllib.parse import parse_qs, urlsplit
 
+import boto3
 import pytest
 from fastapi.testclient import TestClient
 from webbpulse.identity import (
     DeviceGrantStores,
     DynamoUsersRepository,
+    IdentitySettings,
     InMemoryDeviceCodeStore,
     InMemoryDeviceGrantStore,
     User,
     create_identity_tables,
 )
+from webbpulse.identity.email import EmailMessage, RecordingEmailSender
 
 from app.config import Settings, get_settings
-from app.identity import build_device_grant_stores, build_identity_settings
+from app.identity import build_device_grant_stores, build_identity_email_sender, build_identity_settings
 from app.main import create_app
 from tests.conftest import EMAIL_REQUEST_FLOOR, IDENTITY_PREFIX, ISSUER, SIGNING_KEY, Tenancy
 
@@ -61,6 +65,133 @@ def test_a_verified_user_signs_in_and_refreshes_with_the_cookie(identity_client:
 def test_a_refresh_without_a_cookie_is_refused(identity_client: TestClient) -> None:
     """A first-time visitor has no session to refresh."""
     assert identity_client.post("/api/auth/refresh").status_code == HTTPStatus.UNAUTHORIZED
+
+
+CONSOLE = "https://flagvane.test"
+MAIL_FROM = "no-reply@flagvane.test"
+CONFIGURATION_SET = "flagvane-test-transactional"
+VERIFY_CONFIRM = "/api/auth/verify-email/confirm"
+
+
+def _link_in(text: str) -> str:
+    """Find the console link in a message's plain text.
+
+    Args:
+        text: The plain text part.
+
+    Returns:
+        The first link to the console that carries a token.
+    """
+    return next(word for word in text.split() if word.startswith(CONSOLE) and "token=" in word)
+
+
+def test_sign_up_mails_a_verification_link_that_verifies_the_address(
+    identity_client: TestClient, monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy
+) -> None:
+    """Sign-up mails a console link whose token verifies the address, after which sign-in works."""
+    assert identity_client.post(VERIFY_CONFIRM, json={"token": "x"}).status_code == HTTPStatus.NOT_FOUND
+    monkeypatch.setenv("IDENTITY_FRONTEND_BASE_URL", CONSOLE)
+    get_settings.cache_clear()
+    sender = RecordingEmailSender()
+    application = create_app(
+        store=tenancy.store, directory=tenancy.directory, sdk_keys=tenancy.sdk_keys, email_sender=sender
+    )
+    with TestClient(application, base_url="https://testserver") as client:
+        client.post("/api/auth/register", json={"email": EMAIL, "password": PASSWORD})
+
+        message = sender.last_for(EMAIL)
+        assert message is not None
+        assert message.tags["purpose"] == "verify_email"
+        link = urlsplit(_link_in(message.text))
+        assert link.path == "/verify-email"
+
+        confirmed = client.post(VERIFY_CONFIRM, json={"token": parse_qs(link.query)["token"][0]})
+        assert confirmed.status_code == HTTPStatus.OK, confirmed.text
+        login = client.post("/api/auth/login", json={"email": EMAIL, "password": PASSWORD})
+        assert login.status_code == HTTPStatus.OK, login.text
+
+
+def test_a_configured_from_address_mounts_the_email_routes(
+    identity_client: TestClient, monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy
+) -> None:
+    """With only ``IDENTITY_EMAIL_FROM`` added, the application builds its own sender."""
+    assert identity_client.post(VERIFY_CONFIRM, json={"token": "x"}).status_code == HTTPStatus.NOT_FOUND
+    monkeypatch.setenv("IDENTITY_EMAIL_FROM", MAIL_FROM)
+    application = create_app(store=tenancy.store, directory=tenancy.directory, sdk_keys=tenancy.sdk_keys)
+    with TestClient(application, base_url="https://testserver") as client:
+        assert client.post(VERIFY_CONFIRM, json={"token": "x"}).status_code == HTTPStatus.BAD_REQUEST
+
+
+def _identity_settings(email_from: str) -> IdentitySettings:
+    """Build issuer settings with a from address and the test configuration set.
+
+    Args:
+        email_from: The from address, or an empty string for none.
+
+    Returns:
+        The settings.
+    """
+    return IdentitySettings(
+        environment="test",
+        issuer=ISSUER,
+        audience="flagvane-test-api",
+        signing_key_arns=[SIGNING_KEY],
+        email_from=email_from,
+        ses_configuration_set=CONFIGURATION_SET,
+    )
+
+
+def test_identity_mail_goes_through_ses_from_the_configured_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The SES client is built on the first send, which names the from address and configuration set."""
+    requests: list[dict[str, object]] = []
+    built: list[str] = []
+
+    class FakeSes:
+        """An SES v2 client that records each send."""
+
+        def send_email(self, **kwargs: object) -> dict[str, str]:
+            """Record one send.
+
+            Args:
+                **kwargs: The ``SendEmail`` parameters.
+
+            Returns:
+                The response, naming the message.
+            """
+            requests.append(kwargs)
+            return {"MessageId": "message-1"}
+
+    def fake_client(service: str) -> FakeSes:
+        """Build the recording client.
+
+        Args:
+            service: The AWS service asked for.
+
+        Returns:
+            The client.
+        """
+        built.append(service)
+        return FakeSes()
+
+    monkeypatch.setattr(boto3, "client", fake_client)
+    sender = build_identity_email_sender(_identity_settings(MAIL_FROM))
+    assert sender is not None
+    assert built == []
+
+    message = EmailMessage(to=EMAIL, subject="Hello", text="Hello", html="<p>Hello</p>")
+    assert sender.send(message) == "message-1"
+    sender.send(message)
+
+    assert built == ["sesv2"]
+    assert [(sent["FromEmailAddress"], sent["ConfigurationSetName"]) for sent in requests] == [
+        (MAIL_FROM, CONFIGURATION_SET),
+        (MAIL_FROM, CONFIGURATION_SET),
+    ]
+
+
+def test_no_from_address_means_no_sender() -> None:
+    """A local stack without a from address sends no identity mail."""
+    assert build_identity_email_sender(_identity_settings("")) is None
 
 
 DEVICE_CLIENT_ID = "flagvane-cli"
