@@ -8,7 +8,7 @@ import { isOrgId } from '@webbpulse/tenancy';
 import { Button } from '@webbpulse/ui';
 import { NavLink, Outlet, useMatch } from 'react-router-dom';
 
-import { billingPath, membersPath, projectPath } from '../routes';
+import { billingPath, membersPath, projectPath, projectSettingsPath } from '../routes';
 import { Brand } from './Brand';
 import { OrgSwitcher, ProjectSwitcher } from './ScopeSwitcher';
 
@@ -68,6 +68,7 @@ function AccountArea() {
 export function Layout() {
   const { isAuthenticated } = useAuth();
   const { org, project } = useConsoleScope();
+  const onSettings = useMatch('/orgs/:org/projects/:project/settings') !== null;
   return (
     <>
       <header className="fv-header">
@@ -85,7 +86,15 @@ export function Layout() {
           {isAuthenticated && org !== undefined ? (
             <nav aria-label="Console" className="fv-nav">
               {project === undefined ? null : (
-                <NavLink to={projectPath(org, project)}>Flags</NavLink>
+                <>
+                  <NavLink
+                    to={projectPath(org, project)}
+                    aria-current={onSettings ? false : 'page'}
+                  >
+                    Flags
+                  </NavLink>
+                  <NavLink to={projectSettingsPath(org, project)}>Settings</NavLink>
+                </>
               )}
               <NavLink to={membersPath(org)}>Members</NavLink>
               <NavLink to={billingPath(org)}>Billing</NavLink>

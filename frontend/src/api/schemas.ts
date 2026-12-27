@@ -246,6 +246,13 @@ export interface ResourceUpdate {
   description?: string;
 }
 
+/** The body saving a project's settings form: its details and the version they replace. */
+export const projectUpdateSchema = z.object({
+  version: versionSchema,
+  name: nameSchema,
+  description: descriptionSchema,
+});
+
 /** The body creating a flag. */
 export const flagCreateSchema = z.object({
   key: resourceKeySchema,
