@@ -2,7 +2,9 @@
 
 The route runs the shared `webbpulse.tenancy.lifecycle.delete_org`: the org goes ``deleting``,
 which hides it from every org-scoped route, its KEK is shredded, it goes ``deleted``, the
-deletion is audited, and `OrgEraser` hard-deletes its items, keys and snapshots. The answer is
+deletion is audited, and `OrgEraser` hard-deletes its items, keys and snapshots. Before any of
+that, the org goes on the pending-erasure list, so `app.erasure_sweep` retries a purge that
+failed and confirms one that succeeded. The answer is
 the receipt ``parseOrgDeletionReceipt`` validates. The route needs ``org:delete``, which only
 an owner holds.
 
@@ -12,6 +14,7 @@ It resolves its org context through `deletion_context_dependency`, not the manag
 guard, so an owner can delete an org whose subscription lapsed or that billing suspended.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from typing import Annotated, Final
@@ -34,6 +37,7 @@ from webbpulse.tenancy.store import DynamoKekStore, OrgDirectory
 
 from app.config import Settings
 from app.erasure import OrgEraser
+from app.erasure_sweep import PendingErasures
 from app.routes import PREFIX
 from app.sdk_routes import org_directory
 from app.tables import physical_repository
@@ -46,6 +50,9 @@ KEYRING_STATE: Final = "keyring"
 
 ERASER_STATE: Final = "org_eraser"
 """The `app.state` attribute holding the `OrgEraser`."""
+
+PENDING_ERASURES_STATE: Final = "pending_erasures"
+"""The `app.state` attribute holding the `PendingErasures` list."""
 
 org_deletion_router = APIRouter(prefix=PREFIX, tags=["orgs"])
 """The route deleting one org, mounted behind the org context dependency."""
@@ -220,6 +227,19 @@ def org_eraser(request: Request) -> OrgEraser:
     return eraser
 
 
+def pending_erasures(request: Request) -> PendingErasures:
+    """Return the application's pending-erasure list.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The list held on ``app.state``.
+    """
+    pending: PendingErasures = getattr(request.app.state, PENDING_ERASURES_STATE)
+    return pending
+
+
 @org_deletion_router.delete(
     "",
     status_code=status.HTTP_200_OK,
@@ -233,18 +253,21 @@ async def delete_organization(
     directory: Annotated[OrgDirectory, Depends(org_directory)],
     keyring: Annotated[TenantKeyring, Depends(org_keyring)],
     eraser: Annotated[OrgEraser, Depends(org_eraser)],
+    pending: Annotated[PendingErasures, Depends(pending_erasures)],
 ) -> OrgDeletionReceipt:
-    """Delete the org: shred its KEK, mark it deleted and erase its data.
+    """Delete the org: list it for erasure, shred its KEK, mark it deleted and erase its data.
 
     Args:
         ctx: The caller's org context.
         directory: The org directory.
         keyring: The keyring holding the org's KEK.
         eraser: The eraser that hard-deletes the org's data.
+        pending: The pending-erasure list the daily sweep settles.
 
     Returns:
         The deletion receipt.
     """
+    await asyncio.to_thread(pending.mark, ctx.org_id)
     receipt = await delete_org(
         ctx.org_id,
         directory=directory,

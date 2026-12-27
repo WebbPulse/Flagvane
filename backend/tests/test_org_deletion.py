@@ -20,6 +20,7 @@ from webbpulse.testing import create_table
 
 from app.config import get_settings
 from app.erasure import OrgEraser
+from app.erasure_sweep import PENDING_PARTITION
 from app.main import create_app
 from app.org_deletion import PRODUCT, Boto3Kms, default_keyring
 from app.routes import caller_claims
@@ -222,3 +223,27 @@ def test_without_a_keyring_a_created_org_has_no_kek(tenancy: Tenancy, client_for
     stored = asyncio.run(tenancy.directory.get_org(created.json()["org_id"]))
     assert stored is not None
     assert stored.kek_version is None
+
+
+def test_a_deletion_lists_the_org_for_the_erasure_sweep_even_when_its_purge_fails(
+    tenancy: Tenancy, keyring: TenantKeyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    org = tenancy.create_org("doomed")
+    asyncio.run(provision_org_key(org, directory=tenancy.directory, keyring=keyring))
+    eraser = OrgEraser(flags=tenancy.flags, sdk_keys=tenancy.sdk_keys._repo)
+
+    def fail(_: str) -> int:
+        msg = "throttled"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(eraser, "erase_flag_items", fail)
+    application = create_app(
+        store=tenancy.store, directory=tenancy.directory, sdk_keys=tenancy.sdk_keys, keyring=keyring, eraser=eraser
+    )
+    application.dependency_overrides[caller_claims] = _test_claims
+
+    response = _client(application, OWNER).delete(f"/v1/orgs/{org}")
+
+    assert response.status_code == HTTPStatus.OK
+    pages = tenancy.flags.query_pages(Key("pk").eq(PENDING_PARTITION), consistent=True)
+    assert [item["sk"] for item in tenancy.flags.iter_all(pages, reason="completeness-check")] == [org]

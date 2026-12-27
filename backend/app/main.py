@@ -21,6 +21,7 @@ from app.billing import build_billing_router, build_billing_service
 from app.config import get_settings
 from app.cors import RouteCorsMiddleware
 from app.erasure import OrgEraser
+from app.erasure_sweep import PendingErasures
 from app.evaluate_routes import evaluate_router
 from app.evaluation import FlagEvaluator
 from app.identity import build_device_grant_stores, build_identity_router
@@ -29,6 +30,7 @@ from app.member_routes import member_router
 from app.org_deletion import (
     ERASER_STATE,
     KEYRING_STATE,
+    PENDING_ERASURES_STATE,
     default_keyring,
     deletion_context_dependency,
     org_deletion_router,
@@ -148,6 +150,7 @@ def create_app(  # noqa: PLR0913, PLR0917
     resolved_keyring = keyring or default_keyring(settings)
     setattr(application.state, KEYRING_STATE, resolved_keyring)
     setattr(application.state, ERASER_STATE, eraser or OrgEraser.from_settings(settings))
+    setattr(application.state, PENDING_ERASURES_STATE, PendingErasures(flags))
     counter = usage_counter(flags)
     setattr(application.state, METER_STATE, EvaluationMeter(counter))
 
