@@ -1,2 +1,5 @@
+@layer base, components, console;
 @import '@webbpulse/ui/styles.css' layer(components);
+@import './base.css' layer(base);
+@import './console.css' layer(console);
 @import './theme.css';

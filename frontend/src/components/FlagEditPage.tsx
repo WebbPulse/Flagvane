@@ -16,6 +16,7 @@ import { BillingLapsedNotice } from './BillingLapsedNotice';
 import { ErrorList } from './ErrorList';
 import { flagFieldValues, issueMessages, parseTags, type FlagFieldValues } from './flag-fields';
 import { FlagFields } from './FlagFields';
+import { PageHeader } from './PageHeader';
 
 /** Props of {@link FlagEditForm}. */
 interface FlagEditFormProps {
@@ -91,32 +92,40 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
 
   return (
     <>
+      <p className="fv-meta">
+        Key <code>{flag.key}</code> · Kind {flag.kind}
+      </p>
       <form onSubmit={submit} noValidate>
-        <p>
-          Key: <code>{flag.key}</code> · Kind: {flag.kind}
-        </p>
         <FlagFields values={fields} onChange={setFields} />
         <ErrorList messages={failures} />
         <BillingLapsedNotice org={org} errors={[save.error, archive.error]} />
-        <Button type="submit" disabled={busy} loading={save.isMutating}>
-          Save changes
-        </Button>
-        <Button asChild variant="ghost">
-          <Link to={projectPath(org, project)}>Cancel</Link>
-        </Button>
+        <div className="fv-form-actions">
+          <Button type="submit" disabled={busy} loading={save.isMutating}>
+            Save changes
+          </Button>
+          <Button asChild variant="ghost">
+            <Link to={projectPath(org, project)}>Cancel</Link>
+          </Button>
+        </div>
       </form>
-      {flag.archived ? (
-        <p>This flag is archived.</p>
-      ) : (
-        <Button
-          variant="destructive-outline"
-          onClick={archiveFlag}
-          disabled={busy}
-          loading={archive.isMutating}
-        >
-          Archive flag
-        </Button>
-      )}
+      <section className="fv-danger-zone" aria-labelledby="flag-danger-zone">
+        <h3 id="flag-danger-zone">Danger zone</h3>
+        {flag.archived ? (
+          <p>This flag is archived.</p>
+        ) : (
+          <>
+            <p>Archive this flag once no code reads it any more.</p>
+            <Button
+              variant="destructive-outline"
+              onClick={archiveFlag}
+              disabled={busy}
+              loading={archive.isMutating}
+            >
+              Archive flag
+            </Button>
+          </>
+        )}
+      </section>
     </>
   );
 }
@@ -138,7 +147,7 @@ export function FlagEditPage() {
 
   return (
     <section>
-      <h2>Edit flag</h2>
+      <PageHeader title="Edit flag" />
       <ErrorList
         messages={
           flag.error === null ? [] : [errorMessage(flag.error, 'The flag could not be loaded.')]

@@ -3,7 +3,7 @@
  */
 
 import { DEFAULT_POLL_INTERVAL_MS, clearPolledQueryCache } from '@webbpulse/api-client/react';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -72,12 +72,18 @@ describe('FlagList', () => {
     expect(isOn(await loadedSwitch('New checkout in Production'))).toBe(false);
   });
 
-  it('turns a flag on in one environment and keeps its targeting', async () => {
+  it('turns a flag on in production only once the change is confirmed', async () => {
     const api = seeded();
     const put = vi.spyOn(api, 'putFlagEnvironment');
     renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
 
     fireEvent.click(await loadedSwitch('New checkout in Production'));
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Turn on New checkout in Production?',
+    });
+    expect(put).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Turn on' }));
 
     await waitFor(() => {
       expect(isOn(screen.getByRole('switch', { name: 'New checkout in Production' }))).toBe(true);
@@ -88,6 +94,43 @@ describe('FlagList', () => {
       targeting: DEFAULT_TARGETING,
     });
     expect(isOn(screen.getByRole('switch', { name: 'New checkout in Staging' }))).toBe(false);
+  });
+
+  it('leaves a production flag alone when the change is cancelled', async () => {
+    const api = seeded();
+    const put = vi.spyOn(api, 'putFlagEnvironment');
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
+
+    fireEvent.click(await loadedSwitch('New checkout in Production'));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Turn on New checkout in Production?',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(put).not.toHaveBeenCalled();
+    expect(isOn(screen.getByRole('switch', { name: 'New checkout in Production' }))).toBe(false);
+  });
+
+  it('turns a staging flag on without asking', async () => {
+    const api = seeded();
+    const put = vi.spyOn(api, 'putFlagEnvironment');
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
+
+    fireEvent.click(await loadedSwitch('New checkout in Staging'));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('shows each flag key under its name', async () => {
+    renderConsole(seeded(), `/orgs/${FAKE_ORG_ID}/projects/web`);
+
+    expect(await screen.findByText('new-checkout')).toBeTruthy();
   });
 
   it('turns an on flag off', async () => {

@@ -4,7 +4,7 @@
  */
 
 import { clearPolledQueryCache } from '@webbpulse/api-client/react';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { billingPath, orgPath } from '../routes';
@@ -190,7 +190,18 @@ describe('BillingPage', () => {
     const api = new FakeFlagvaneApi().seedOrgs(fakeOrg(FAKE_ORG_ID, 'Acme'));
     renderConsole(api, orgPath(FAKE_ORG_ID));
 
-    fireEvent.click(await screen.findByRole('link', { name: 'Billing' }));
+    await screen.findByRole('heading', { name: 'Projects' });
+    fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Billing' }));
+
+    expect(await screen.findByRole('heading', { name: 'Billing' })).toBeTruthy();
+  });
+
+  it('is linked from the console navigation', async () => {
+    const api = new FakeFlagvaneApi().seedOrgs(fakeOrg(FAKE_ORG_ID, 'Acme'));
+    renderConsole(api, orgPath(FAKE_ORG_ID));
+
+    const nav = await screen.findByRole('navigation', { name: 'Console' });
+    fireEvent.click(within(nav).getByRole('link', { name: 'Billing' }));
 
     expect(await screen.findByRole('heading', { name: 'Billing' })).toBeTruthy();
   });
