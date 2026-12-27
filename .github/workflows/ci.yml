@@ -49,6 +49,7 @@ jobs:
               - '.github/workflows/ci.yml'
             terraform:
               - 'terraform/**'
+              - '.github/terraform-policy-exceptions.yaml'
               - '.github/workflows/ci.yml'
             cli:
               - 'cli/**'
