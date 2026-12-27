@@ -2,111 +2,45 @@ name: End-to-end
 
 on:
   workflow_run:
-    workflows: ["Deploy Backend"]
+    workflows: ["Deploy Backend", "Deploy Frontend"]
     types: [completed]
-    branches: [main]
+    branches: [main, staging]
   push:
     branches: [staging, main]
   workflow_dispatch:
+    inputs:
+      sha:
+        description: "Deployed commit to verify and publish the check run on. Empty verifies the dispatched ref."
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: e2e-${{ github.event.workflow_run.head_branch || github.ref_name }}-${{ github.event.workflow_run.head_sha || github.sha }}
+  group: e2e-${{ github.event_name }}-${{ github.event.workflow_run.head_branch || github.ref_name }}-${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
   cancel-in-progress: true
 
 jobs:
-  preflight:
-    name: Check the Environment is configured
+  dispatch-staging:
+    name: Run the staging suite from the staging branch
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'staging' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    environment: ${{ (github.event.workflow_run.head_branch || github.ref_name) == 'main' && 'production' || 'staging' }}
     permissions:
-      contents: read
-    outputs:
-      configured: ${{ steps.check.outputs.configured }}
+      actions: write
     steps:
-      - name: Skip the suite until AWS_DEPLOY_ROLE_ARN and E2E_API_BASE_URL are set
-        id: check
-        env:
-          ENVIRONMENT: ${{ (github.event.workflow_run.head_branch || github.ref_name) == 'main' && 'production' || 'staging' }}
-          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          E2E_API_BASE_URL: ${{ vars.E2E_API_BASE_URL }}
-        run: |
-          set -euo pipefail
-          if [ -z "$AWS_DEPLOY_ROLE_ARN" ] || [ -z "$E2E_API_BASE_URL" ]; then
-            echo "::notice::AWS_DEPLOY_ROLE_ARN or E2E_API_BASE_URL is not set on the ${ENVIRONMENT} Environment yet, so the suite is skipped."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  staging-deploy:
-    name: Wait for the staging deploy
-    needs: preflight
-    if: needs.preflight.outputs.configured == 'true' && github.event_name != 'workflow_run' && github.ref_name != 'main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    permissions:
-      actions: read
-    steps:
-      - name: Wait for Deploy Backend on this commit to finish
+      - name: Dispatch this workflow on staging for the deployed commit
         env:
           GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          DEPLOY_WORKFLOW: Deploy Backend
-          START_ATTEMPTS: ${{ github.event_name == 'push' && '3' || '1' }}
-          POLL_SECONDS: "120"
-          SETTLE_ATTEMPTS: "20"
-        run: |
-          set -euo pipefail
-          latest_run() {
-            gh api "repos/${REPOSITORY}/actions/runs?head_sha=${SHA}&per_page=100" \
-              | jq -c --arg name "$DEPLOY_WORKFLOW" '[.workflow_runs[] | select(.name == $name)] | sort_by(.created_at) | last // empty'
-          }
-          RUN=""
-          for ATTEMPT in $(seq 1 "$START_ATTEMPTS"); do
-            RUN=$(latest_run)
-            if [ -n "$RUN" ]; then
-              break
-            fi
-            if [ "$ATTEMPT" -lt "$START_ATTEMPTS" ]; then
-              sleep "$POLL_SECONDS"
-            fi
-          done
-          if [ -z "$RUN" ]; then
-            echo "::notice::No ${DEPLOY_WORKFLOW} run exists on ${SHA}, so the suite verifies what is already deployed."
-            exit 0
-          fi
-          for ATTEMPT in $(seq 1 "$SETTLE_ATTEMPTS"); do
-            STATUS=$(jq -r '.status' <<< "$RUN")
-            if [ "$STATUS" = "completed" ]; then
-              CONCLUSION=$(jq -r '.conclusion' <<< "$RUN")
-              case "$CONCLUSION" in
-                success|neutral|skipped)
-                  echo "${DEPLOY_WORKFLOW} run $(jq -r '.id' <<< "$RUN") on ${SHA} ended ${CONCLUSION}."
-                  exit 0
-                  ;;
-                *)
-                  echo "::error::${DEPLOY_WORKFLOW} run $(jq -r '.html_url' <<< "$RUN") on ${SHA} ended ${CONCLUSION}, so staging does not hold this commit and the suite does not run."
-                  exit 1
-                  ;;
-              esac
-            fi
-            if [ "$ATTEMPT" -lt "$SETTLE_ATTEMPTS" ]; then
-              sleep "$POLL_SECONDS"
-              RUN=$(latest_run)
-            fi
-          done
-          echo "::error::${DEPLOY_WORKFLOW} run $(jq -r '.html_url' <<< "$RUN") on ${SHA} is still ${STATUS} after $(( SETTLE_ATTEMPTS * POLL_SECONDS )) seconds."
-          exit 1
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: gh workflow run e2e.yml --ref staging -f sha="$HEAD_SHA"
 
   staging:
     name: Suite (staging)
-    needs: [preflight, staging-deploy]
-    if: needs.preflight.outputs.configured == 'true' && github.event_name != 'workflow_run' && github.ref_name != 'main'
+    if: (github.event.workflow_run.head_branch || github.ref_name) != 'main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch != 'staging')
     concurrency:
       group: e2e-staging-user-password
       cancel-in-progress: false
@@ -117,18 +51,22 @@ jobs:
       checks: write
     uses: WebbPulse/.github/.github/workflows/e2e.yml@v3
     with:
+      sha: ${{ inputs.sha }}
+      deploy-workflows: "Deploy Backend, Deploy Frontend"
+      health-path: /health
       working-directory: backend
       install-command: uv sync --frozen --no-dev --group e2e
       pre-suite-command: IDENTITY_TABLE_PREFIX=flagvane-staging scripts/rotate_e2e_user_password.sh
       pytest-args: "-o addopts="
       codeartifact-domain: webbpulse
       terraform-workspaces: Flagvane-staging
+      api-id: foefa6q2uf
+      access-log-group: /aws/apigateway/flagvane-staging-api
       gate-ssm-parameter: /flagvane-staging/access-gate/origin-verify
 
   production:
     name: Suite (production)
-    needs: preflight
-    if: needs.preflight.outputs.configured == 'true' && (github.event.workflow_run.head_branch || github.ref_name) == 'main'
+    if: (github.event.workflow_run.head_branch || github.ref_name) == 'main'
     permissions:
       contents: read
       actions: read
@@ -136,10 +74,15 @@ jobs:
       checks: write
     uses: WebbPulse/.github/.github/workflows/e2e.yml@v3
     with:
-      deploy-workflows: "Deploy Backend"
+      sha: ${{ inputs.sha }}
+      deploy-workflows: "Deploy Backend, Deploy Frontend"
+      health-path: /health
       working-directory: backend
       install-command: uv sync --frozen --only-group e2e
       pytest-args: "-o addopts="
       codeartifact-domain: webbpulse
       terraform-workspaces: Flagvane
       terraform-timeout-minutes: 45
+      web-base-url: https://d232ranm9fyehk.cloudfront.net
+      api-id: hw0y217dph
+      access-log-group: /aws/apigateway/flagvane-production-api
