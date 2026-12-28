@@ -484,6 +484,18 @@
   gap: var(--wp-space-2);
 }
 
+.fv-environment-picker {
+  width: 100%;
+  max-width: var(--fv-form-max-width);
+}
+
+.fv-secret {
+  padding: var(--wp-space-3);
+  border: var(--wp-border-width) solid var(--wp-color-border);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .fv-switch-label,
 .fv-row-actions {
   display: flex;
@@ -632,23 +644,23 @@
     padding: var(--wp-space-6) var(--wp-space-4);
   }
 
-  :is(.fv-flags, .fv-members, .fv-environments) .wp-table-wrapper {
+  :is(.fv-flags, .fv-members, .fv-environments, .fv-sdk-keys) .wp-table-wrapper {
     border: 0;
     background: transparent;
   }
 
-  :is(.fv-flags, .fv-members, .fv-environments) .wp-table,
-  :is(.fv-flags, .fv-members, .fv-environments) .wp-table tbody {
+  :is(.fv-flags, .fv-members, .fv-environments, .fv-sdk-keys) .wp-table,
+  :is(.fv-flags, .fv-members, .fv-environments, .fv-sdk-keys) .wp-table tbody {
     display: flex;
     flex-direction: column;
     gap: var(--wp-space-3);
   }
 
-  :is(.fv-flags, .fv-members, .fv-environments) .wp-table thead {
+  :is(.fv-flags, .fv-members, .fv-environments, .fv-sdk-keys) .wp-table thead {
     display: none;
   }
 
-  :is(.fv-flags, .fv-members, .fv-environments) .wp-table-row {
+  :is(.fv-flags, .fv-members, .fv-environments, .fv-sdk-keys) .wp-table-row {
     display: grid;
     grid-template-columns: 1fr auto;
     gap: var(--wp-space-2) var(--wp-space-4);
@@ -658,16 +670,16 @@
     background: var(--wp-color-surface);
   }
 
-  :is(.fv-flags, .fv-members, .fv-environments) .wp-table-cell {
+  :is(.fv-flags, .fv-members, .fv-environments, .fv-sdk-keys) .wp-table-cell {
     padding: 0;
     border: 0;
   }
 
-  :is(.fv-flags, .fv-members, .fv-environments) .wp-table-cell:first-child {
+  :is(.fv-flags, .fv-members, .fv-environments, .fv-sdk-keys) .wp-table-cell:first-child {
     grid-column: 1 / -1;
   }
 
-  :is(.fv-flags, .fv-members, .fv-environments) .wp-table-cell:nth-child(2) {
+  :is(.fv-flags, .fv-members, .fv-environments, .fv-sdk-keys) .wp-table-cell:nth-child(2) {
     grid-column: 1 / -1;
   }
 
@@ -685,7 +697,7 @@
     display: inline-flex;
   }
 
-  :is(.fv-flags, .fv-members, .fv-environments) .wp-table-cell:nth-child(n + 3) {
+  :is(.fv-flags, .fv-members, .fv-environments, .fv-sdk-keys) .wp-table-cell:nth-child(n + 3) {
     grid-column: 1 / -1;
   }
 }
