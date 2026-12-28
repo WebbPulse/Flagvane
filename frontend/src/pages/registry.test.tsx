@@ -164,6 +164,7 @@ describe('the page registry', () => {
   it('links the org pages that declare navigation', () => {
     expect(consoleNav('org').map(({ label, pattern }) => [label, pattern])).toEqual([
       ['Members', '/orgs/:org/members'],
+      ['Billing', '/orgs/:org/billing'],
     ]);
   });
 });

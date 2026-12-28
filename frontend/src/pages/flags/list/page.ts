@@ -13,4 +13,5 @@ export const page: ConsolePage = {
   component: lazyWithRecovery(() =>
     import('../../../components/FlagList').then((module) => ({ default: module.FlagList })),
   ),
+  nav: { label: 'Flags', section: 'Flags', order: 10 },
 };

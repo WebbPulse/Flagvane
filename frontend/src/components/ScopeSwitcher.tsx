@@ -2,16 +2,39 @@
  * The header's organization and project switchers.
  */
 
-import { usePagedList, usePolledQuery } from '@webbpulse/api-client/react';
+import { errorMessage } from '@webbpulse/api-client';
+import { Count, useInfiniteList, usePolledQuery } from '@webbpulse/api-client/react';
 import { MY_ORGS_PATH, parseOrgSummaries } from '@webbpulse/tenancy';
-import { Button, Menu, MenuItem, MenuLabel, MenuSeparator } from '@webbpulse/ui';
-import { useNavigate } from 'react-router-dom';
+import { Button, Menu, MenuItem, MenuLabel, MenuSeparator, Skeleton } from '@webbpulse/ui';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
-import { pageFetcher } from '../api/flagvane';
+import { infinitePageFetcher } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
-import type { Project } from '../api/schemas';
-import { orgPath, projectPath } from '../routes';
+import { orgPath } from '../routes';
+import { consoleNavEntries } from './nav/console-nav';
+import { orgSwitchPath, projectSwitchPath } from './nav/nav-links';
+
+/** Props of {@link LoadingItem}. */
+interface LoadingItemProps {
+  /** Names the wait for a screen reader. */
+  label: string;
+}
+
+/**
+ * Renders a menu item that stands in for items still loading.
+ *
+ * @param props - What is loading.
+ * @returns The item, which cannot be chosen.
+ */
+function LoadingItem({ label }: LoadingItemProps) {
+  return (
+    <MenuItem disabled>
+      <Skeleton className="fv-switcher-skeleton" />
+      <span className="wp-sr-only">{label}</span>
+    </MenuItem>
+  );
+}
 
 /** Props of {@link OrgSwitcher}. */
 export interface OrgSwitcherProps {
@@ -21,7 +44,8 @@ export interface OrgSwitcherProps {
 
 /**
  * Renders a menu button named after the current org that opens any of the
- * signed-in user's orgs, or the org list.
+ * signed-in user's orgs at the same org section, or the org list. While the
+ * orgs load, a skeleton stands in for the name.
  *
  * @param props - The current org.
  * @returns The switcher.
@@ -29,27 +53,36 @@ export interface OrgSwitcherProps {
 export function OrgSwitcher({ org }: OrgSwitcherProps) {
   const api = useFlagvaneApi();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const orgs = usePolledQuery(
     async ({ signal }) => (await api.http.get(MY_ORGS_PATH, { signal })).data,
     { queryKey: queryKeys.myOrgs(), parse: parseOrgSummaries },
   );
-  const orgName = orgs.data?.find((summary) => summary.orgId === org)?.name ?? 'Organization';
+  const orgName = orgs.data?.find((summary) => summary.orgId === org)?.name;
+  const { isLoading } = orgs;
 
   return (
     <Menu
       label="Organizations"
+      className="fv-scroll-menu"
       trigger={
-        <Button variant="ghost" size="sm" aria-label={`Organization: ${orgName}`}>
-          {orgName}
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-busy={isLoading}
+          aria-label={orgName === undefined ? 'Organization' : `Organization: ${orgName}`}
+        >
+          {isLoading ? <Skeleton className="fv-switcher-skeleton" /> : (orgName ?? 'Organization')}
         </Button>
       }
     >
       <MenuLabel>Organizations</MenuLabel>
+      {isLoading ? <LoadingItem label="Loading organizations" /> : null}
       {orgs.data?.map((summary) => (
         <MenuItem
           key={summary.orgId}
           onSelect={() => {
-            void navigate(orgPath(summary.orgId));
+            void navigate(orgSwitchPath(consoleNavEntries(), pathname, summary.orgId));
           }}
         >
           {summary.name}
@@ -76,8 +109,10 @@ export interface ProjectSwitcherProps {
 }
 
 /**
- * Lists the org's first page of projects as menu items. It mounts only while
- * the menu is open, so the projects are read on demand.
+ * Lists the org's projects as menu items under their count, reading further
+ * pages as the last one comes into view. Each opens the project at the section
+ * open now. It mounts only while the menu is open, so the projects are read on
+ * demand, and opening the menu again retries a failed read.
  *
  * @param props - The org.
  * @returns The items.
@@ -85,23 +120,40 @@ export interface ProjectSwitcherProps {
 function ProjectMenuItems({ org }: Pick<ProjectSwitcherProps, 'org'>) {
   const api = useFlagvaneApi();
   const navigate = useNavigate();
-  const projects = usePagedList<Project>({
+  const { pathname } = useLocation();
+  const { sentinelRef, ...projects } = useInfiniteList({
     queryKey: queryKeys.projects(org),
-    fetchPage: pageFetcher((options) => api.listProjects(org, options)),
-    getKey: (project) => project.key,
+    fetchPage: infinitePageFetcher((options) => api.listProjects(org, options)),
   });
   return (
     <>
+      <MenuLabel>
+        Projects
+        {projects.items === null ? null : (
+          <>
+            : <Count {...projects} />
+          </>
+        )}
+      </MenuLabel>
       {projects.items?.map((project) => (
         <MenuItem
           key={project.key}
           onSelect={() => {
-            void navigate(projectPath(org, project.key));
+            void navigate(projectSwitchPath(consoleNavEntries(), pathname, org, project.key));
           }}
         >
           {project.name}
         </MenuItem>
       ))}
+      {projects.isLoading || projects.isFetchingNext ? (
+        <LoadingItem label="Loading projects" />
+      ) : null}
+      {projects.error === null ? null : (
+        <MenuItem disabled>
+          {errorMessage(projects.error, 'The projects could not be loaded.')}
+        </MenuItem>
+      )}
+      {projects.hasMore ? <div role="none" ref={sentinelRef} /> : null}
     </>
   );
 }
@@ -118,6 +170,7 @@ export function ProjectSwitcher({ org, project }: ProjectSwitcherProps) {
   return (
     <Menu
       label="Projects"
+      className="fv-scroll-menu"
       trigger={
         <Button
           variant="ghost"
@@ -128,7 +181,6 @@ export function ProjectSwitcher({ org, project }: ProjectSwitcherProps) {
         </Button>
       }
     >
-      <MenuLabel>Projects</MenuLabel>
       <ProjectMenuItems org={org} />
       <MenuSeparator />
       <MenuItem

@@ -13,10 +13,12 @@ import { BrowserRouter } from 'react-router-dom';
 
 import { createFlagvaneApi } from './api/flagvane';
 import { App } from './App';
+import { themeStore } from './components/theme-store';
 import { loadConsoleConfig } from './config';
 import { captureInviteToken } from './pages/accept-invite/invite-token';
 
 captureInviteToken();
+themeStore.apply();
 
 const container = document.getElementById('root');
 if (container === null) {
