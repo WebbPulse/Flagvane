@@ -4,6 +4,8 @@ The token travels in the link's fragment, which a browser never sends to a serve
 no CDN or API access log.
 """
 
+import re
+import unicodedata
 from collections.abc import Callable
 from typing import Final
 
@@ -34,21 +36,47 @@ INVITE_CAPS: Final = EmailCapPolicy(standard=EmailCapLimits(per_recipient=5, per
 _MAX_NAME: Final = 80
 
 
-def display_name(name: str) -> str:
-    """Make an org's name, which its owner chose, safe for a subject line.
+_LINKABLE: Final = re.compile(r"://|[^\W_][.\u3002][^\W\d_]{2}|\d{1,3}(?:\.\d{1,3}){3}")
+"""A scheme, a domain's last dot with the letters after it, or an IPv4 address."""
+
+
+def looks_linkable(text: str) -> bool:
+    """Judge whether a mail client could turn part of a text into a link.
+
+    Compatibility forms such as a fullwidth full stop are read as the characters they stand for, and
+    combining marks are ignored. A full stop counts only directly between a letter or digit and two
+    letters, so ``St. Mary's``, ``Acme Inc.`` and ``J.P. Morgan`` are not linkable.
+
+    Args:
+        text: The text.
+
+    Returns:
+        Whether it holds a URL, a domain, an email address at a domain or an IPv4 address.
+    """
+    folded = "".join(
+        char for char in unicodedata.normalize("NFKD", text) if not unicodedata.category(char).startswith("M")
+    )
+    return _LINKABLE.search(folded) is not None
+
+
+def display_name(name: str) -> str | None:
+    """Make an org's name, which its owner chose, safe to show in a mail.
 
     Args:
         name: The org's name.
 
     Returns:
-        The name on one line, without control characters, shortened when long.
+        The name on one line, without control characters, shortened when long, or ``None`` when a mail
+        client could turn part of it into a link.
     """
     line = " ".join("".join(char if char.isprintable() else " " for char in name).split())
+    if looks_linkable(line):
+        return None
     return line if len(line) <= _MAX_NAME else f"{line[: _MAX_NAME - 1]}…"
 
 
 def render_invite(settings: IdentitySettings, org: Org, invite: Invite, token: str) -> EmailMessage:
-    """Render the invite message.
+    """Render the invite message, which leaves out an org name that could become a link.
 
     Args:
         settings: The issuer settings naming the product, its branding and the console's URL.
@@ -60,16 +88,18 @@ def render_invite(settings: IdentitySettings, org: Org, invite: Invite, token: s
         The message.
     """
     name = display_name(org.name)
+    joined = name or "an organization"
+    organization = f"the organization {name}" if name else joined
     product = settings.product_name or "the console"
     link = f"{settings.frontend_base_url.rstrip('/')}{INVITE_LINK_PATH}#{token}"
     return render_branded(
         email_brand(settings),
         to=invite.email,
-        subject=f"You are invited to join {name} on {product}",
-        preheader=f"Accept the invite to join {name}.",
+        subject=f"You are invited to join {joined} on {product}",
+        preheader=f"Accept the invite to join {joined}.",
         blocks=[
-            Heading(f"Join {name} on {product}"),
-            Paragraph(f"You are invited to join the organization {name} on {product} with the role {invite.role}."),
+            Heading(f"Join {joined} on {product}"),
+            Paragraph(f"You are invited to join {organization} on {product} with the role {invite.role}."),
             Paragraph(f"Sign in or register with {invite.email} to accept."),
             Button("Accept the invite", link, show_url=True),
             Paragraph(f"The link works once and expires on {invite.expires_at:%d %B %Y at %H:%M} UTC."),
