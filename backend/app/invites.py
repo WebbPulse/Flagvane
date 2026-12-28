@@ -5,7 +5,8 @@ they can move to the shared tenancy package (PLAT-215). A product supplies the s
 lookup of a user's verified address and the mail, and mounts its own routes.
 
 An invite exists only while it is pending. Accepting or revoking one deletes it, so a used or
-revoked token is indistinguishable from one that never existed. The token names the org and the
+revoked token is indistinguishable from one that never existed. While an accept is adding the
+member the invite stays stored and marked, so a revoke can still delete it for good. The token names the org and the
 invite and carries a 256-bit secret, and only the secret's SHA-256 is stored.
 """
 
@@ -97,6 +98,7 @@ class Invite(BaseModel):
         created_at: When it was first sent.
         expires_at: When it can no longer be accepted.
         token_hash: The SHA-256 of the secret in the emailed link.
+        accept_id: The random id of the accept now adding the member, or ``None`` when the link is free to use.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -109,6 +111,7 @@ class Invite(BaseModel):
     created_at: datetime
     expires_at: datetime
     token_hash: str = Field(repr=False)
+    accept_id: str | None = None
 
     def expired(self, now: datetime) -> bool:
         """Whether the invite can no longer be accepted.
@@ -213,26 +216,40 @@ class InviteStore(Protocol):
         """
         ...
 
-    async def consume(self, invite: Invite) -> bool:
-        """Delete an invite only while it still carries this token hash, so a link works once.
+    async def claim(self, invite: Invite, accept_id: str) -> bool:
+        """Mark an invite as being accepted, only while it carries this token hash and no other mark.
 
         Args:
             invite: The invite as read.
+            accept_id: The accept's random id.
 
         Returns:
-            False when the invite was used, revoked or replaced first.
+            False when the invite was used, revoked, replaced or claimed first.
+        """
+        ...
+
+    async def release(self, invite: Invite, accept_id: str) -> bool:
+        """Make a claimed invite usable again, only while it still carries this accept's mark.
+
+        Args:
+            invite: The invite as read before it was claimed.
+            accept_id: The accept's random id.
+
+        Returns:
+            False when the invite was revoked or replaced since, which is left as it is.
         """
         ...
 
     async def remove(self, org_id: OrgId, invite_id: str) -> bool:
-        """Delete an invite whatever token it carries.
+        """Delete an invite whatever token or mark it carries.
 
         Args:
             org_id: The org.
             invite_id: The invite's id.
 
         Returns:
-            False when the org had no such pending invite.
+            True when a usable invite was deleted; False when there was none, or when an accept had
+            claimed it, in which case it is deleted all the same.
         """
         ...
 
@@ -442,14 +459,18 @@ class InviteService:
         return await self._send(ctx, renewed, token, "resent")
 
     async def revoke(self, ctx: OrgContext, invite_id: str) -> None:
-        """Withdraw a pending invite, so its link stops working.
+        """Withdraw a pending invite, so its link stops working for good.
+
+        An invite an accept has already claimed is deleted too, so it cannot come back if that
+        accept fails. It answers as an accepted one does, because the person may still join.
 
         Args:
             ctx: The caller's org context.
             invite_id: The invite.
 
         Raises:
-            InviteNotFoundError: When the org has no such pending invite, including one just accepted.
+            InviteNotFoundError: When the org has no such pending invite, including one just accepted
+                or being accepted.
             Forbidden: When the caller may not grant the invite's role.
         """
         invite = await self._existing(ctx, invite_id)
@@ -460,10 +481,11 @@ class InviteService:
     async def accept(self, user_id: str, value: str) -> tuple[Org, Membership]:
         """Join the org an invite link is for, as the signed-in user.
 
-        The invite is deleted before the member is added, so of two requests with one link only
-        one joins, and a revoke that lands first wins. If adding the member fails the invite is
-        put back. The member who last sent the invite must still be allowed to grant its role,
-        so a removed or demoted admin leaves no working invites behind.
+        The invite is claimed before the member is added and deleted after, so of two requests with
+        one link only one joins, and a revoke that lands first wins. If adding the member fails the
+        claim is released, unless the invite was revoked or resent meanwhile. The member who last
+        sent the invite must still be allowed to grant its role, so a removed or demoted admin
+        leaves no working invites behind.
 
         Args:
             user_id: The signed-in user.
@@ -503,13 +525,15 @@ class InviteService:
         if sender is None or not _may_offer(sender.role, invite.role):
             raise _not_found()
         await self._assert_seats(org.org_id, len(members))
-        if not await self._store.consume(invite):
+        accept_id = secrets.token_hex(16)
+        if not await self._store.claim(invite, accept_id):
             raise _not_found()
         try:
             membership = await self._directory.set_role(org.org_id, user_id, invite.role)
         except Exception:
-            await self._store.add(invite)
+            await self._store.release(invite, accept_id)
             raise
+        await self._store.remove(org.org_id, invite.invite_id)
         self._record("accepted", invite, user_id)
         return org, membership
 
