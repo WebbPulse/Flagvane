@@ -21,6 +21,7 @@ from app.models import (
     Serve,
     Targeting,
 )
+from app.store import MAX_ARCHIVED_READS
 from tests.conftest import OUTSIDER, OWNER, Tenancy
 
 type Json = dict[str, JsonValue]
@@ -150,6 +151,32 @@ def test_list_flags_can_list_only_archived_ones(owner: TestClient, seeded: str) 
     assert [flag["key"] for flag in first["items"]] == ["c"]
     assert [flag["key"] for flag in second["items"]] == ["e"]
     assert (rest["items"], rest["cursor"]) == ([], None)
+
+
+def test_archived_paging_stops_reading_and_answers_a_cursor(owner: TestClient, seeded: str) -> None:
+    """A long stretch of live flags answers an empty page whose cursor leads on to the archived flag."""
+    for index in range(MAX_ARCHIVED_READS):
+        created = owner.post(f"{seeded}/flags", json={**BOOLEAN_FLAG, "key": f"a-{index:02}"})
+        assert created.status_code == HTTPStatus.CREATED
+    owner.post(f"{seeded}/flags/new-checkout/archive", json={"version": 1})
+
+    first = owner.get(f"{seeded}/flags", params={"archived": "only", "limit": 1}).json()
+    second = owner.get(f"{seeded}/flags", params={"archived": "only", "limit": 1, "cursor": first["cursor"]}).json()
+
+    assert first["items"] == []
+    assert first["cursor"] is not None
+    assert [flag["key"] for flag in second["items"]] == ["new-checkout"]
+
+
+def test_archived_paging_finds_a_flag_on_the_last_allowed_read(owner: TestClient, seeded: str) -> None:
+    """The last read a request may make still counts."""
+    for index in range(MAX_ARCHIVED_READS - 1):
+        owner.post(f"{seeded}/flags", json={**BOOLEAN_FLAG, "key": f"a-{index:02}"})
+    owner.post(f"{seeded}/flags/new-checkout/archive", json={"version": 1})
+
+    page = owner.get(f"{seeded}/flags", params={"archived": "only", "limit": 1}).json()
+
+    assert [flag["key"] for flag in page["items"]] == ["new-checkout"]
 
 
 def test_archived_only_lists_no_live_flag_whatever_else_is_asked(owner: TestClient, seeded: str) -> None:
@@ -317,6 +344,31 @@ def test_unknown_fields_are_refused(owner: TestClient, seeded: str) -> None:
     body = {**BOOLEAN_FLAG, "key": "extra", "salt": "chosen"}
 
     assert owner.post(f"{seeded}/flags", json=body).status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+
+@pytest.mark.parametrize("key", ["archived", "new", "Archived", "NEW"])
+def test_a_reserved_flag_key_is_refused(owner: TestClient, seeded: str, key: str) -> None:
+    """A flag cannot take the key of a console page, in any letter case, and the refusal says why."""
+    response = owner.post(f"{seeded}/flags", json={**BOOLEAN_FLAG, "key": key})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert f"The flag key '{key}' is reserved. Choose another key." in response.text
+    assert owner.get(f"{seeded}/flags/{key}").status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.parametrize("key", ["new-flag", "archived.2026", "renew"])
+def test_a_key_containing_a_reserved_word_is_accepted(owner: TestClient, seeded: str, key: str) -> None:
+    """Only the whole key is reserved."""
+    assert owner.post(f"{seeded}/flags", json={**BOOLEAN_FLAG, "key": key}).status_code == HTTPStatus.CREATED
+
+
+@pytest.mark.parametrize("key", ["archived", "new"])
+def test_projects_and_environments_may_use_the_reserved_flag_keys(owner: TestClient, base: str, key: str) -> None:
+    """The keys are reserved for flags alone."""
+    project = owner.post(f"{base}/projects", json={"key": key, "name": key})
+    environment = owner.post(f"{base}/projects/{key}/environments", json={"key": key, "name": key})
+
+    assert (project.status_code, environment.status_code) == (HTTPStatus.CREATED, HTTPStatus.CREATED)
 
 
 def test_update_a_flag(owner: TestClient, seeded: str) -> None:

@@ -18,6 +18,15 @@ export const resourceKeySchema = z.string().regex(KEY_PATTERN, {
     'Start with a letter or digit, then use only letters, digits, dots, underscores and hyphens, up to 128 characters.',
 });
 
+/** Flag keys the console's own pages use, as `RESERVED_FLAG_KEYS` in the backend. */
+const RESERVED_FLAG_KEYS: ReadonlySet<string> = new Set(['archived', 'new']);
+
+/** The key of a flag being created: a resource key that names no console page in any letter case. */
+export const newFlagKeySchema = resourceKeySchema.refine(
+  (key) => !RESERVED_FLAG_KEYS.has(key.toLowerCase()),
+  { message: 'This key is reserved. Choose another key.' },
+);
+
 /** A human readable name: 1 to 200 characters once trimmed. */
 export const nameSchema = z
   .string()
@@ -255,7 +264,7 @@ export const projectUpdateSchema = z.object({
 
 /** The body creating a flag. */
 export const flagCreateSchema = z.object({
-  key: resourceKeySchema,
+  key: newFlagKeySchema,
   name: nameSchema,
   description: descriptionSchema,
   kind: flagKindSchema,

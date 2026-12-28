@@ -11,6 +11,7 @@ from app.models import (
     FlagCreate,
     FlagDefaults,
     FlagEnvironmentUpdate,
+    FlagUpdate,
     ProjectCreate,
     ProjectUpdate,
     Serve,
@@ -56,6 +57,29 @@ def test_every_stored_key_leads_with_the_org(tenancy: Tenancy) -> None:
     items = tenancy.flags.table.scan()["Items"]
 
     assert {str(item["pk"]) for item in items} == {f"{acme.org_id}#MEMBER", f"{acme.org_id}#PROJECT"}
+
+
+def test_a_stored_flag_with_a_reserved_key_still_works(tenancy: Tenancy) -> None:
+    """A flag created before its key was reserved can still be read, updated, archived and restored."""
+    acme = _context(tenancy, "acme", OWNER)
+    store = tenancy.store
+    asyncio.run(store.create_project(acme, ProjectCreate(key="web", name="Web")))
+    body = FlagCreate(
+        key="placeholder",
+        name="Old",
+        kind="boolean",
+        variations=[Variation(value=True), Variation(value=False)],
+        defaults=FlagDefaults(on_variation=0, off_variation=1),
+    )
+    asyncio.run(store.create_flag(acme, "web", body.model_copy(update={"key": "archived"})))
+
+    updated = asyncio.run(store.update_flag(acme, "web", "archived", FlagUpdate(version=1, name="Renamed")))
+    asyncio.run(store.set_flag_archived(acme, "web", "archived", updated.version, archived=True))
+    listed = asyncio.run(store.list_archived_flags(acme, "web", cursor=None, limit=50))
+    restored = asyncio.run(store.set_flag_archived(acme, "web", "archived", 3, archived=False))
+
+    assert [(flag.key, flag.name) for flag in listed.items] == [("archived", "Renamed")]
+    assert (restored.key, restored.archived) == ("archived", False)
 
 
 def test_a_versioned_write_replaces_the_version_it_read(tenancy: Tenancy) -> None:

@@ -73,6 +73,9 @@ TARGETING: Final = "targeting"
 VERSION: Final = "version"
 """The attribute every replacing write conditions on."""
 
+MAX_ARCHIVED_READS: Final = 10
+"""The most pages of flags one request reads while looking for archived ones."""
+
 _SALT_BYTES: Final = 16
 
 type Problems = list[tuple[tuple[str | int, ...], str]]
@@ -659,8 +662,9 @@ class FlagStore:
     ) -> OrgPage[Flag]:
         """Read one page of a project's archived flags.
 
-        Stretches of live flags are read past, so a page is empty only when no archived flag
-        is left. It may still hold fewer than ``limit`` flags while a cursor follows.
+        Stretches of live flags are read past, up to `MAX_ARCHIVED_READS` reads of ``limit``
+        flags each. A page may therefore hold fewer than ``limit`` flags, or none, while a
+        cursor still follows; only a page without a cursor is the last.
 
         Args:
             ctx: The request's org context.
@@ -672,12 +676,14 @@ class FlagStore:
             The page.
         """
         await self._get(ctx, _PROJECTS, project_key)
-        while True:
+        archived: tuple[Flag, ...] = ()
+        for _ in range(MAX_ARCHIVED_READS):
             page = await self._page(ctx, _FLAGS, project_key, cursor=cursor, limit=limit, include_archived=True)
             archived = tuple(flag for flag in page.items if flag.archived)
             cursor = page.cursor
             if archived or cursor is None:
-                return OrgPage(items=archived, cursor=cursor)
+                break
+        return OrgPage(items=archived, cursor=cursor)
 
     async def update_flag(self, ctx: OrgContext, project_key: str, flag_key: str, body: FlagUpdate) -> Flag:
         """Update a flag in a live project.
