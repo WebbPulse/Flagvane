@@ -18,6 +18,8 @@ from webbpulse.identity import (
     create_identity_tables,
 )
 from webbpulse.identity.email import EmailMessage, RecordingEmailSender
+from webbpulse.ratelimit import RATE_LIMIT_TABLE
+from webbpulse.testing import create_table
 
 from app.config import Settings, get_settings
 from app.identity import build_device_grant_stores, build_identity_email_sender, build_identity_settings
@@ -224,6 +226,7 @@ def device_client(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy, dynamodb_re
     monkeypatch.setenv("IDENTITY_TOTP_MASTER_KEY", DEVICE_MASTER_KEY)
     get_settings.cache_clear()
     create_identity_tables(dynamodb_resource.meta.client, IDENTITY_PREFIX)  # type: ignore[attr-defined]
+    create_table(dynamodb_resource, RATE_LIMIT_TABLE, ttl_attribute="expires_at")
     stores = DeviceGrantStores(codes=InMemoryDeviceCodeStore(), grants=InMemoryDeviceGrantStore())
     application = create_app(
         store=tenancy.store, directory=tenancy.directory, sdk_keys=tenancy.sdk_keys, device_grant_stores=stores
