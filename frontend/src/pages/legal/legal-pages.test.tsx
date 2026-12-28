@@ -57,6 +57,18 @@ describe.each(LEGAL_PAGES)('%s', (path, title) => {
     expect(contact?.getAttribute('href')).toBe(`mailto:${LEGAL_CONTACT_EMAIL}`);
   });
 
+  it('names WebbPulse and no individual, in the page and the footer', async () => {
+    renderConsole(new FakeFlagvaneApi(), path, new FakeIdentity(false));
+
+    const article = await findLegalPage(title);
+    expect(article.textContent).toContain('run by WebbPulse.');
+    expect(footer().textContent).toContain('Flagvane is run by WebbPulse.');
+    for (const region of [article, footer()]) {
+      expect(region.innerHTML).toContain('mailto:support@webbpulse.com');
+      expect(region.innerHTML).not.toMatch(/tyler|doing business as/i);
+    }
+  });
+
   it('names itself in the document title only while it is open', async () => {
     document.title = 'Flagvane';
     const { unmount } = renderConsole(new FakeFlagvaneApi(), path, new FakeIdentity(false));
