@@ -7,7 +7,7 @@
  */
 
 import type { ApiClient, QueryParams } from '@webbpulse/api-client';
-import type { PageFetcher } from '@webbpulse/api-client/react';
+import type { InfinitePageFetcher, PageFetcher } from '@webbpulse/api-client/react';
 import {
   parseOrgDeletionReceipt,
   parseOrgSummary,
@@ -424,5 +424,27 @@ export function pageFetcher<T>(list: (options: ListOptions) => Promise<Page<T>>)
   return async (cursor, { signal }) => {
     const page = await list(cursor === undefined ? { signal } : { cursor, signal });
     return { items: page.items, nextCursor: page.cursor };
+  };
+}
+
+/**
+ * Adapts a list call to `useInfiniteList`, paging as {@link pageFetcher} does.
+ * The API does not count its lists, so the total is reported as unknown and a
+ * count shows the rows read so far as a lower bound until the last page.
+ *
+ * @param list - Reads one page with the given paging options.
+ * @returns The page fetcher for `useInfiniteList`.
+ */
+export function infinitePageFetcher<T>(
+  list: (options: ListOptions) => Promise<Page<T>>,
+): InfinitePageFetcher<T> {
+  return async (cursor, { signal }) => {
+    const page = await list(cursor === undefined ? { signal } : { cursor, signal });
+    return {
+      items: page.items,
+      next_cursor: page.cursor,
+      total: null,
+      total_is_lower_bound: false,
+    };
   };
 }
