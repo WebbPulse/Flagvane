@@ -120,7 +120,7 @@ data "aws_iam_policy_document" "lambda_api_deploy" {
   statement {
     sid       = "LambdaSmokeInvoke"
     actions   = ["lambda:InvokeFunction"]
-    resources = ["arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${module.lambda_api.function_name}:${local.lambda_api_alias}"]
+    resources = ["arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${module.lambda_api.function_name}:*"]
   }
 }
 
