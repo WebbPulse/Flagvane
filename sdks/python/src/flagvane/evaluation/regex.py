@@ -35,7 +35,8 @@ The dialect also refuses patterns that a backtracking engine can take too long t
 * More than ``MAX_WORK`` estimated work in total. Every atom, assertion, alternative and quantifier costs a weight
   times the ways to reach it, and the costs add up over the whole pattern, lookaheads included. Atoms that can match
   characters above U+FFFF, counted repeats and repeated groups weigh the most, so ``\d\w*\d{3}-`` is accepted and
-  ``\d\w*\d{4}-`` is not. An anchored pattern may have ``LONG_PATHS`` times as much.
+  ``\d\w*\d{4}-`` is not. A long quantifier after more than ``_MAX_SIZE`` groups,
+  classes and repeats weighs double. An anchored pattern may have ``LONG_PATHS`` times as much.
 
 A pattern longer than ``MAX_PATTERN_LENGTH`` code points is refused too. These limits bound a search only on a
 short attribute, so ``matches`` never matches one longer than ``MAX_SUBJECT_LENGTH`` code points.
@@ -74,12 +75,12 @@ _NARROW_ATOM: Final = 4
 _WIDE_ATOM: Final = 14
 _LONG_WEIGHTS: Final = (12, 19)
 _LONG_COUNTED_WEIGHTS: Final = (23, 33)
-_DELIMITED_WEIGHTS: Final = (14, 19)
+_DELIMITED_WEIGHTS: Final = (17, 19)
 _OPTIONAL_WEIGHTS: Final = (7, 17)
 _UNROLLED_WEIGHTS: Final = (12, 27)
 _SHORT_COUNTED_WEIGHTS: Final = (26, 52)
 _BOUNDARY: Final = 10
-_BRANCH: Final = 3
+_BRANCH: Final = 6
 _EDGE: Final = 2
 _LOOKAHEAD: Final = 15
 _CAPTURE: Final = 15
@@ -394,11 +395,13 @@ class _Group:
         atoms: The characters of each atom read so far, a nested group counting as one.
         delimited: Whether the group so far is one atom, then one quantified atom that shares no character with it.
         work: The work of the pattern up to where the group opened.
+        size: The size of the pattern up to where the group opened.
     """
 
     kind: _GroupKind
     entry: list[_Run]
     work: int = 0
+    size: int = 0
     complex: bool = False
     exits: list[_Run] = field(default_factory=list[_Run])
     consumed: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
@@ -442,7 +445,8 @@ class _Tokenizer:
     read so far, which multiplies the cost of whatever follows. ``_work`` estimates the steps of a whole search, and
     ``_atom_group`` is the kind of group the last atom is, or ``None``, and ``_group_work`` the work inside that group.
     ``_work_before_atom`` is the work without the last atom, for a repeat of zero. ``_size`` counts the parts read so
-    far other than plain characters. The first of ``_groups`` stands
+    far other than plain characters, with an exact or bounded repeat counting up to ``_UNROLLED_REPEATS`` times, and
+    ``_atom_size`` is the last atom's share. The first of ``_groups`` stands
     for the whole pattern.
     """
 
@@ -475,6 +479,7 @@ class _Tokenizer:
         self._atom_group: _GroupKind | None = None
         self._work_before_atom = 0
         self._size = 0
+        self._atom_size = 0
         self._max_work = MAX_WORK * (LONG_PATHS if anchored else 1)
 
     def _spend(self, weight: int, paths: int) -> None:
@@ -684,6 +689,7 @@ class _Tokenizer:
         paths = max([self._ambiguity, *(run.paths for run in self._runs if run.rereads(chars))])
         self._spend(_WIDE_ATOM if _is_wide(chars) else _NARROW_ATOM, paths)
         self._group_work = 0
+        self._atom_size = 1
         self._atom_group = None
         self._before_atom = self._runs
         self._atom = chars
@@ -768,6 +774,7 @@ class _Tokenizer:
         short = high if high is not None and high <= MAX_SHORT_REPEAT else 1
         if high == 0:
             self._work = self._work_before_atom
+        self._size += self._atom_size * max(min(high or low, _UNROLLED_REPEATS) - 1, 0)
         weight = self._weigh_repeat(low, high, delimited=delimiter is not None)
         self._spend(weight, max(paths, short * crossing, apart))
         self._spend(max(short - 1, 0), self._group_work)
@@ -893,6 +900,7 @@ class _Tokenizer:
         self._before_atom = group.entry
         self._group_work = (self._work - group.work) // self._alternatives
         self._work_before_atom = group.work
+        self._atom_size = self._size - group.size
         self._atom_group = group.kind
         if group.kind == "lookahead":
             self._runs = group.entry
@@ -938,8 +946,9 @@ class _Tokenizer:
             self._size += _LOOKAHEAD_SIZE if kind == "lookahead" else 0
             self._groups[-1].leading = False
             work = self._work
+            size = self._size - _TOKEN_SIZES[char]
             self._spend(_GROUP_WEIGHTS[kind], self._reach())
-            self._groups.append(_Group(kind, entry=self._runs, work=work))
+            self._groups.append(_Group(kind, entry=self._runs, work=work, size=size))
             return False
         if char in {"]", "}"}:
             raise _RejectedError

@@ -38,7 +38,8 @@
  * - More than {@link MAX_WORK} estimated work in total. Every atom, assertion, alternative and
  *   quantifier costs a weight times the ways to reach it, and the costs add up over the whole
  *   pattern, lookaheads included. Atoms that can match characters above U+FFFF, counted repeats and
- *   repeated groups weigh the most, so `\d\w*\d{3}-` is accepted and `\d\w*\d{4}-` is not. An anchored
+ *   repeated groups weigh the most, so `\d\w*\d{3}-` is accepted and `\d\w*\d{4}-` is not. A long
+ *   quantifier after more than {@link MAX_SIZE} groups, classes and repeats weighs double. An anchored
  *   pattern may have {@link LONG_PATHS} times as much.
  *
  * A pattern longer than {@link MAX_PATTERN_LENGTH} code points is refused too. These limits bound a
@@ -117,20 +118,21 @@ const NARROW_ATOM = 4;
 const WIDE_ATOM = 14;
 const LONG_WEIGHTS: Weights = [12, 19];
 const LONG_COUNTED_WEIGHTS: Weights = [23, 33];
-const DELIMITED_WEIGHTS: Weights = [14, 19];
+const DELIMITED_WEIGHTS: Weights = [17, 19];
 const OPTIONAL_WEIGHTS: Weights = [7, 17];
 const UNROLLED_WEIGHTS: Weights = [12, 27];
 const SHORT_COUNTED_WEIGHTS: Weights = [26, 52];
 const BOUNDARY = 10;
-const BRANCH = 3;
+const BRANCH = 6;
 const EDGE = 2;
 const CAPTURE = 15;
 const SKIPPED_ATOM = 5;
 const SKIPPED_GROUP = 14;
 const MAX_SIZE = 24;
+const GROUP_SIZE = 2;
 const LOOKAHEAD_SIZE = 2;
 const TOKEN_SIZES: ReadonlyMap<string, number> = new Map([
-  ['(', 2],
+  ['(', GROUP_SIZE],
   ['|', 2],
   ...Array.from('[\\.^$*+?{', (char): [string, number] => [char, 1]),
 ]);
@@ -438,6 +440,8 @@ interface Group {
   delimited: boolean;
   /** The work of the pattern up to where the group opened. */
   readonly work: number;
+  /** The size of the pattern up to where the group opened. */
+  readonly size: number;
 }
 
 /**
@@ -446,10 +450,12 @@ interface Group {
  * @param kind - The kind of group.
  * @param entry - The live runs where it opens.
  * @param work - The work of the pattern up to where the group opens.
+ * @param size - The size of the pattern up to where the group opens.
  * @returns The group.
  */
-function openGroup(kind: GroupKind, entry: readonly Run[], work: number): Group {
+function openGroup(kind: GroupKind, entry: readonly Run[], work: number, size: number): Group {
   return {
+    size,
     work,
     kind,
     complex: false,
@@ -542,15 +548,18 @@ function markComplex(group: Group): void {
  * `runs` holds the quantifiers whose end is still ambiguous at the current position, and
  * `beforeAtom` is its value before the last atom. `ambiguity` is how many ways linked quantifiers can
  * divide the text read so far, which multiplies the cost of whatever follows. `work` estimates the
- * steps of a whole search, and `atomGroup` is the kind of group the last atom is, if any, and
- * `groupWork` the work inside that group. `workBeforeAtom` is the work without the last
- * atom, for a repeat of zero. `size` counts the parts read so far other than plain characters. `group` is the innermost open group, or stands for the whole pattern, and `outer` holds the groups around it.
+ * steps of a whole search, `atomGroup` is the kind of group the last atom is, if any, and `groupWork`
+ * the work inside that group. `workBeforeAtom` is the work without the last atom, for a repeat of
+ * zero. `size` counts the parts read so far other than plain characters, with an exact or bounded
+ * repeat counting up to {@link UNROLLED_REPEATS} times, and `atomSize` is the last atom's share.
+ * `group` is the innermost open group, or stands for the whole pattern, and `outer` holds the groups
+ * around it.
  */
 class Tokenizer {
   private readonly chars: readonly string[];
   private position = 0;
   private readonly outer: Group[] = [];
-  private group = openGroup('plain', [], 0);
+  private group = openGroup('plain', [], 0, 0);
   private complexAtom = false;
   private delimiter: CharSet | undefined;
   private runs: readonly Run[] = [];
@@ -568,6 +577,7 @@ class Tokenizer {
   private atomGroup: GroupKind | undefined;
   private workBeforeAtom = 0;
   private size = 0;
+  private atomSize = 0;
   private readonly maxWork: number;
 
   /**
@@ -816,6 +826,7 @@ class Tokenizer {
     const paths = Math.max(this.ambiguity, ...reread.map((run) => run.paths));
     this.spend(isWide(chars) ? WIDE_ATOM : NARROW_ATOM, paths);
     this.groupWork = 0;
+    this.atomSize = 1;
     this.atomGroup = undefined;
     this.beforeAtom = this.runs;
     this.atom = chars;
@@ -903,6 +914,8 @@ class Tokenizer {
     if (high === 0) {
       this.work = this.workBeforeAtom;
     }
+    const repeats = high === Infinity ? low : high;
+    this.size += this.atomSize * Math.max(Math.min(repeats, UNROLLED_REPEATS) - 1, 0);
     const weight = this.weighRepeat([low, high], delimiter !== undefined);
     this.spend(weight, Math.max(paths, short * crossing, apart));
     this.spend(Math.max(short - 1, 0), this.groupWork);
@@ -1038,6 +1051,7 @@ class Tokenizer {
     this.beforeAtom = group.entry;
     this.groupWork = Math.floor((this.work - group.work) / this.alternatives);
     this.workBeforeAtom = group.work;
+    this.atomSize = this.size - group.size;
     this.atomGroup = group.kind;
     if (group.kind === 'lookahead') {
       this.runs = group.entry;
@@ -1088,8 +1102,9 @@ class Tokenizer {
       const kind = this.groupOpening();
       this.size += kind === 'lookahead' ? LOOKAHEAD_SIZE : 0;
       const work = this.work;
+      const size = this.size - GROUP_SIZE;
       this.spend(GROUP_WEIGHTS[kind], this.reach());
-      this.group = openGroup(kind, this.runs, work);
+      this.group = openGroup(kind, this.runs, work, size);
       return false;
     }
     if (char === ']' || char === '}') {
