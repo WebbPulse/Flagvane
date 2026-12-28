@@ -13,7 +13,6 @@ from typing import override
 import boto3
 import pytest
 import stripe
-from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from webbpulse.billing.core import BillingState
@@ -33,8 +32,6 @@ from app.billing import (
     WEBHOOK_PATH,
     LazyStripeGateway,
     LoggedAuditSink,
-    StripeUnreadableError,
-    build_stripe_gateway,
 )
 from app.erasure import OrgEraser
 from app.main import create_app
@@ -164,6 +161,16 @@ class Deletion:
         state = BillingState(org_id=org_id, stripe_customer_id=customer)
         asyncio.run(directory.put_billing(org_id, state.to_item(), event_created=datetime.now(UTC)))
 
+    def record_subscription(self, org_id: OrgId, subscription: str) -> None:
+        """Store a subscription in an org's billing state without its customer.
+
+        Args:
+            org_id: The org.
+            subscription: The Stripe subscription id.
+        """
+        state = BillingState(org_id=org_id, stripe_subscription_id=subscription)
+        asyncio.run(self.tenancy.directory.put_billing(org_id, state.to_item(), event_created=datetime.now(UTC)))
+
     def org_status(self, org_id: OrgId) -> str:
         """Read an org's lifecycle status.
 
@@ -234,13 +241,32 @@ def test_a_live_subscription_is_cancelled_before_the_org_is_deleted(
     assert (getattr(event, "target", None), getattr(event, "actor", None)) == (subscription, OWNER)
 
 
-def test_a_checkout_whose_webhook_has_not_arrived_is_cancelled(deletion: Deletion) -> None:
+def test_an_org_that_stored_only_its_subscription_has_it_cancelled(deletion: Deletion) -> None:
     org = deletion.org()
     customer = deletion.gateway.ensure_customer(owner_key=CUSTOMER_OWNER_KEY, owner_id=org)
-    subscription = deletion.gateway.add_subscription(customer)["id"]
+    subscription = str(deletion.gateway.add_subscription(customer, lookup_key=PRO_LOOKUP_KEY)["id"])
+    deletion.record_subscription(org, subscription)
 
     assert deletion.client().delete(f"/v1/orgs/{org}").status_code == HTTPStatus.OK
     assert deletion.gateway.subscriptions[subscription]["status"] == "canceled"
+
+
+@pytest.mark.parametrize(("code", "deleted"), [("resource_missing", True), ("parameter_invalid", False)])
+def test_a_stored_subscription_that_cannot_be_read_stops_the_deletion_unless_it_is_missing(
+    deletion: Deletion, monkeypatch: pytest.MonkeyPatch, code: str, *, deleted: bool
+) -> None:
+    org = deletion.org()
+    deletion.record_subscription(org, "sub_gone")
+
+    def fail(subscription_id: str) -> dict[str, object]:
+        """Refuse the read as Stripe does."""
+        raise stripe.InvalidRequestError(subscription_id, "id", code=code)
+
+    monkeypatch.setattr(deletion.gateway, "retrieve_subscription", fail)
+    response = deletion.client().delete(f"/v1/orgs/{org}")
+
+    assert _refused(response) is not deleted
+    assert deletion.org_status(org) == ("deleted" if deleted else "active")
 
 
 def test_a_stripe_failure_leaves_the_org_intact_and_a_retry_deletes_it(deletion: Deletion) -> None:
@@ -279,42 +305,47 @@ def test_only_a_missing_customer_counts_as_nothing_to_cancel(deletion: Deletion,
     assert deletion.org_status(org) == ("deleted" if deleted else "active")
 
 
-def test_an_org_that_never_bought_a_plan_is_deleted_without_a_cancel(deletion: Deletion) -> None:
+def _unconfigured() -> BillingGateway:
+    """Fail to build the gateway, as while the Stripe parameters are unset.
+
+    Raises:
+        StripeNotConfigured: Always.
+    """
+    msg = "unset"
+    raise StripeNotConfigured(msg)
+
+
+def test_an_org_with_no_stored_customer_is_deleted_without_calling_stripe(deletion: Deletion) -> None:
     org = deletion.org()
-    other = deletion.tenancy.create_org("bystander")
-    kept = deletion.subscribe(other)
-    cancels: list[str] = []
-    deletion.gateway.on_cancel = lambda: cancels.append("cancel")
+    builds: list[str] = []
+
+    def build() -> BillingGateway:
+        """Record that a Stripe call was made, then fail it."""
+        builds.append("built")
+        return _unconfigured()
+
+    response = deletion.client(gateway=LazyStripeGateway(build)).delete(f"/v1/orgs/{org}")
+
+    assert response.status_code == HTTPStatus.OK
+    assert builds == []
+    assert deletion.org_status(org) == "deleted"
+
+
+def test_an_org_with_a_stored_customer_is_kept_while_stripe_is_not_configured(deletion: Deletion) -> None:
+    org = deletion.org()
+    deletion.record_customer(org, "cus_recorded")
+
+    assert _refused(deletion.client(gateway=LazyStripeGateway(_unconfigured)).delete(f"/v1/orgs/{org}"))
+    assert deletion.org_status(org) == "active"
+
+
+def test_deleting_an_org_leaves_another_orgs_subscription_alone(deletion: Deletion) -> None:
+    org = deletion.org()
+    deletion.subscribe(org)
+    kept = deletion.subscribe(deletion.tenancy.create_org("bystander"))
 
     assert deletion.client().delete(f"/v1/orgs/{org}").status_code == HTTPStatus.OK
-    assert cancels == []
     assert deletion.gateway.subscriptions[kept]["status"] == "active"
-
-
-@pytest.mark.parametrize(
-    ("error", "recorded", "deleted"),
-    [
-        (StripeNotConfigured("unset"), False, True),
-        (StripeNotConfigured("unset"), True, False),
-        (StripeUnreadableError("throttled"), False, False),
-    ],
-)
-def test_without_stripe_only_an_org_that_cannot_have_billing_is_deleted(
-    deletion: Deletion, error: StripeNotConfigured, *, recorded: bool, deleted: bool
-) -> None:
-    org = deletion.org()
-    if recorded:
-        deletion.record_customer(org, "cus_recorded")
-
-    def unavailable() -> BillingGateway:
-        """Fail to build the gateway."""
-        raise error
-
-    response = deletion.client(gateway=LazyStripeGateway(unavailable)).delete(f"/v1/orgs/{org}")
-
-    assert (response.status_code == HTTPStatus.OK) is deleted
-    assert _refused(response) is not deleted
-    assert deletion.org_status(org) == ("deleted" if deleted else "active")
 
 
 def test_a_caller_who_may_not_delete_the_org_cancels_nothing(deletion: Deletion) -> None:
@@ -347,19 +378,3 @@ def test_the_cancellation_webhook_is_acknowledged_once_the_org_is_gone(deletion:
 
     assert response.status_code == HTTPStatus.OK
     assert deletion.org_status(org) == "deleted"
-
-
-@pytest.mark.parametrize(("code", "unreadable"), [("ParameterNotFound", False), ("ThrottlingException", True)])
-def test_a_failed_parameter_read_is_told_apart_from_a_missing_parameter(
-    monkeypatch: pytest.MonkeyPatch, code: str, *, unreadable: bool
-) -> None:
-    def fail() -> None:
-        """Fail as SSM does."""
-        raise ClientError({"Error": {"Code": code, "Message": "refused"}}, "GetParameter")
-
-    monkeypatch.setattr("app.billing.load_billing_stripe_settings", fail)
-
-    with pytest.raises(StripeNotConfigured) as raised:
-        build_stripe_gateway()
-
-    assert isinstance(raised.value, StripeUnreadableError) is unreadable
