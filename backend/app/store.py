@@ -34,6 +34,7 @@ from typing import Final
 from boto3.dynamodb.conditions import Attr, ConditionBase
 from pydantic import BaseModel
 from webbpulse.dynamodb import ConditionFailed
+from webbpulse.pagination import PageResult, aiter_all
 from webbpulse.tenancy.core import OrgContext, OrgPage
 from webbpulse.tenancy.store import MAX_QUERY_LIMIT, OrgScopedRepository
 
@@ -882,14 +883,20 @@ class FlagStore:
         Returns:
             The resources, in key order.
         """
-        resources: list[R] = []
-        cursor: str | None = None
-        while True:
+
+        async def source(cursor: str | None) -> PageResult[R, str]:
+            """Read one page of the kind's resources.
+
+            Args:
+                cursor: The cursor to resume from, or `None` for the first page.
+
+            Returns:
+                The page and the cursor for the next one.
+            """
             page = await self._page(ctx, kind, *parts, cursor=cursor, limit=MAX_QUERY_LIMIT, include_archived=True)
-            resources.extend(page.items)
-            cursor = page.cursor
-            if cursor is None:
-                return resources
+            return PageResult(items=page.items, next_cursor=page.cursor)
+
+        return [resource async for resource in aiter_all(source, reason="completeness-check")]
 
     async def _configurations(
         self, ctx: OrgContext, project_key: str, environment_key: str
@@ -904,20 +911,31 @@ class FlagStore:
         Returns:
             The configurations keyed by flag key; flags never configured here are absent.
         """
-        configurations: dict[str, FlagEnvironment] = {}
-        cursor: str | None = None
-        while True:
+
+        async def source(cursor: str | None) -> PageResult[FlagEnvironment, str]:
+            """Read one page of the environment's flag configurations.
+
+            Args:
+                cursor: The cursor to resume from, or `None` for the first page.
+
+            Returns:
+                The page and the cursor for the next one.
+            """
             page = await self.table.query(
                 ctx, FLAG_CONFIG, parts=(project_key, environment_key), cursor=cursor, limit=MAX_QUERY_LIMIT
             )
-            for item in page.items:
-                configuration = _StoredConfiguration.model_validate_json(str(item[DOC])).with_targeting(
+            configurations = [
+                _StoredConfiguration.model_validate_json(str(item[DOC])).with_targeting(
                     Targeting.model_validate_json(str(item[TARGETING]))
                 )
-                configurations[configuration.flag_key] = configuration
-            cursor = page.cursor
-            if cursor is None:
-                return configurations
+                for item in page.items
+            ]
+            return PageResult(items=configurations, next_cursor=page.cursor)
+
+        return {
+            configuration.flag_key: configuration
+            async for configuration in aiter_all(source, reason="completeness-check")
+        }
 
     async def environment_flags(
         self, ctx: OrgContext, project_key: str, environment_key: str

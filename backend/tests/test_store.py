@@ -1,10 +1,11 @@
 """Tests for the flag store's tenant isolation and optimistic concurrency, below the HTTP layer."""
 
 import asyncio
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Mapping, Sequence
 
 import pytest
-from webbpulse.tenancy.core import OrgContext, WriteCondition
+from webbpulse.tenancy.core import OrgContext, OrgItem, OrgPage, WriteCondition
 
 from app.models import (
     EnvironmentCreate,
@@ -18,7 +19,7 @@ from app.models import (
     Targeting,
     Variation,
 )
-from app.store import FLAG_CONFIG, TARGETING, NotFoundError, VersionConflictError
+from app.store import FLAG, FLAG_CONFIG, TARGETING, NotFoundError, VersionConflictError
 from tests.conftest import OUTSIDER, OWNER, Tenancy
 
 
@@ -162,3 +163,63 @@ def test_targeting_is_stored_in_its_own_attribute(tenancy: Tenancy) -> None:
     assert item is not None
     assert Targeting.model_validate_json(str(item[TARGETING])) == targeting
     assert TARGETING not in str(item["doc"])
+
+
+def test_environment_flags_reads_every_page_in_key_order(monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy) -> None:
+    """Flags and configurations split over several pages come back complete, in key order."""
+    acme = _context(tenancy, "acme", OWNER)
+    store = tenancy.store
+    keys = ["a", "b", "c", "d", "e"]
+    asyncio.run(store.create_project(acme, ProjectCreate(key="web", name="Web")))
+    asyncio.run(store.create_environment(acme, "web", EnvironmentCreate(key="prod", name="Prod")))
+    for key in reversed(keys):
+        body = FlagCreate(
+            key=key,
+            name=key,
+            kind="boolean",
+            variations=[Variation(value=True), Variation(value=False)],
+            defaults=FlagDefaults(on_variation=0, off_variation=1),
+        )
+        asyncio.run(store.create_flag(acme, "web", body))
+        update = FlagEnvironmentUpdate(version=0, on=True, targeting=Targeting(fallthrough=Serve(variation=0)))
+        asyncio.run(store.put_flag_environment(acme, "web", key, "prod", update))
+    asyncio.run(store.set_flag_archived(acme, "web", "c", 1, archived=True))
+    query = store.table.query
+    pages: Counter[str] = Counter()
+
+    async def two_at_a_time(
+        ctx: OrgContext, entity: str, *, parts: Sequence[str] = (), cursor: str | None = None, limit: int = 50
+    ) -> OrgPage[OrgItem]:
+        """Read a page of at most two items, counting the pages read for each entity.
+
+        Args:
+            ctx: The request's org context.
+            entity: The entity name.
+            parts: Parent identifiers in the partition key.
+            cursor: The cursor a previous page returned.
+            limit: The most items the store asked for.
+
+        Returns:
+            The page and the cursor for the next one.
+        """
+        pages[entity] += 1
+        return await query(ctx, entity, parts=parts, cursor=cursor, limit=min(limit, 2))
+
+    monkeypatch.setattr(store.table, "query", two_at_a_time)
+
+    pairs = asyncio.run(store.environment_flags(acme, "web", "prod"))
+
+    assert [flag.key for flag, _ in pairs] == keys
+    assert [flag.key for flag, _ in pairs if flag.archived] == ["c"]
+    assert [(configuration.flag_key, configuration.on) for _, configuration in pairs] == [(key, True) for key in keys]
+    assert pages == {FLAG: 3, FLAG_CONFIG: 3}
+
+
+def test_environment_flags_of_a_project_without_flags_is_empty(tenancy: Tenancy) -> None:
+    """An environment whose project has no flags reads as an empty list."""
+    acme = _context(tenancy, "acme", OWNER)
+    store = tenancy.store
+    asyncio.run(store.create_project(acme, ProjectCreate(key="web", name="Web")))
+    asyncio.run(store.create_environment(acme, "web", EnvironmentCreate(key="prod", name="Prod")))
+
+    assert asyncio.run(store.environment_flags(acme, "web", "prod")) == []
