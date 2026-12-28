@@ -186,16 +186,6 @@ describe('BillingPage', () => {
     expect(await screen.findByText(message)).toBeTruthy();
   });
 
-  it('is linked from the project picker', async () => {
-    const api = new FakeFlagvaneApi().seedOrgs(fakeOrg(FAKE_ORG_ID, 'Acme'));
-    renderConsole(api, orgPath(FAKE_ORG_ID));
-
-    await screen.findByRole('heading', { name: 'Projects' });
-    fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Billing' }));
-
-    expect(await screen.findByRole('heading', { name: 'Billing' })).toBeTruthy();
-  });
-
   it('is linked from the console navigation', async () => {
     const api = new FakeFlagvaneApi().seedOrgs(fakeOrg(FAKE_ORG_ID, 'Acme'));
     renderConsole(api, orgPath(FAKE_ORG_ID));

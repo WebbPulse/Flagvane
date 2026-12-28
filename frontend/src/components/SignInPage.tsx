@@ -10,6 +10,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { REGISTER_PATH, VERIFIED_PARAM } from '../routes';
+import { SignalHoist } from './Brand';
 import { ErrorList } from './ErrorList';
 
 /** Shown for any refused sign-in, so the page never says which field was wrong. */
@@ -74,48 +75,51 @@ export function SignInPage({ handOffPaths, identityOrigin, onHandOff }: SignInPa
   };
 
   return (
-    <section>
-      <h2>Sign in</h2>
-      {justVerified ? <p role="status">{EMAIL_VERIFIED}</p> : null}
-      <ErrorList messages={problem === null ? [] : [problem]} />
-      <form onSubmit={submit}>
-        <Field label="Email">
-          {(control) => (
-            <Input
-              {...control}
-              name="email"
-              type="email"
-              autoComplete="username"
-              required
-              value={email}
-              onChange={(event) => {
-                setEmail(event.target.value);
-              }}
-            />
-          )}
-        </Field>
-        <Field label="Password">
-          {(control) => (
-            <Input
-              {...control}
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(event) => {
-                setPassword(event.target.value);
-              }}
-            />
-          )}
-        </Field>
-        <Button type="submit" loading={isBusy}>
-          Sign in
-        </Button>
-      </form>
-      <p>
-        New to Flagvane? <Link to={REGISTER_PATH}>Create an account</Link>
-      </p>
+    <section className="fv-sign-in">
+      <SignalHoist />
+      <div className="fv-sign-in-card">
+        <h2>Sign in</h2>
+        {justVerified ? <p role="status">{EMAIL_VERIFIED}</p> : null}
+        <ErrorList messages={problem === null ? [] : [problem]} />
+        <form onSubmit={submit}>
+          <Field label="Email">
+            {(control) => (
+              <Input
+                {...control}
+                name="email"
+                type="email"
+                autoComplete="username"
+                required
+                value={email}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                }}
+              />
+            )}
+          </Field>
+          <Field label="Password">
+            {(control) => (
+              <Input
+                {...control}
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                }}
+              />
+            )}
+          </Field>
+          <Button type="submit" loading={isBusy}>
+            Sign in
+          </Button>
+        </form>
+        <p>
+          New to Flagvane? <Link to={REGISTER_PATH}>Create an account</Link>
+        </p>
+      </div>
     </section>
   );
 }

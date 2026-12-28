@@ -14,12 +14,41 @@ export const queryKeys = {
    */
   myOrgs: (): QueryKey => ['my-orgs'],
   /**
+   * An org's members.
+   *
+   * @param org - The org id.
+   * @returns The key.
+   */
+  members: (org: string): QueryKey => ['members', org],
+  /**
+   * An org's pending invites.
+   *
+   * @param org - The org id.
+   * @returns The key.
+   */
+  invites: (org: string): QueryKey => ['invites', org],
+  /**
    * An org's projects.
    *
    * @param org - The org id.
    * @returns The key.
    */
   projects: (org: string): QueryKey => ['projects', org],
+  /**
+   * Every project of an org, read to find the archived ones.
+   *
+   * @param org - The org id.
+   * @returns The key.
+   */
+  archivedProjects: (org: string): QueryKey => ['archived-projects', org],
+  /**
+   * One project.
+   *
+   * @param org - The org id.
+   * @param project - The project key.
+   * @returns The key.
+   */
+  project: (org: string, project: string): QueryKey => ['project', org, project],
   /**
    * A project's environments, the flag list's columns.
    *
@@ -36,6 +65,14 @@ export const queryKeys = {
    * @returns The key.
    */
   flags: (org: string, project: string): QueryKey => ['flags', org, project],
+  /**
+   * A project's archived flags.
+   *
+   * @param org - The org id.
+   * @param project - The project key.
+   * @returns The key.
+   */
+  archivedFlags: (org: string, project: string): QueryKey => ['archived-flags', org, project],
   /**
    * One flag.
    *

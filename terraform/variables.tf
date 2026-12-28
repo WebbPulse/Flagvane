@@ -19,6 +19,23 @@ variable "environment" {
   }
 }
 
+variable "staging_profile" { # tflint-ignore: terraform_unused_declarations
+  description = "How much of the stack this environment provisions. 'none' switches the environment off. Set on the workspace by WebbPulse-Platform."
+  type        = string
+  default     = "full"
+  nullable    = false
+
+  validation {
+    condition     = contains(["none", "reduced", "full"], var.staging_profile)
+    error_message = "staging_profile must be one of 'none', 'reduced', or 'full'."
+  }
+
+  validation {
+    condition     = var.staging_profile != "none"
+    error_message = "Refusing to plan: staging_profile is 'none', so this environment is switched off and no resources should be created in it. To stand this environment up, change staging_profile to 'reduced' or 'full' on the workspace in WebbPulse-Platform."
+  }
+}
+
 variable "log_retention_days" {
   description = "Days the API function's CloudWatch log group keeps events."
   type        = number
@@ -128,14 +145,15 @@ variable "staging_access_users" {
   }
 }
 
-variable "email_from" {
-  description = "Sender address of the identity emails: verification, password reset and change notices. Flagvane has no sending domain yet, so it is verified in SES as a single address identity; SES mails a confirmation link to it on the first apply, and sending fails until that link is opened."
-  type        = string
+variable "staging_gate_origin_verify_version" {
+  description = "Version of the staging access gate's origin-verify value. Raise it in env/staging.tfvars to generate a fresh value in SSM and recycle the gate authorizer in the same apply. Production has no gate and ignores it."
+  type        = number
+  default     = 1
   nullable    = false
 
   validation {
-    condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.email_from))
-    error_message = "email_from must be a single email address such as flagvane@webbpulse.com."
+    condition     = var.staging_gate_origin_verify_version >= 1 && floor(var.staging_gate_origin_verify_version) == var.staging_gate_origin_verify_version
+    error_message = "staging_gate_origin_verify_version must be a whole number of one or more."
   }
 }
 

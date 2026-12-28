@@ -86,6 +86,25 @@ describe('FlagCreatePage', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it.each(['archived', 'new', 'Archived', 'NEW'])(
+    'refuses the reserved key %s without calling the API',
+    async (key) => {
+      const api = seeded();
+      const create = vi.spyOn(api, 'createFlag');
+      renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web/flags/new`);
+      await screen.findByRole('heading', { name: 'New flag' });
+
+      type('Key', key);
+      type('Name', 'Dark mode');
+      fireEvent.click(screen.getByRole('button', { name: 'Create flag' }));
+
+      expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toContain(
+        'key: This key is reserved. Choose another key.',
+      );
+      expect(create).not.toHaveBeenCalled();
+    },
+  );
+
   it('shows the error and stays on the form when the API refuses', async () => {
     const api = seeded();
     vi.spyOn(api, 'createFlag').mockRejectedValue(new Error('boom'));

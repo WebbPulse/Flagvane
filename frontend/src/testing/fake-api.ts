@@ -9,6 +9,7 @@
 import { ApiError, createApiClient, type ApiClient } from '@webbpulse/api-client';
 import type { BillingSummary, PlanView } from '@webbpulse/billing';
 import {
+  isOrgRole,
   parseOrgId,
   type OrgDeletionReceipt,
   type OrgRole,
@@ -16,6 +17,8 @@ import {
 } from '@webbpulse/tenancy';
 
 import type { FlagvaneApi, ListOptions } from '../api/flagvane';
+import type { PendingInvite } from '../api/invites';
+import type { OrgMember } from '../api/members';
 import type {
   Environment,
   Evaluation,
@@ -28,6 +31,7 @@ import type {
   SdkKeyKind,
   Targeting,
 } from '../api/schemas';
+import { FAKE_USER_ID } from './fake-auth';
 
 /** The timestamp every fake record carries. */
 const NOW = '2026-12-09T12:00:00Z';
@@ -75,7 +79,13 @@ function conflict(): ApiError {
   return new ApiError({
     status: 409,
     statusText: 'Conflict',
-    body: { detail: 'The version is stale.' },
+    body: {
+      success: false,
+      status: 409,
+      message: 'The resource changed since it was read; re-read it and retry.',
+      request_id: 'req-fake',
+      error_code: 'version_conflict',
+    },
     url: 'fake',
     method: 'PUT',
   });
@@ -92,6 +102,28 @@ function slugTaken(): ApiError {
     statusText: 'Conflict',
     body: { detail: 'That slug is already taken.', error_code: 'slug_unavailable' },
     url: '/v1/orgs',
+    method: 'POST',
+  });
+}
+
+/**
+ * Builds the API error the real API answers for a key already held, by an
+ * archived record too.
+ *
+ * @returns The error.
+ */
+function keyTaken(): ApiError {
+  return new ApiError({
+    status: 409,
+    statusText: 'Conflict',
+    body: {
+      success: false,
+      status: 409,
+      message: 'A resource with that key already exists.',
+      request_id: 'req-fake',
+      error_code: 'already_exists',
+    },
+    url: 'fake',
     method: 'POST',
   });
 }
@@ -240,6 +272,92 @@ function lookupKeyOf(body: RequestInit['body']): string | null {
     return null;
   }
   return typeof parsed.lookup_key === 'string' ? parsed.lookup_key : null;
+}
+
+/**
+ * Reads the role of a member role change's body.
+ *
+ * @param body - The request body.
+ * @returns The role, or null when the body has none.
+ */
+function roleOf(body: RequestInit['body']): OrgRole | null {
+  if (typeof body !== 'string') {
+    return null;
+  }
+  const parsed: unknown = JSON.parse(body);
+  if (typeof parsed !== 'object' || parsed === null || !('role' in parsed)) {
+    return null;
+  }
+  return isOrgRole(parsed.role) ? parsed.role : null;
+}
+
+/** The message the API refuses to leave an org without an owner with. */
+export const LAST_OWNER_MESSAGE = 'An org must keep at least one owner; transfer ownership first.';
+
+/**
+ * Builds a member record.
+ *
+ * @param userId - The member's user id.
+ * @param role - Their role.
+ * @returns The member.
+ */
+export function fakeMember(userId: string, role: OrgRole): OrgMember {
+  return { user_id: userId, role, created_at: NOW };
+}
+
+/** The address of {@link fakeInvite}'s invitee, unless another is given. */
+export const FAKE_INVITEE = 'grace@example.com';
+
+/**
+ * Builds a pending invite record.
+ *
+ * @param inviteId - The invite's id.
+ * @param role - The role accepting grants.
+ * @param change - Fields that differ from a live invite to {@link FAKE_INVITEE}.
+ * @returns The invite.
+ */
+export function fakeInvite(
+  inviteId: string,
+  role: OrgRole = 'member',
+  change: Partial<PendingInvite> = {},
+): PendingInvite {
+  return {
+    invite_id: inviteId,
+    email: FAKE_INVITEE,
+    role,
+    invited_by: FAKE_USER_ID,
+    created_at: NOW,
+    expires_at: '2027-01-08T12:00:00Z',
+    expired: false,
+    ...change,
+  };
+}
+
+/** How the fake refuses an invite request: the status and the `error_code`. */
+export interface FakeRefusal {
+  /** The HTTP status. */
+  status: number;
+  /** The envelope's `error_code`. */
+  code: string;
+}
+
+/**
+ * Reads one string field of a JSON request body.
+ *
+ * @param body - The request body.
+ * @param field - The field's name.
+ * @returns The value, or null when it is missing or not a string.
+ */
+function stringField(body: RequestInit['body'], field: string): string | null {
+  if (typeof body !== 'string') {
+    return null;
+  }
+  const parsed: unknown = JSON.parse(body);
+  if (typeof parsed !== 'object' || parsed === null) {
+    return null;
+  }
+  const value: unknown = Reflect.get(parsed, field);
+  return typeof value === 'string' ? value : null;
 }
 
 /** The Free plan, as the API reports it. */
@@ -418,10 +536,47 @@ export function fakeFlag(project: string, key: string, name: string): Flag {
   };
 }
 
+/**
+ * Builds the response the real API refuses an invite request with.
+ *
+ * @param refusal - The status and the `error_code`.
+ * @returns The response, in the WebbPulse envelope.
+ */
+function refusedInvite({ status, code }: FakeRefusal): Response {
+  return jsonResponse(
+    {
+      success: false,
+      status,
+      message: `The API refused with ${code}.`,
+      request_id: 'req-fake',
+      error_code: code,
+    },
+    status,
+  );
+}
+
 /** The in-memory API; one org, any number of projects. */
 export class FakeFlagvaneApi implements FlagvaneApi {
   /** The signed-in user's orgs, in the order the API lists them. */
   readonly orgs: OrgSummary[] = [];
+  /** The org's members, oldest first; {@link FAKE_USER_ID} is the signed-in user. */
+  readonly members: OrgMember[] = [];
+  /** The status every member route fails with, or undefined to answer normally. */
+  memberFailure: number | undefined = undefined;
+  /** The org's pending invites, oldest first. */
+  readonly invites: PendingInvite[] = [];
+  /** How every invite request is refused, or undefined to answer normally. */
+  inviteRefusal: FakeRefusal | undefined = undefined;
+  /** Whether the mail provider takes an invite's message. */
+  inviteMailSent = true;
+  /** The ids of the invites resent, in order. */
+  readonly resentInvites: string[] = [];
+  /** The tokens sent to the accept route, in order. */
+  readonly acceptedTokens: string[] = [];
+  /** The org accepting an invite joins. */
+  invitedOrg: OrgSummary | undefined = undefined;
+  /** The URL of every HTTP request the fake answered, in order. */
+  readonly requestedUrls: string[] = [];
   /** Projects by key. */
   readonly projects = new Map<string, Project>();
   /** Environments by `project/environment`. */
@@ -442,7 +597,7 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   portalSessions = 0;
   /** Whether `GET /me/orgs` never answers, to hold pages in their loading state. */
   orgListPending = false;
-  /** Whether the org's subscription lapsed, so flag writes answer 402 `billing_lapsed`. */
+  /** Whether the org's subscription lapsed, so project and flag writes answer 402 `billing_lapsed`. */
   lapsed = false;
   /** SDK keys by `project/environment/id`, in minting order, never with a secret. */
   readonly sdkKeys = new Map<string, SdkKey>();
@@ -455,6 +610,7 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     baseUrl: FAKE_HTTP_ORIGIN,
     fetch: (input, init) => {
       const url = urlOf(input);
+      this.requestedUrls.push(url.href);
       if (this.orgListPending && url.pathname === '/me/orgs') {
         return new Promise<never>(() => undefined);
       }
@@ -497,7 +653,156 @@ export class FakeFlagvaneApi implements FlagvaneApi {
       this.portalSessions += 1;
       return jsonResponse({ url: FAKE_PORTAL_URL });
     }
+    if (method === 'POST' && url.pathname === '/me/invites/accept') {
+      return this.acceptInvite(init?.body);
+    }
+    const invitesPrefix = `/v1/orgs/${FAKE_ORG_ID}/invites`;
+    if (url.pathname === invitesPrefix || url.pathname.startsWith(`${invitesPrefix}/`)) {
+      return this.serveInvites(method, url.pathname.slice(invitesPrefix.length + 1), init?.body);
+    }
+    const membersPrefix = `/v1/orgs/${FAKE_ORG_ID}/members`;
+    if (url.pathname === membersPrefix || url.pathname.startsWith(`${membersPrefix}/`)) {
+      const userId = decodeURIComponent(url.pathname.slice(membersPrefix.length + 1));
+      return this.serveMembers(method, userId, init?.body);
+    }
+    if (method === 'DELETE' && url.pathname === `/v1/orgs/${FAKE_ORG_ID}/membership`) {
+      const left = this.replaceMember(FAKE_USER_ID, null);
+      if (left.ok) {
+        this.orgs.splice(
+          this.orgs.findIndex(({ orgId }) => orgId === FAKE_ORG_ID),
+          1,
+        );
+      }
+      return left;
+    }
     return jsonResponse({ detail: 'Not found.' }, 404);
+  }
+
+  /**
+   * Answers one acceptance: the refusal when one is set, else the invited org,
+   * which the signed-in user then belongs to.
+   *
+   * @param body - The request body.
+   * @returns The response.
+   */
+  private acceptInvite(body: RequestInit['body']): Response {
+    const token = stringField(body, 'token');
+    if (token === null) {
+      return jsonResponse({ detail: 'token is required.' }, 422);
+    }
+    this.acceptedTokens.push(token);
+    if (this.inviteRefusal !== undefined) {
+      return refusedInvite(this.inviteRefusal);
+    }
+    if (this.invitedOrg === undefined) {
+      return refusedInvite({ status: 404, code: 'invite_not_found' });
+    }
+    this.orgs.push(this.invitedOrg);
+    return jsonResponse(wireOrg(this.invitedOrg));
+  }
+
+  /**
+   * Answers one request to the org's invite routes.
+   *
+   * @param method - The HTTP method.
+   * @param rest - The path after the collection: empty, or `id/action`.
+   * @param body - The request body.
+   * @returns The response.
+   */
+  private serveInvites(method: string, rest: string, body: RequestInit['body']): Response {
+    if (this.inviteRefusal !== undefined) {
+      return refusedInvite(this.inviteRefusal);
+    }
+    if (method === 'GET') {
+      return jsonResponse(this.invites);
+    }
+    if (rest === '') {
+      const email = stringField(body, 'email');
+      const role = roleOf(body);
+      if (email === null || role === null) {
+        return jsonResponse({ detail: 'email and role are required.' }, 422);
+      }
+      const invite = fakeInvite(`invite-${String(this.invites.length + 1)}`, role, { email });
+      this.invites.push(invite);
+      return jsonResponse({ ...invite, email_sent: this.inviteMailSent }, 201);
+    }
+    const [inviteId, action] = rest.split('/');
+    const index = this.invites.findIndex(({ invite_id }) => invite_id === inviteId);
+    const current = this.invites[index];
+    if (current === undefined) {
+      return refusedInvite({ status: 404, code: 'invite_not_found' });
+    }
+    if (action === 'revoke') {
+      this.invites.splice(index, 1);
+      return new Response(null, { status: 204 });
+    }
+    this.resentInvites.push(current.invite_id);
+    const renewed = { ...current, expired: false };
+    this.invites[index] = renewed;
+    return jsonResponse({ ...renewed, email_sent: this.inviteMailSent });
+  }
+
+  /**
+   * Answers one request to the member routes, by the API's rules: only owners
+   * and admins manage members, and only an owner may touch or make an owner.
+   *
+   * @param method - The HTTP method.
+   * @param userId - The member the path names, or empty for the collection.
+   * @param body - The request body.
+   * @returns The response.
+   */
+  private serveMembers(method: string, userId: string, body: RequestInit['body']): Response {
+    if (this.memberFailure !== undefined) {
+      return jsonResponse({ detail: 'The members are unavailable.' }, this.memberFailure);
+    }
+    if (method === 'GET') {
+      return jsonResponse(this.members);
+    }
+    const target = this.members.find((member) => member.user_id === userId);
+    if (target === undefined) {
+      return jsonResponse({ detail: 'No such member in this org.', error_code: 'not_found' }, 404);
+    }
+    const role = method === 'PATCH' ? roleOf(body) : null;
+    if (method === 'PATCH' && role === null) {
+      return jsonResponse({ detail: 'role is required.' }, 422);
+    }
+    const caller = this.members.find((member) => member.user_id === FAKE_USER_ID)?.role;
+    const touchesOwner = target.role === 'owner' || role === 'owner';
+    if (caller !== 'owner' && (caller !== 'admin' || touchesOwner)) {
+      return jsonResponse({ detail: 'Forbidden.', error_code: 'forbidden' }, 403);
+    }
+    return this.replaceMember(userId, role);
+  }
+
+  /**
+   * Changes a member's role or removes them, refusing to leave no owner.
+   *
+   * @param userId - The member's user id.
+   * @param role - The new role, or null to remove them.
+   * @returns The changed member, a 204 for a removal, or the refusal.
+   */
+  private replaceMember(userId: string, role: OrgRole | null): Response {
+    const index = this.members.findIndex((member) => member.user_id === userId);
+    const current = this.members[index];
+    if (current === undefined) {
+      return jsonResponse({ detail: 'No such member in this org.', error_code: 'not_found' }, 404);
+    }
+    const owners = this.members.filter((member) => member.role === 'owner').length;
+    if (current.role === 'owner' && role !== 'owner' && owners === 1) {
+      return jsonResponse({ detail: LAST_OWNER_MESSAGE, error_code: 'last_owner' }, 409);
+    }
+    if (role === null) {
+      this.members.splice(index, 1);
+      return new Response(null, { status: 204 });
+    }
+    const changed: OrgMember = { ...current, role };
+    this.members[index] = changed;
+    this.orgs.forEach((summary, position) => {
+      if (userId === FAKE_USER_ID && summary.orgId === FAKE_ORG_ID) {
+        this.orgs[position] = { ...summary, role };
+      }
+    });
+    return jsonResponse(changed);
   }
 
   /**
@@ -554,6 +859,17 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   }
 
   /**
+   * Refuses a write while the org's subscription is lapsed.
+   *
+   * @throws ApiError A 402 when {@link FakeFlagvaneApi.lapsed} is set.
+   */
+  private checkWritable(): void {
+    if (this.lapsed) {
+      throw billingLapsed();
+    }
+  }
+
+  /**
    * Replaces a versioned record after checking the caller's version.
    *
    * @param map - Where it is stored.
@@ -586,6 +902,17 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    */
   seedOrgs(...orgs: OrgSummary[]): this {
     this.orgs.push(...orgs);
+    return this;
+  }
+
+  /**
+   * Adds members to the org the fake serves.
+   *
+   * @param members - The members, oldest first.
+   * @returns This API, for chaining.
+   */
+  seedMembers(...members: OrgMember[]): this {
+    this.members.push(...members);
     return this;
   }
 
@@ -627,20 +954,25 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The project.
    */
   getProject: FlagvaneApi['getProject'] = (_org, project) =>
-    Promise.resolve(this.found(this.projects, project));
+    answer(() => this.found(this.projects, project));
 
   /**
-   * Stores a new project.
+   * Stores a new project, refusing a key already held.
    *
    * @param _org - The org id; the fake holds one org.
    * @param body - The new record's fields.
    * @returns The project.
    */
-  createProject: FlagvaneApi['createProject'] = (_org, body) => {
-    const project = { ...fakeProject(body.key, body.name), description: body.description };
-    this.projects.set(project.key, project);
-    return Promise.resolve(project);
-  };
+  createProject: FlagvaneApi['createProject'] = (_org, body) =>
+    answer(() => {
+      this.checkWritable();
+      if (this.projects.has(body.key)) {
+        throw keyTaken();
+      }
+      const project = { ...fakeProject(body.key, body.name), description: body.description };
+      this.projects.set(project.key, project);
+      return project;
+    });
 
   /**
    * Changes a project after checking its version.
@@ -650,7 +982,10 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The changed project.
    */
   updateProject: FlagvaneApi['updateProject'] = (_org, project, { version, ...change }) =>
-    Promise.resolve(this.bump(this.projects, project, version, change));
+    answer(() => {
+      this.checkWritable();
+      return this.bump(this.projects, project, version, change);
+    });
 
   /**
    * Archives a project after checking its version.
@@ -661,7 +996,10 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The archived project.
    */
   archiveProject: FlagvaneApi['archiveProject'] = (_org, project, version) =>
-    Promise.resolve(this.bump(this.projects, project, version, { archived: true }));
+    answer(() => {
+      this.checkWritable();
+      return this.bump(this.projects, project, version, { archived: true });
+    });
 
   /**
    * Restores an archived project after checking its version.
@@ -672,7 +1010,10 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The restored project.
    */
   restoreProject: FlagvaneApi['restoreProject'] = (_org, project, version) =>
-    Promise.resolve(this.bump(this.projects, project, version, { archived: false }));
+    answer(() => {
+      this.checkWritable();
+      return this.bump(this.projects, project, version, { archived: false });
+    });
 
   /**
    * Lists one page of a project's environments.
@@ -763,8 +1104,11 @@ export class FakeFlagvaneApi implements FlagvaneApi {
   listFlags: FlagvaneApi['listFlags'] = (_org, project, options) =>
     Promise.resolve(
       this.visible(
-        [...this.flags.values()].filter((flag) => flag.project_key === project),
-        options,
+        [...this.flags.values()].filter(
+          (flag) =>
+            flag.project_key === project && (options?.archived === undefined || flag.archived),
+        ),
+        options?.archived === undefined ? options : { ...options, includeArchived: true },
       ),
     );
 
@@ -835,7 +1179,10 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The restored flag.
    */
   restoreFlag: FlagvaneApi['restoreFlag'] = (_org, project, flag, version) =>
-    Promise.resolve(this.bump(this.flags, `${project}/${flag}`, version, { archived: false }));
+    answer(() => {
+      this.checkWritable();
+      return this.bump(this.flags, `${project}/${flag}`, version, { archived: false });
+    });
 
   /**
    * Reads a flag's configuration in one environment, off with the default targeting until saved.

@@ -7,13 +7,12 @@ the switch reached the flag's configuration, then archives the flag and checks t
 the list agree. axe audits every page the journey shows against WCAG 2.2 AA, and the
 violations of all of them are reported together at the end.
 
-The journey writes, so production's read-only run skips it. It is report-only until
-calibrated on CI: a failure is recorded as XFAIL and does not fail the run.
+The journey writes, so production's read-only run skips it. A failure fails the run, and
+leaves a screenshot of the page in the run's temporary browser artifacts directory.
 """
 
 import secrets
 from http import HTTPStatus
-from typing import Final
 
 import pytest
 from playwright.sync_api import expect
@@ -25,12 +24,7 @@ from e2e.console.conftest import ConsoleProject
 from e2e.console.flag_list_page import FlagListPage
 from e2e.console.sign_in_page import SignInPage
 
-REPORT_ONLY: Final = pytest.mark.xfail(
-    reason="FLAG-136 console journeys are report-only until calibrated on CI.",
-    strict=False,
-)
-
-pytestmark = [pytest.mark.e2e_writes, REPORT_ONLY]
+pytestmark = pytest.mark.e2e_writes
 
 
 class _FlagEnvironment(BaseModel):

@@ -5,7 +5,7 @@
 
 import { RequireAuth } from '@webbpulse/auth/react-router';
 import { AuthProvider, type AnyAuthClient } from '@webbpulse/auth/react';
-import { Spinner } from '@webbpulse/ui';
+import { Spinner, ToastProvider } from '@webbpulse/ui';
 import { Suspense, type ReactElement } from 'react';
 import { Route, Routes } from 'react-router-dom';
 
@@ -105,19 +105,21 @@ export function App({
   return (
     <AuthProvider client={auth}>
       <FlagvaneApiContext value={api}>
-        <Routes>
-          <Route element={<Layout />}>
-            {scopeRoutes(pages, 'public', pageProps)}
-            <Route element={<RequireAuth signInPath={SIGN_IN_PATH} fallback={LOADING} />}>
-              {scopeRoutes(pages, 'account', pageProps)}
-              <Route path="orgs/:org" element={<OrgRoute />}>
-                {scopeRoutes(pages, 'org', pageProps)}
-                <Route path="projects/:project">{scopeRoutes(pages, 'project', pageProps)}</Route>
+        <ToastProvider>
+          <Routes>
+            <Route element={<Layout />}>
+              {scopeRoutes(pages, 'public', pageProps)}
+              <Route element={<RequireAuth signInPath={SIGN_IN_PATH} fallback={LOADING} />}>
+                {scopeRoutes(pages, 'account', pageProps)}
+                <Route path="orgs/:org" element={<OrgRoute />}>
+                  {scopeRoutes(pages, 'org', pageProps)}
+                  <Route path="projects/:project">{scopeRoutes(pages, 'project', pageProps)}</Route>
+                </Route>
               </Route>
+              <Route path="*" element={<NotFoundPage />} />
             </Route>
-            <Route path="*" element={<NotFoundPage />} />
-          </Route>
-        </Routes>
+          </Routes>
+        </ToastProvider>
       </FlagvaneApiContext>
     </AuthProvider>
   );

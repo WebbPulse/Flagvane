@@ -29,6 +29,17 @@ OUTSIDER = "user-outsider"
 IDENTITY_PREFIX = "flagvane-test"
 ISSUER = "http://testserver/api/auth"
 SIGNING_KEY = "arn:aws:kms:us-west-2:111122223333:key/aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa"
+EMAIL_REQUEST_FLOOR = "IDENTITY_EMAIL_REQUEST_MIN_SECONDS"
+
+
+@pytest.fixture(autouse=True)
+def _no_email_request_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop the least time a resend or password-reset request takes, so no test sleeps it out.
+
+    Args:
+        monkeypatch: Sets the issuer's floor to zero.
+    """
+    monkeypatch.setenv(EMAIL_REQUEST_FLOOR, "0")
 
 
 @dataclass(frozen=True, slots=True)

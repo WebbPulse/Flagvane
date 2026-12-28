@@ -102,7 +102,7 @@ export interface FlagvaneClientOptions {
   readonly requestTimeoutMs?: number;
   /** How requests are sent; defaults to the global `fetch`. */
   readonly fetch?: Fetch;
-  /** Where connection problems are reported; defaults to `console`. */
+  /** Where connection problems and refused patterns are reported; defaults to `console`. */
   readonly logger?: Logger;
 }
 
@@ -274,6 +274,7 @@ export class FlagvaneClient {
   private inFlight: AbortController | null = null;
   private running: Promise<void>;
   private readonly listeners = new Set<() => void>();
+  private readonly refusals = new Set<string>();
 
   /**
    * Creates the client and starts polling.
@@ -529,7 +530,13 @@ export class FlagvaneClient {
       snapshot.hashSalt,
     );
     if (result.reason === 'ERROR') {
-      return fallback('ERROR', result.error_code);
+      const failed = fallback('ERROR', result.error_code);
+      const message = result.error_message;
+      if (message === undefined) {
+        return failed;
+      }
+      this.reportRefusal(flagKey, message);
+      return { ...failed, errorMessage: message };
     }
     if (result.variation_index === null) {
       return fallback(result.reason, null, result.rule_id);
@@ -745,6 +752,20 @@ export class FlagvaneClient {
       } catch (error) {
         this.logger.warn(`a Flagvane snapshot listener failed: ${describe(error)}`);
       }
+    }
+  }
+
+  /**
+   * Warns that a flag served the caller's default because its config is refused, once for each cause.
+   *
+   * @param flagKey - The flag key.
+   * @param message - Why the config is refused.
+   */
+  private reportRefusal(flagKey: string, message: string): void {
+    const refusal = `Flagvane served the default for flag "${flagKey}": ${message}`;
+    if (!this.refusals.has(refusal)) {
+      this.refusals.add(refusal);
+      this.logger.warn(refusal);
     }
   }
 

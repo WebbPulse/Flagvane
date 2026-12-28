@@ -28,6 +28,7 @@ IDENTITY_ENVIRONMENT = {
     "IDENTITY_SIGNING_KEY_ARNS": '["arn:aws:kms:us-west-2:111122223333:key/aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa"]',
     "IDENTITY_SIGNER": "kms",
     "IDENTITY_PASSWORD_BREACH_CHECK": "false",
+    "IDENTITY_EMAIL_FROM": "no-reply@flagvane.test",
     "IDENTITY_DEVICE_GRANT_ENABLED": "true",
     "IDENTITY_DEVICE_CLIENTS": '{"flagvane-cli": "Flagvane CLI"}',
     "IDENTITY_DEVICE_SCOPES_SUPPORTED": '["data:read", "data:write"]',

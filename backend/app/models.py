@@ -26,7 +26,7 @@ from pydantic import (
 from pydantic.config import JsonDict
 from pydantic.json_schema import SkipJsonSchema
 
-from app.matching import MAX_PATTERN_LENGTH, is_bounded_pattern
+from app.portable_regex import MAX_PATTERN_LENGTH, portable_source
 
 KEY_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 """A project, environment or flag key: 1 to 128 letters, digits, dots, underscores and hyphens.
@@ -37,6 +37,13 @@ also keeps the ``#`` delimiter out of them.
 
 KEY_REGEX: Final = re.compile(KEY_PATTERN)
 """`KEY_PATTERN`, compiled."""
+
+RESERVED_FLAG_KEYS: Final = frozenset({"archived", "new"})
+"""Keys no new flag may take, in any letter case.
+
+The console serves its own pages at ``flags/archived`` and ``flags/new`` and matches paths
+without regard to case, so a flag with such a key could not be opened there.
+"""
 
 MAX_VARIATIONS: Final = 100
 """The most variations one flag may declare."""
@@ -52,6 +59,16 @@ MAX_TARGET_VALUES: Final = 10_000
 
 MAX_CLAUSE_VALUES: Final = 1_000
 """The most operands one clause may list."""
+
+UNSUPPORTED_PATTERN: Final = (
+    "this matches pattern is not one the SDKs can run safely, so a flag using it would serve its default. "
+    f"Use a string of at most {MAX_PATTERN_LENGTH} characters without \\s, backreferences, lookbehind, named "
+    "groups or inline flags; write [ \\t\\n] instead of \\s. Repeat a single character or class instead of a "
+    "group that already holds a repeat or |: a+ instead of (a+)+, [ab]* instead of (a|b)*. Where several "
+    "repeats can match the same text, as in foo.*bar.*baz, start the pattern with ^ or split it into one "
+    "clause per part."
+)
+"""What to write instead of a ``matches`` pattern that the SDKs refuse."""
 
 MAX_TARGETS: Final = 500
 """The most individual targets one flag configuration may hold."""
@@ -92,6 +109,28 @@ def is_valid_key(value: str) -> bool:
         True when it matches `KEY_PATTERN` in full.
     """
     return KEY_REGEX.fullmatch(value) is not None
+
+
+def _refuse_reserved_flag_key(value: str) -> str:
+    """Refuse a flag key that names one of the console's own pages.
+
+    Args:
+        value: The new flag's key.
+
+    Returns:
+        The key, unchanged.
+
+    Raises:
+        ValueError: When the key is in `RESERVED_FLAG_KEYS`, whatever its letter case.
+    """
+    if value.lower() in RESERVED_FLAG_KEYS:
+        msg = f"The flag key {value!r} is reserved. Choose another key."
+        raise ValueError(msg)
+    return value
+
+
+NewFlagKey = Annotated[ResourceKey, AfterValidator(_refuse_reserved_flag_key)]
+"""The key of a flag being created. Stored flags and paths take any `ResourceKey`."""
 
 
 class _Body(BaseModel):
@@ -309,6 +348,7 @@ class FlagCreate(ResourceCreate):
     """The body creating a flag in a project.
 
     Attributes:
+        key: The flag's immutable key, unique in its project and not one of `RESERVED_FLAG_KEYS`.
         kind: What the flag serves: boolean, string, number or any JSON.
         variations: The values the flag can serve, referenced by index.
         defaults: The variations served in an environment whose targeting was never saved.
@@ -316,6 +356,7 @@ class FlagCreate(ResourceCreate):
         tags: Free-form labels for filtering.
     """
 
+    key: NewFlagKey
     kind: FlagKind
     variations: Annotated[list[Variation], Field(min_length=1, max_length=MAX_VARIATIONS)]
     defaults: FlagDefaults
@@ -398,23 +439,19 @@ class Clause(_Body):
 
     @model_validator(mode="after")
     def _check_patterns(self) -> Self:
-        """Refuse a ``matches`` operand outside the portable regex dialect every SDK runs.
+        """Refuse a ``matches`` operand that the SDKs refuse to run.
 
         Returns:
             The validated clause.
 
         Raises:
-            ValueError: When a ``matches`` operand is not a string in the portable dialect.
+            ValueError: When a ``matches`` operand is not a string every SDK runs.
         """
         if self.op != "matches":
             return self
         for index, value in enumerate(self.values):
-            if not isinstance(value, str) or not is_bounded_pattern(value):
-                msg = (
-                    f"values.{index}: a matches pattern must be a string in the portable regex dialect, "
-                    f"at most {MAX_PATTERN_LENGTH} characters, with no repeated group that holds a "
-                    "quantifier or an alternation."
-                )
+            if not isinstance(value, str) or portable_source(value) is None:
+                msg = f"values.{index}: {UNSUPPORTED_PATTERN}"
                 raise ValueError(msg)
         return self
 

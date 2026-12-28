@@ -14,7 +14,12 @@ import {
   fakeProject,
   fakeSdkKey,
 } from '../testing/fake-api';
-import { ApiResponseShapeError, createFlagvaneApi, pageFetcher } from './flagvane';
+import {
+  ApiResponseShapeError,
+  createFlagvaneApi,
+  infinitePageFetcher,
+  pageFetcher,
+} from './flagvane';
 
 /** One request the fake server saw. */
 interface SeenRequest {
@@ -83,6 +88,16 @@ describe('createFlagvaneApi', () => {
       include_archived: 'true',
     });
     expect(seen[0]?.authorization).toBe('Bearer token-1');
+  });
+
+  it('asks the flag list for archived flags only', async () => {
+    const { api, seen } = apiAnswering({ items: [], cursor: null });
+
+    await api.listFlags('org-1', 'web', { archived: 'only' });
+
+    const url = new URL(seen[0]?.url ?? '');
+    expect(url.pathname).toBe('/v1/orgs/org-1/projects/web/flags');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ archived: 'only' });
   });
 
   it('encodes path segments', async () => {
@@ -393,6 +408,21 @@ describe('pageFetcher', () => {
     const { signal } = new AbortController();
 
     expect(await pageFetcher(list)('b', { signal })).toEqual({ items: [3], nextCursor: null });
+    expect(list).toHaveBeenCalledWith({ cursor: 'b', signal });
+  });
+});
+
+describe('infinitePageFetcher', () => {
+  it('passes the cursor on and reports a total the API does not give as unknown', async () => {
+    const list = vi.fn(() => Promise.resolve({ items: [3], cursor: 'c' }));
+    const { signal } = new AbortController();
+
+    expect(await infinitePageFetcher(list)('b', { signal })).toEqual({
+      items: [3],
+      next_cursor: 'c',
+      total: null,
+      total_is_lower_bound: false,
+    });
     expect(list).toHaveBeenCalledWith({ cursor: 'b', signal });
   });
 });

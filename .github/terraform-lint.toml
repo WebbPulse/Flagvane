@@ -3,3 +3,9 @@ rule = "terraform_standard_module_structure"
 path = "terraform/.tflint.hcl"
 ticket = "FLAG-112"
 expires = 2027-03-31
+
+[[allow]]
+rule = "terraform_unused_declarations"
+path = "terraform/variables.tf"
+ticket = "FLAG-213"
+expires = 2027-03-31

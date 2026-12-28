@@ -5,7 +5,7 @@ for an org the caller is not a member of, and each route declares the org permis
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -126,6 +126,20 @@ class Paging(BaseModel):
 
 
 PagingQuery = Annotated[Paging, Query()]
+
+
+class FlagPaging(Paging):
+    """The query parameters of the flag list route.
+
+    Attributes:
+        archived: ``only`` to list archived flags and nothing else, whatever
+            ``include_archived`` says.
+    """
+
+    archived: Literal["only"] | None = None
+
+
+FlagPagingQuery = Annotated[FlagPaging, Query()]
 
 
 def flag_store(request: Request) -> FlagStore:
@@ -453,7 +467,7 @@ async def list_flags(
     ctx: Reader,
     store: Store,
     project_key: ProjectKey,
-    paging: PagingQuery,
+    paging: FlagPagingQuery,
 ) -> FlagPage:
     """List a project's flags, one page at a time.
 
@@ -461,11 +475,14 @@ async def list_flags(
         ctx: The caller's org context.
         store: The flag store.
         project_key: The project.
-        paging: The cursor, page size and whether to include archived ones.
+        paging: The cursor, page size and whether to include archived ones or list only those.
 
     Returns:
         One page of flags.
     """
+    if paging.archived == "only":
+        archived = await store.list_archived_flags(ctx, project_key, cursor=paging.cursor, limit=paging.limit)
+        return FlagPage(items=list(archived.items), cursor=archived.cursor)
     page = await store.list_flags(
         ctx, project_key, cursor=paging.cursor, limit=paging.limit, include_archived=paging.include_archived
     )

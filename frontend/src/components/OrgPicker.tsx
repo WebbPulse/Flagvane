@@ -5,12 +5,13 @@
 import { errorMessage } from '@webbpulse/api-client';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { MY_ORGS_PATH, parseOrgSummaries } from '@webbpulse/tenancy';
-import { Spinner } from '@webbpulse/ui';
+import { EmptyState, Spinner } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
 import { queryKeys } from '../api/query-keys';
 import { orgPath } from '../routes';
+import { RaisedFlag } from './Brand';
 import { ErrorList } from './ErrorList';
 import { OrgCreateForm } from './OrgCreateForm';
 
@@ -42,7 +43,10 @@ export function OrgPicker() {
       />
       {orgs.isLoading ? <Spinner label="Loading organizations" /> : null}
       {orgs.data?.length === 0 ? (
-        <p>You are not a member of any organization yet. Create one to get started.</p>
+        <EmptyState
+          icon={<RaisedFlag />}
+          message="You are not a member of any organization yet. Create one to get started."
+        />
       ) : null}
       <ul>
         {orgs.data?.map((org) => (

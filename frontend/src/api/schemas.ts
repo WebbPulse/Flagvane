@@ -13,13 +13,29 @@ export const KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export const MAX_TAGS = 50;
 
 /** A resource key. */
-export const resourceKeySchema = z.string().regex(KEY_PATTERN);
+export const resourceKeySchema = z.string().regex(KEY_PATTERN, {
+  message:
+    'Start with a letter or digit, then use only letters, digits, dots, underscores and hyphens, up to 128 characters.',
+});
+
+/** Flag keys the console's own pages use, as `RESERVED_FLAG_KEYS` in the backend. */
+const RESERVED_FLAG_KEYS: ReadonlySet<string> = new Set(['archived', 'new']);
+
+/** The key of a flag being created: a resource key that names no console page in any letter case. */
+export const newFlagKeySchema = resourceKeySchema.refine(
+  (key) => !RESERVED_FLAG_KEYS.has(key.toLowerCase()),
+  { message: 'This key is reserved. Choose another key.' },
+);
 
 /** A human readable name: 1 to 200 characters once trimmed. */
-export const nameSchema = z.string().trim().min(1).max(200);
+export const nameSchema = z
+  .string()
+  .trim()
+  .min(1, { message: 'Enter a name.' })
+  .max(200, { message: 'Use at most 200 characters.' });
 
 /** A free-form description of at most 2000 characters. */
-export const descriptionSchema = z.string().max(2000);
+export const descriptionSchema = z.string().max(2000, { message: 'Use at most 2000 characters.' });
 
 /** A version counter, starting at 1. */
 export const versionSchema = z.number().int().min(1);
@@ -239,9 +255,16 @@ export interface ResourceUpdate {
   description?: string;
 }
 
+/** The body saving a project's settings form: its details and the version they replace. */
+export const projectUpdateSchema = z.object({
+  version: versionSchema,
+  name: nameSchema,
+  description: descriptionSchema,
+});
+
 /** The body creating a flag. */
 export const flagCreateSchema = z.object({
-  key: resourceKeySchema,
+  key: newFlagKeySchema,
   name: nameSchema,
   description: descriptionSchema,
   kind: flagKindSchema,

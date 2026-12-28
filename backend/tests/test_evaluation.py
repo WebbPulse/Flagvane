@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import logging
+import time
 from collections import Counter
 from collections.abc import Callable
 from http import HTTPStatus
@@ -15,6 +17,7 @@ from pydantic import JsonValue, ValidationError
 from webbpulse.tenancy.core import Org, OrgContext, OrgId, new_org_id
 
 from app.evaluation import FlagEvaluator
+from app.matching import MATCH_BUDGET_SECONDS
 from app.models import EvaluationRequest, Flag, FlagEnvironment
 from app.snapshot import flag_config
 from app.store import NotFoundError
@@ -259,6 +262,30 @@ def test_a_prerequisite_cycle_is_an_error_result(seeded: Seeded, sdk: TestClient
     assert (result["reason"], result["error_code"]) == ("ERROR", "PREREQUISITE_CYCLE")
 
 
+def test_many_slow_rules_in_one_request_share_one_cpu_budget(seeded: Seeded, sdk: TestClient) -> None:
+    """Slow rules across a flag and its prerequisite cost one budget in total, then answer ``ERROR``."""
+    rules = [
+        {
+            "id": f"slow-{index}",
+            "clauses": [{"attribute": "name", "op": "matches", "values": ["(?:.+a|.+a|.+a)(?=b)"]}],
+            "variation": 0,
+        }
+        for index in range(100)
+    ]
+    seeded.flag("slow", {"fallthrough": {"variation": 0}, "rules": rules})
+    seeded.flag(
+        "checkout",
+        {"fallthrough": {"variation": 0}, "rules": rules, "prerequisites": [{"key": "slow", "variation": 0}]},
+    )
+    secret = seeded.key()
+    started = time.process_time()
+
+    result = _evaluate(sdk, secret, "checkout", {"targetingKey": "u-1", "attributes": {"name": "a" * 1024}})
+
+    assert (result["reason"], result["error_code"]) == ("ERROR", "MALFORMED_FLAG")
+    assert time.process_time() - started < 2 * MATCH_BUDGET_SECONDS
+
+
 def test_an_archived_prerequisite_is_unmet(seeded: Seeded, sdk: TestClient) -> None:
     """An archived prerequisite flag is treated as missing, so unmet."""
     seeded.flag("payments", {"fallthrough": {"variation": 0}})
@@ -279,6 +306,99 @@ def test_a_malformed_context_is_an_error_result(seeded: Seeded, sdk: TestClient)
     result = _evaluate(sdk, seeded.key(), "checkout", {"targetingKey": 7})
 
     assert (result["reason"], result["error_code"], result["value"]) == ("ERROR", "INVALID_CONTEXT", None)
+
+
+def _metric_documents(output: str) -> list[Json]:
+    """Read the metric documents written to stdout.
+
+    Args:
+        output: The captured output.
+
+    Returns:
+        Each embedded metric document, in order.
+    """
+    documents: list[Json] = [json.loads(line) for line in output.splitlines() if line.startswith('{"_aws"')]
+    return documents
+
+
+@pytest.mark.parametrize(
+    ("targeting", "context", "error_code"),
+    [
+        (TARGETING, {"targetingKey": 7, "attributes": {"email": "private@example.com"}}, "INVALID_CONTEXT"),
+        (
+            {**TARGETING, "prerequisites": [{"key": "checkout-dependency", "variation": 0}]},
+            {"targetingKey": "private-subject", "attributes": {"email": "private@example.com"}},
+            "PREREQUISITE_CYCLE",
+        ),
+    ],
+)
+def test_an_error_result_is_logged_and_counted_by_error_code(  # noqa: PLR0913, PLR0917
+    seeded: Seeded,
+    sdk: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    targeting: Json,
+    context: Json,
+    error_code: str,
+) -> None:
+    """An ``ERROR`` writes one log line and one count, with no rule, context or key in either."""
+    seeded.flag("checkout-dependency", {**TARGETING, "prerequisites": [{"key": "checkout", "variation": 0}]})
+    seeded.flag("checkout", targeting)
+    secret = seeded.key()
+    monkeypatch.setenv("ENVIRONMENT", "staging")
+    monkeypatch.delenv("TESTING", raising=False)
+    capsys.readouterr()
+    caplog.clear()
+
+    with caplog.at_level(logging.WARNING, logger="app.evaluation"):
+        result = _evaluate(sdk, secret, "checkout", context)
+
+    assert (result["reason"], result["error_code"]) == ("ERROR", error_code)
+    records = [record for record in caplog.records if record.name == "app.evaluation"]
+    assert len(records) == 1
+    standard = vars(logging.makeLogRecord({})).keys() | {"message", "asctime"}
+    assert {key: value for key, value in vars(records[0]).items() if key not in standard} == {
+        "event": "evaluation.error",
+        "org_id": seeded.org,
+        "environment_key": "production",
+        "flag_key": "checkout",
+        "error_code": error_code,
+    }
+    assert records[0].getMessage() == "A flag evaluation returned an error."
+    documents = _metric_documents(capsys.readouterr().out)
+    assert len(documents) == 1
+    directive = documents[0].pop("_aws")
+    assert directive["CloudWatchMetrics"] == [
+        {
+            "Namespace": "Flagvane/Evaluation",
+            "Dimensions": [["ErrorCode"]],
+            "Metrics": [{"Name": "EvaluationErrors", "Unit": "Count"}],
+        }
+    ]
+    assert documents[0] == {"ErrorCode": error_code, "EvaluationErrors": 1.0}
+
+
+def test_a_successful_result_is_neither_logged_nor_counted(
+    seeded: Seeded,
+    sdk: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An evaluation that serves a variation adds nothing to the error log or metric."""
+    seeded.flag("checkout", TARGETING)
+    secret = seeded.key()
+    monkeypatch.setenv("ENVIRONMENT", "staging")
+    monkeypatch.delenv("TESTING", raising=False)
+    capsys.readouterr()
+
+    with caplog.at_level(logging.WARNING, logger="app.evaluation"):
+        result = _evaluate(sdk, secret, "checkout", {"targetingKey": "vip"})
+
+    assert result["reason"] == "TARGETING_MATCH"
+    assert [record for record in caplog.records if record.name == "app.evaluation"] == []
+    assert _metric_documents(capsys.readouterr().out) == []
 
 
 def test_the_key_reads_only_its_own_environment(seeded: Seeded, sdk: TestClient) -> None:

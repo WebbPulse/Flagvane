@@ -82,6 +82,7 @@ provider "registry.terraform.io/stripe/stripe" {
   hashes = [
     "h1:2mLgS4iQ3iqI1t9zbBUSfQc3ffu/BXzLFomvwlYbSRs=",
     "h1:4px9FCBjpeWNtGhGLBkev/ArVgkJyueHdjQKlFarfCM=",
+    "h1:NJr/bZVEp/OxV2uHxAl1OJ4Gz9WZMYAykYvThrBvE18=",
     "h1:fPq9yIxewIbk0fHy26O5G0L3XOxSlYiuuv/3VCQ4xSE=",
     "zh:0c0f411686b5c444f94709917c461d98c857bfdecd1313bb5767c9690c70933d",
     "zh:2ffa630cb85e03cd4728929cf2894a9d2fbbf576340e9ed50555c39f47662cfb",

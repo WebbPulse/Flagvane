@@ -1,12 +1,19 @@
 """The page object of a project's flag list, where each flag is switched on or off per environment."""
 
 from dataclasses import dataclass
+from typing import Final
+from urllib.parse import urlsplit
 
-from playwright.sync_api import Locator, Page, expect
+import pytest
+from playwright.sync_api import Locator, Page, Request, expect
+from webbpulse.e2e.client import SAFE_METHODS
 
 from e2e.console.flag_create_page import FlagCreatePage
 from e2e.console.flag_edit_page import FlagEditPage
 from e2e.console.paths import ends_with, new_flag_path, project_path
+
+MANAGEMENT_PREFIX: Final = "/v1/"
+"""The path prefix of every management API route, which the identity routes do not share."""
 
 
 @dataclass(frozen=True)
@@ -61,17 +68,21 @@ class FlagListPage:
         """
         return self.page.get_by_role("link", name=flag_name, exact=True)
 
-    def switch(self, flag_name: str, environment_name: str) -> Locator:
+    def switch(self, flag_name: str, environment_name: str, *, include_hidden: bool = False) -> Locator:
         """The switch turning a flag on or off in one environment.
 
         Args:
             flag_name: The flag's display name.
             environment_name: The environment's display name.
+            include_hidden: Whether to find the switch while an open modal dialog hides it from
+                assistive technology.
 
         Returns:
             The switch.
         """
-        return self.page.get_by_role("switch", name=f"{flag_name} in {environment_name}", exact=True)
+        return self.page.get_by_role(
+            "switch", name=f"{flag_name} in {environment_name}", exact=True, include_hidden=include_hidden
+        )
 
     def start_new_flag(self) -> FlagCreatePage:
         """Follow the new-flag link.
@@ -87,7 +98,9 @@ class FlagListPage:
         """Switch a flag on in one environment and wait for the console to settle on it.
 
         A production environment's switch changes nothing until its confirmation dialog is
-        accepted, so the switch must still read off while the dialog is open.
+        accepted, so while the dialog is open the switch must still read off and the page must
+        have sent no write. The modal dialog hides the rest of the page from assistive
+        technology, so the switch is looked up with hidden elements included until it closes.
 
         Args:
             flag_name: The flag's display name.
@@ -97,15 +110,45 @@ class FlagListPage:
         toggle = self.switch(flag_name, environment_name)
         expect(toggle).to_be_enabled()
         expect(toggle).to_have_attribute("aria-checked", "false")
-        toggle.click()
         if production:
-            dialog = self.page.get_by_role("alertdialog").or_(self.page.get_by_role("dialog"))
-            expect(dialog).to_contain_text(f"Turn on {flag_name} in {environment_name}?")
-            expect(toggle).to_have_attribute("aria-checked", "false")
-            dialog.get_by_role("button", name="Turn on", exact=True).click()
-            expect(dialog).to_have_count(0)
+            self._turn_on_through_dialog(flag_name, environment_name)
+        else:
+            toggle.click()
         expect(toggle).to_have_attribute("aria-checked", "true")
         expect(toggle).to_be_enabled()
+
+    def _turn_on_through_dialog(self, flag_name: str, environment_name: str) -> None:
+        """Click a production switch, prove nothing changed yet, and accept its confirmation dialog.
+
+        Args:
+            flag_name: The flag's display name.
+            environment_name: The environment's display name.
+        """
+        writes: list[str] = []
+
+        def record_write(request: Request) -> None:
+            """Keep the method and path of a management API write, ignoring session refreshes.
+
+            Args:
+                request: A request the page sent.
+            """
+            path = urlsplit(request.url).path
+            if request.method not in SAFE_METHODS and path.startswith(MANAGEMENT_PREFIX):
+                writes.append(f"{request.method} {path}")
+
+        self.page.on("request", record_write)
+        try:
+            self.switch(flag_name, environment_name).click()
+            dialog = self.page.get_by_role("alertdialog").or_(self.page.get_by_role("dialog"))
+            expect(dialog).to_contain_text(f"Turn on {flag_name} in {environment_name}?")
+            behind_dialog = self.switch(flag_name, environment_name, include_hidden=True)
+            expect(behind_dialog).to_have_attribute("aria-checked", "false")
+        finally:
+            self.page.remove_listener("request", record_write)
+        if writes:
+            pytest.fail(f"The console wrote before the change was confirmed: {', '.join(writes)}")
+        dialog.get_by_role("button", name="Turn on", exact=True).click()
+        expect(dialog).to_have_count(0)
 
     def open_flag(self, flag_name: str, flag_key: str) -> FlagEditPage:
         """Follow a flag's link to its edit page.

@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Final
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
+from flagvane.evaluation import evaluate
 from flagvane.evaluation.regex import MAX_PATTERN_LENGTH, portable_source
+
+if TYPE_CHECKING:
+    from flagvane.evaluation import JSONValue
 
 ACCEPTED: Final = [
     "",
@@ -59,6 +64,79 @@ CATASTROPHIC: Final = [
     "((a)+)+",
     "(?:(?:a|b)c)+",
     "(?=a)(a+)+",
+]
+
+ADJACENT: Final = [
+    "ba*a*c",
+    "x?a*a*a*b",
+    r"x\w*\w*\w*[^\w!]",
+    "ba*b?a*c",
+    "(a*|b)a*c",
+    "a{1,}a{2,}",
+    "ba*aa*aa*aa*c",
+    "a{0,99}a{0,99}a{0,99}$",
+    "foo.*bar.*baz",
+    ".*x.*x.*y",
+    "^.*a.*b.*c.*d$",
+    "a?" * 12 + "b",
+    "(?:a|a)" * 12 + "b",
+    "ba*" + "a" * 17 + "b",
+    "(?=.*b)" * 9,
+    "b.*ab" + "a{0,2}" * 6 + "b",
+    "a?" * 11 + r"b\w+c",
+    "(?:a(?=a))*",
+    "xa*b*c*d*e*f*g*h*i*x",
+]
+
+SAFE: Final = [
+    ".*foo.*",
+    "^.*foo.*$",
+    "^.*foo",
+    "foo.*$",
+    "^.*@.*$",
+    "^.+@.+$",
+    ".+foo.+",
+    ".*foo.*|.*bar.*",
+    "^.*(foo|bar).*$",
+    "^.*foo.*bar$",
+    "^(.*foo.*)$",
+    r"^[^@]+@[^@]+\.[^@]+$",
+    r"[^@]+@[^@]+\.[^@]+",
+    "^[a-z0-9]+[a-z0-9-]*$",
+    r"^\d+\.?\d*$",
+    r"\w*foo\w*",
+    r"^(?=.*[a-z])(?=.*\d).*$",
+    "a*a*$",
+    "a|.*b.*$",
+    "^.*?foo.*?$",
+    ".*^foo",
+]
+
+SUBJECTS: Final = [
+    "",
+    "foo",
+    "a foo b",
+    "foo\nbar",
+    "xfoo bar",
+    "@",
+    "a@b",
+    "a@b.c",
+    "a@@b.c",
+    "12.5",
+    "12.5.1",
+    "ab-1",
+    "-ab",
+    "aaa",
+]
+
+BOUNDED: Final = [
+    "a*b",
+    "a*" + "a" * 8 + "b",
+    "a*a{1,3}b",
+    "a{0,10}a{0,10}b",
+    "a?" * 8 + "b",
+    "(?:a|aa)" * 8 + "b",
+    "(?=.*b)" * 8,
 ]
 
 REJECTED: Final = [
@@ -184,6 +262,87 @@ def test_rejects_patterns_that_backtrack_catastrophically(pattern: str) -> None:
     assert portable_source(pattern) is None
 
 
+@pytest.mark.parametrize("pattern", ADJACENT)
+def test_rejects_patterns_with_too_many_overlapping_paths(pattern: str) -> None:
+    """Reject quantifiers and alternatives that give a search too many paths over the same text.
+
+    Args:
+        pattern: A pattern that a backtracking engine can run in polynomial time.
+    """
+    assert portable_source(pattern) is None
+
+
+@pytest.mark.parametrize("pattern", BOUNDED)
+def test_accepted_overlapping_pattern_searches_1_kib_quickly(pattern: str) -> None:
+    """Accept a pattern near the limits and fail to find it in 1 KiB in under 100 ms.
+
+    Args:
+        pattern: A pattern with some overlap between its parts.
+    """
+    source = portable_source(pattern)
+    assert source is not None
+    compiled = re.compile(source, re.ASCII | re.DOTALL)
+    started = time.perf_counter()
+    assert compiled.search("a" * 1024) is None
+    assert time.perf_counter() - started < 0.1
+
+
+@pytest.mark.parametrize("pattern", SAFE)
+def test_common_safe_shapes_match_what_they_always_matched(pattern: str) -> None:
+    """Accept a common shape, and find it in exactly the subjects the pattern as written is found in.
+
+    Args:
+        pattern: A pattern whose redundant ends are dropped, or that is anchored.
+    """
+    source = portable_source(pattern)
+    assert source is not None
+    written = re.compile(pattern.replace("$", r"\Z"), re.ASCII | re.DOTALL)
+    compiled = re.compile(source, re.ASCII | re.DOTALL)
+    for subject in SUBJECTS:
+        assert (compiled.search(subject) is None) is (written.search(subject) is None), subject
+
+
+@pytest.mark.parametrize("pattern", SAFE)
+def test_common_safe_shapes_search_1_kib_quickly(pattern: str) -> None:
+    """Search 1 KiB subjects aimed at backtracking with a common shape in under 100 ms each.
+
+    Args:
+        pattern: A pattern whose redundant ends are dropped, or that is anchored.
+    """
+    source = portable_source(pattern)
+    assert source is not None
+    compiled = re.compile(source, re.ASCII | re.DOTALL)
+    for unit in ("a", "1", "@", ".", "fo", "foo", "a@", "a@a.", "foo\n"):
+        subject = (unit * 1024)[:1023] + "!"
+        started = time.perf_counter()
+        compiled.search(subject)
+        assert time.perf_counter() - started < 0.1, unit
+
+
+def test_evaluating_a_polynomial_pattern_on_1_kib_is_refused_quickly() -> None:
+    """Answer a flag error, without searching, for ``ba*a*a*c`` against 1 KiB in under 100 ms."""
+    flag: JSONValue = {
+        "key": "flag",
+        "on": True,
+        "salt": "salt",
+        "variations": [False, True],
+        "off_variation": 0,
+        "fallthrough": {"variation": 0},
+        "rules": [
+            {
+                "id": "rule",
+                "clauses": [{"attribute": "attr", "op": "matches", "values": ["ba*a*a*c"]}],
+                "variation": 1,
+            }
+        ],
+    }
+    started = time.perf_counter()
+    result = evaluate(flag, {"kind": "user", "targetingKey": "user-1", "attributes": {"attr": "a" * 1024}}, {}, {})
+    assert time.perf_counter() - started < 0.1
+    assert (result.reason, result.error_code) == ("ERROR", "MALFORMED_FLAG")
+    assert result.error_message == ('matches pattern "ba*a*a*c" is outside the portable dialect or too slow to search')
+
+
 @pytest.mark.parametrize("pattern", ["^(a+)+$", "(a|a)*$", "(a*)*$", "^(a+)?(a+)?$", "^(?:ab)+$"])
 def test_hostile_pattern_on_long_input_is_refused_or_fast(pattern: str) -> None:
     """Refuse a hostile pattern, or search a long adversarial input with it in under 100 ms.
@@ -198,3 +357,11 @@ def test_hostile_pattern_on_long_input_is_refused_or_fast(pattern: str) -> None:
     started = time.perf_counter()
     compiled.search("a" * 1024 + "b")
     assert time.perf_counter() - started < 0.1
+
+
+def test_the_management_api_holds_the_same_rule() -> None:
+    """The API's save-time copy of the pattern rule is byte for byte this SDK's."""
+    root = Path(__file__).resolve().parents[3]
+    copy = root / "backend" / "app" / "portable_regex.py"
+    rule = root / "sdks" / "python" / "src" / "flagvane" / "evaluation" / "regex.py"
+    assert copy.read_bytes() == rule.read_bytes(), f"copy {rule} over {copy}"

@@ -17,7 +17,7 @@ from openfeature.flag_evaluation import Reason
 
 from flagvane import FlagvaneClient, HttpRequest, HttpResponse
 from flagvane.openfeature import FlagvaneProvider, to_flagvane_context
-from tests.config_server import SDK_KEY, example
+from tests.config_server import REFUSAL, SDK_KEY, example, refusing_snapshot
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -100,6 +100,13 @@ def test_details_carry_the_reason_variant_and_rule(flags: OpenFeatureClient) -> 
     assert details.reason == Reason.TARGETING_MATCH
     assert details.variant == "1"
     assert details.flag_metadata == {"rule_id": "beta-users"}
+
+
+def test_a_refused_pattern_is_named_in_the_error_message() -> None:
+    """A flag whose pattern is refused resolves to the default with a message naming the pattern."""
+    for flags in _flags(refusing_snapshot()):
+        details = flags.get_string_details("banner-text", "none", EvaluationContext("user-1", {"email": "aaa"}))
+        assert (details.value, details.reason, details.error_message) == ("none", Reason.ERROR, REFUSAL)
 
 
 def test_type_and_lookup_errors_map_to_openfeature_codes(flags: OpenFeatureClient) -> None:

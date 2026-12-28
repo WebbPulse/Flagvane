@@ -19,7 +19,7 @@ module "staging_access_gate" {
   count = local.staging_gate_count
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-access-gate"
-  version = "2.97.1"
+  version = "2.104.0"
 
   name              = local.prefix
   cookie_domain     = local.domain_name
@@ -27,6 +27,8 @@ module "staging_access_gate" {
   allowed_emails    = var.staging_access_users
   http_api_id       = module.api.api_id
   http_api_attached = true
+
+  origin_verify_version = var.staging_gate_origin_verify_version
 
   identity_jwt            = local.identity_jwt_gate_enforced ? local.identity_jwt_settings : null
   identity_jwt_route_keys = local.identity_jwt_gate_enforced ? module.api.identity_jwt_route_keys : []
