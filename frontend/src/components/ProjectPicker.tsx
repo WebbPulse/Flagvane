@@ -3,24 +3,24 @@
  * the dialog creating a new one.
  */
 
-import { errorMessage } from '@webbpulse/api-client';
 import {
+  Count,
   DEFAULT_POLL_INTERVAL_MS,
-  usePagedList,
-  type PagedListResult,
+  useInfiniteList,
+  type InfiniteListResult,
 } from '@webbpulse/api-client/react';
-import { Button, EmptyState, SkeletonRows, Tabs } from '@webbpulse/ui';
+import { EmptyState, SkeletonRows, Tabs } from '@webbpulse/ui';
 import { Link } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../api/context';
-import { pageFetcher } from '../api/flagvane';
+import { infinitePageFetcher } from '../api/flagvane';
 import { useOrgPermission } from '../api/org-permission';
 import { queryKeys } from '../api/query-keys';
 import type { Project } from '../api/schemas';
 import { projectPath, useRouteParam } from '../routes';
 import { ArchivedProjects } from './ArchivedProjects';
 import { RaisedFlag } from './Brand';
-import { ErrorList } from './ErrorList';
+import { ListEnd } from './ListEnd';
 import { PageHeader } from './PageHeader';
 import { ProjectCreateDialog } from './ProjectCreateDialog';
 
@@ -31,30 +31,25 @@ interface LiveProjectsProps {
   /** Whether the user may create projects. */
   canCreate: boolean;
   /** The org's live projects. */
-  projects: PagedListResult<Project>;
+  projects: Omit<InfiniteListResult<Project>, 'sentinelRef'>;
+  /** The list's sentinel ref, which reads the next page once in view. */
+  sentinelRef: InfiniteListResult<Project>['sentinelRef'];
 }
 
 /**
- * Renders the org's live projects as links to their flag lists, a page at a
- * time. With none yet, it says what a project is and offers to create the first
- * one.
+ * Renders the org's live projects as links to their flag lists, reading
+ * further pages as the end of the list comes into view. With none yet, it says
+ * what a project is and offers to create the first one.
  *
  * @param props - The org, its live projects and whether the user may create
  *   more.
  * @returns The list.
  */
-function LiveProjects({ org, canCreate, projects }: LiveProjectsProps) {
+function LiveProjects({ org, canCreate, projects, sentinelRef }: LiveProjectsProps) {
   return (
     <div className="fv-project-view">
-      <ErrorList
-        messages={
-          projects.error === null
-            ? []
-            : [errorMessage(projects.error, 'The projects could not be loaded.')]
-        }
-      />
       {projects.isLoading ? <SkeletonRows label="Loading projects" /> : null}
-      {projects.items?.length === 0 ? (
+      {projects.items?.length === 0 && !projects.hasMore ? (
         <EmptyState
           size="lg"
           icon={<RaisedFlag />}
@@ -68,19 +63,25 @@ function LiveProjects({ org, canCreate, projects }: LiveProjectsProps) {
         />
       ) : null}
       {projects.items === null || projects.items.length === 0 ? null : (
-        <ul className="fv-project-list" aria-label="Active projects">
-          {projects.items.map((project) => (
-            <li key={project.key}>
-              <Link to={projectPath(org, project.key)}>{project.name}</Link>
-            </li>
-          ))}
-        </ul>
+        <>
+          <p className="fv-meta">
+            Projects: <Count {...projects} />
+          </p>
+          <ul className="fv-project-list" aria-label="Active projects">
+            {projects.items.map((project) => (
+              <li key={project.key}>
+                <Link to={projectPath(org, project.key)}>{project.name}</Link>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-      {projects.hasMore ? (
-        <Button type="button" loading={projects.isFetchingNext} onClick={projects.fetchNext}>
-          Load more projects
-        </Button>
-      ) : null}
+      <ListEnd
+        list={projects}
+        sentinelRef={sentinelRef}
+        loadingLabel="Loading more projects"
+        errorFallback="The projects could not be loaded."
+      />
     </div>
   );
 }
@@ -100,11 +101,11 @@ export function ProjectPicker() {
   const org = useRouteParam('org');
   const canWrite = useOrgPermission(org, 'data:write');
   const api = useFlagvaneApi();
-  const projects = usePagedList<Project>({
+  const { sentinelRef, ...projects } = useInfiniteList({
     queryKey: queryKeys.projects(org),
-    fetchPage: pageFetcher((options) => api.listProjects(org, options)),
+    fetchPage: infinitePageFetcher((options) => api.listProjects(org, options)),
     refetchInterval: DEFAULT_POLL_INTERVAL_MS,
-    getKey: (project) => project.key,
+    getKey: (project: Project) => project.key,
   });
   const offersCreate = canWrite === true && !projects.isLoading && projects.items?.length !== 0;
 
@@ -120,7 +121,14 @@ export function ProjectPicker() {
           {
             value: 'active',
             label: 'Active',
-            content: <LiveProjects org={org} canCreate={canWrite === true} projects={projects} />,
+            content: (
+              <LiveProjects
+                org={org}
+                canCreate={canWrite === true}
+                projects={projects}
+                sentinelRef={sentinelRef}
+              />
+            ),
           },
           {
             value: 'archived',

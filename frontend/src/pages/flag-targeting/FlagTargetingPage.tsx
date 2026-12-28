@@ -7,8 +7,8 @@ import { errorMessage } from '@webbpulse/api-client';
 import {
   DEFAULT_POLL_INTERVAL_MS,
   setPolledQueryData,
+  useInfiniteList,
   useMutationWithRefetch,
-  usePagedList,
   usePolledQuery,
 } from '@webbpulse/api-client/react';
 import {
@@ -27,7 +27,7 @@ import { Link, useNavigate } from 'react-router-dom';
 
 import { useFlagvaneApi } from '../../api/context';
 import { isVersionConflict } from '../../api/errors';
-import { pageFetcher } from '../../api/flagvane';
+import { infinitePageFetcher } from '../../api/flagvane';
 import { useOrgPermission } from '../../api/org-permission';
 import { queryKeys } from '../../api/query-keys';
 import {
@@ -42,6 +42,7 @@ import {
 import { BillingLapsedNotice } from '../../components/BillingLapsedNotice';
 import { isProductionEnvironment } from '../../components/environments';
 import { ErrorList } from '../../components/ErrorList';
+import { ListEnd } from '../../components/ListEnd';
 import { apiFieldErrors, type FieldErrors } from '../../components/field-errors';
 import { PageHeader } from '../../components/PageHeader';
 import { flagPath, flagTargetingPath, useRouteParam } from '../../routes';
@@ -346,7 +347,8 @@ function TargetingForm({
 
 /**
  * Loads the flag and environment named by the route, and renders the targeting
- * form with a switcher to the project's other environments.
+ * form with a switcher to the project's other environments, whose further pages
+ * are read while the top of the page is in view.
  *
  * An environment that is not among those loaded so far is treated as
  * production, so a save is never sent unconfirmed by mistake.
@@ -361,11 +363,11 @@ export function FlagTargetingPage() {
   const flagKey = useRouteParam('flag');
   const environmentKey = useRouteParam('environment');
   const canWrite = useOrgPermission(org, 'data:write');
-  const environments = usePagedList<Environment>({
+  const { sentinelRef, ...environments } = useInfiniteList({
     queryKey: queryKeys.environments(org, project),
-    fetchPage: pageFetcher((options) => api.listEnvironments(org, project, options)),
+    fetchPage: infinitePageFetcher((options) => api.listEnvironments(org, project, options)),
     refetchInterval: DEFAULT_POLL_INTERVAL_MS,
-    getKey: (environment) => environment.key,
+    getKey: (environment: Environment) => environment.key,
   });
   const flag = usePolledQuery(({ signal }) => api.getFlag(org, project, flagKey, { signal }), {
     queryKey: queryKeys.flag(org, project, flagKey),
@@ -395,38 +397,25 @@ export function FlagTargetingPage() {
         title="Targeting"
         description={<Link to={flagPath(org, project, flagKey)}>{flag.data?.name ?? flagKey}</Link>}
         actions={
-          <>
-            <Field label="Environment">
-              {(control) => (
-                <Select
-                  {...control}
-                  value={environmentKey}
-                  options={options}
-                  onValueChange={(key) => {
-                    void navigate(flagTargetingPath(org, project, flagKey, key));
-                  }}
-                />
-              )}
-            </Field>
-            {environments.hasMore ? (
-              <Button
-                type="button"
-                variant="outline"
-                loading={environments.isFetchingNext}
-                onClick={environments.fetchNext}
-              >
-                Load more environments
-              </Button>
-            ) : null}
-          </>
+          <Field label="Environment">
+            {(control) => (
+              <Select
+                {...control}
+                value={environmentKey}
+                options={options}
+                onValueChange={(key) => {
+                  void navigate(flagTargetingPath(org, project, flagKey, key));
+                }}
+              />
+            )}
+          </Field>
         }
       />
-      <ErrorList
-        messages={
-          environments.error === null
-            ? []
-            : [errorMessage(environments.error, 'The environments could not be loaded.')]
-        }
+      <ListEnd
+        list={environments}
+        sentinelRef={sentinelRef}
+        loadingLabel="Loading more environments"
+        errorFallback="The environments could not be loaded."
       />
       {loadError === null ? null : (
         <LoadError

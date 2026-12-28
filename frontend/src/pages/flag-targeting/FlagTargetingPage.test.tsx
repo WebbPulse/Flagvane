@@ -410,6 +410,15 @@ describe('leaving with unsaved changes', () => {
     expect(await screen.findByRole('heading', { name: 'Edit flag' })).toBeTruthy();
   });
 
+  it('names an environment that is behind the first page', async () => {
+    const api = seeded();
+    api.pageSize = 1;
+    renderConsole(api, flagTargetingPath(FAKE_ORG_ID, 'web', 'new-checkout', 'production'));
+
+    expect(await screen.findByRole('switch', { name: 'On in Production' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+  });
+
   it('asks before switching environment, and not without changes', async () => {
     renderConsole(seeded(), PATH);
     await editable();

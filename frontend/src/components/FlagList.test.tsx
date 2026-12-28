@@ -14,11 +14,13 @@ import {
   fakeFlag,
   fakeProject,
 } from '../testing/fake-api';
+import { scrollToListEnd, stubIntersectionObserver } from '../testing/fake-intersection-observer';
 import { renderConsole } from '../testing/render';
 import type { Targeting } from '../api/schemas';
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   cleanup();
   clearPolledQueryCache();
 });
@@ -338,7 +340,8 @@ describe('FlagList', () => {
     expect(isOn(screen.getByRole('switch', { name: 'New checkout in Staging' }))).toBe(false);
   });
 
-  it('draws page one of the flags and of the environment columns, and reads more of each on request', async () => {
+  it('draws page one of the flags and of the environment columns, and reads more of each on scrolling', async () => {
+    stubIntersectionObserver();
     const api = new FakeFlagvaneApi().seed(
       fakeProject('web', 'Web app'),
       [
@@ -364,20 +367,16 @@ describe('FlagList', () => {
     expect(screen.queryByRole('link', { name: 'Beta banner' })).toBeNull();
     expect(listFlags).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Load more environments' }));
+    expect(screen.getByText('Flags: 2+')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+
+    await scrollToListEnd();
 
     expect(await screen.findByRole('columnheader', { name: 'QA' })).toBeTruthy();
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Load more environments' })).toBeNull();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Load more flags' }));
-
     expect(await screen.findByRole('link', { name: 'Beta banner' })).toBeTruthy();
     expect(await loadedSwitch('Beta banner in QA')).toBeTruthy();
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Load more flags' })).toBeNull();
-    });
+    expect(screen.getByText('Flags: 3')).toBeTruthy();
+    expect(listFlags).toHaveBeenCalledTimes(2);
   });
 
   it('re-reads page one of the flags and environments on the poll interval and keeps later pages', async () => {
@@ -389,7 +388,6 @@ describe('FlagList', () => {
     );
     api.pageSize = 1;
     renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more flags' }));
     expect(await screen.findByRole('link', { name: 'Dark mode' })).toBeTruthy();
 
     api.flags.set('web/new-checkout', fakeFlag('web', 'new-checkout', 'Checkout v2'));
@@ -401,6 +399,21 @@ describe('FlagList', () => {
     expect(await screen.findByRole('link', { name: 'Checkout v2' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'New checkout' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Dark mode' })).toBeTruthy();
+  });
+
+  it('does not say the project has no flags while pages remain', async () => {
+    stubIntersectionObserver();
+    const api = seeded();
+    vi.spyOn(api, 'listFlags').mockResolvedValueOnce({ items: [], cursor: '0' });
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}/projects/web`);
+    await waitFor(() => {
+      expect(screen.queryByRole('status', { name: 'Loading flags' })).toBeNull();
+    });
+    expect(screen.queryByText('This project has no flags yet.')).toBeNull();
+
+    await scrollToListEnd();
+
+    expect(await screen.findByRole('link', { name: 'New checkout' })).toBeTruthy();
   });
 
   it('says when the project has no flags', async () => {

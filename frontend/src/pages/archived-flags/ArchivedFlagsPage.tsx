@@ -17,6 +17,7 @@ import { useRef, useState } from 'react';
 
 import { useFlagvaneApi } from '../../api/context';
 import { isVersionConflict } from '../../api/errors';
+import { infinitePageFetcher } from '../../api/flagvane';
 import { useOrgPermission } from '../../api/org-permission';
 import { queryKeys } from '../../api/query-keys';
 import type { Flag } from '../../api/schemas';
@@ -108,21 +109,11 @@ export function ArchivedFlagsPage() {
   const canRestore = useOrgPermission(org, 'data:write') === true;
   const [restoring, setRestoring] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const { sentinelRef, ...flags } = useInfiniteList<Flag>({
+  const { sentinelRef, ...flags } = useInfiniteList({
     queryKey: queryKeys.archivedFlags(org, project),
-    fetchPage: async (cursor, { signal }) => {
-      const page = await api.listFlags(org, project, {
-        archived: 'only',
-        signal,
-        ...(cursor === undefined ? {} : { cursor }),
-      });
-      return {
-        items: page.items,
-        next_cursor: page.cursor,
-        total: null,
-        total_is_lower_bound: false,
-      };
-    },
+    fetchPage: infinitePageFetcher((options) =>
+      api.listFlags(org, project, { ...options, archived: 'only' }),
+    ),
   });
   const restore = useMutationWithRefetch(
     (flag: Flag) => api.restoreFlag(org, project, flag.key, flag.version),
