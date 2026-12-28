@@ -14,7 +14,12 @@ import {
   fakeProject,
   fakeSdkKey,
 } from '../testing/fake-api';
-import { ApiResponseShapeError, createFlagvaneApi, pageFetcher } from './flagvane';
+import {
+  ApiResponseShapeError,
+  createFlagvaneApi,
+  infinitePageFetcher,
+  pageFetcher,
+} from './flagvane';
 
 /** One request the fake server saw. */
 interface SeenRequest {
@@ -403,6 +408,21 @@ describe('pageFetcher', () => {
     const { signal } = new AbortController();
 
     expect(await pageFetcher(list)('b', { signal })).toEqual({ items: [3], nextCursor: null });
+    expect(list).toHaveBeenCalledWith({ cursor: 'b', signal });
+  });
+});
+
+describe('infinitePageFetcher', () => {
+  it('passes the cursor on and reports a total the API does not give as unknown', async () => {
+    const list = vi.fn(() => Promise.resolve({ items: [3], cursor: 'c' }));
+    const { signal } = new AbortController();
+
+    expect(await infinitePageFetcher(list)('b', { signal })).toEqual({
+      items: [3],
+      next_cursor: 'c',
+      total: null,
+      total_is_lower_bound: false,
+    });
     expect(list).toHaveBeenCalledWith({ cursor: 'b', signal });
   });
 });

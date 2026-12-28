@@ -3,16 +3,17 @@
  */
 
 import { errorMessage } from '@webbpulse/api-client';
-import { useAllPages, useMutationWithRefetch } from '@webbpulse/api-client/react';
-import { Button, LoadError, SkeletonRows } from '@webbpulse/ui';
+import { useInfiniteList, useMutationWithRefetch } from '@webbpulse/api-client/react';
+import { Button, SkeletonRows } from '@webbpulse/ui';
 import { useRef, useState } from 'react';
 
 import { useFlagvaneApi } from '../api/context';
-import { pageFetcher } from '../api/flagvane';
+import { infinitePageFetcher } from '../api/flagvane';
 import { queryKeys } from '../api/query-keys';
 import type { Project } from '../api/schemas';
 import { BillingLapsedNotice } from './BillingLapsedNotice';
 import { ErrorList } from './ErrorList';
+import { ListEnd } from './ListEnd';
 
 /** Props of {@link ArchivedProjects}. */
 export interface ArchivedProjectsProps {
@@ -24,7 +25,8 @@ export interface ArchivedProjectsProps {
 
 /**
  * Renders the archived projects. The API lists them mixed in with the live
- * ones, so every page is read before the list, or its absence, is shown.
+ * ones, so a page may add none: reading goes on while the end of the list is in
+ * view, no count is shown, and their absence is said only after the last page.
  *
  * @param props - The org and whether restoring is allowed.
  * @returns The list.
@@ -33,13 +35,11 @@ export function ArchivedProjects({ org, canRestore }: ArchivedProjectsProps) {
   const api = useFlagvaneApi();
   const [notice, setNotice] = useState('');
   const noticeRef = useRef<HTMLParagraphElement>(null);
-  const projects = useAllPages<Project>({
-    reason: 'completeness-critical',
+  const { sentinelRef, ...projects } = useInfiniteList({
     queryKey: queryKeys.archivedProjects(org),
-    fetchPage: pageFetcher((options) =>
+    fetchPage: infinitePageFetcher((options) =>
       api.listProjects(org, { ...options, includeArchived: true }),
     ),
-    getKey: (project) => project.key,
   });
   const restore = useMutationWithRefetch(
     (project: Project) => api.restoreProject(org, project.key, project.version),
@@ -79,13 +79,9 @@ export function ArchivedProjects({ org, canRestore }: ArchivedProjectsProps) {
       />
       <BillingLapsedNotice org={org} errors={[restore.error]} />
       {projects.isLoading ? <SkeletonRows label="Loading archived projects" /> : null}
-      {projects.error === null ? null : (
-        <LoadError
-          message={errorMessage(projects.error, 'The archived projects could not be loaded.')}
-          onRetry={projects.refetch}
-        />
-      )}
-      {archived?.length === 0 ? <p>This organization has no archived projects.</p> : null}
+      {archived?.length === 0 && !projects.hasMore ? (
+        <p>This organization has no archived projects.</p>
+      ) : null}
       {archived === undefined || archived.length === 0 ? null : (
         <ul className="fv-project-list" aria-label="Archived projects">
           {archived.map((project) => (
@@ -111,6 +107,12 @@ export function ArchivedProjects({ org, canRestore }: ArchivedProjectsProps) {
           ))}
         </ul>
       )}
+      <ListEnd
+        list={projects}
+        sentinelRef={sentinelRef}
+        loadingLabel="Loading more archived projects"
+        errorFallback="The archived projects could not be loaded."
+      />
     </div>
   );
 }

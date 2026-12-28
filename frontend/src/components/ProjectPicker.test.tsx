@@ -11,10 +11,12 @@ import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FAKE_ORG_ID, FakeFlagvaneApi, fakeOrg, fakeProject } from '../testing/fake-api';
+import { scrollToListEnd, stubIntersectionObserver } from '../testing/fake-intersection-observer';
 import { renderConsole } from '../testing/render';
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   cleanup();
   clearPolledQueryCache();
 });
@@ -34,7 +36,8 @@ function paged(): FakeFlagvaneApi {
 }
 
 describe('ProjectPicker', () => {
-  it('draws page one after a single read and offers the rest', async () => {
+  it('draws page one after a single read and counts it as a lower bound', async () => {
+    stubIntersectionObserver();
     const api = paged();
     const list = vi.spyOn(api, 'listProjects');
     renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
@@ -42,27 +45,45 @@ describe('ProjectPicker', () => {
     expect(await screen.findByRole('link', { name: 'Web app' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'iOS app' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Public API' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Load more projects' })).toBeTruthy();
+    expect(screen.getByText('Projects: 2+')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
     expect(list).toHaveBeenCalledTimes(1);
   });
 
-  it('appends the next page when asked and stops at the end', async () => {
-    renderConsole(paged(), `/orgs/${FAKE_ORG_ID}`);
+  it('appends the next page at the end of the list and then gives the exact count', async () => {
+    stubIntersectionObserver();
+    const api = paged();
+    const list = vi.spyOn(api, 'listProjects');
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
+    await screen.findByRole('link', { name: 'Web app' });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more projects' }));
+    await scrollToListEnd();
 
     expect(await screen.findByRole('link', { name: 'Public API' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Web app' })).toBeTruthy();
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Load more projects' })).toBeNull();
-    });
+    expect(screen.getByText('Projects: 3')).toBeTruthy();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the loaded projects when a later page fails, and reads it on retry', async () => {
+    stubIntersectionObserver();
+    const api = paged();
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
+    await screen.findByRole('link', { name: 'Web app' });
+    vi.spyOn(api, 'listProjects').mockRejectedValueOnce(new Error('offline'));
+
+    await scrollToListEnd();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('link', { name: 'Public API' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Web app' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('re-reads page one on the poll interval and keeps later pages', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = paged();
     renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more projects' }));
     expect(await screen.findByRole('link', { name: 'Public API' })).toBeTruthy();
 
     api.projects.set('web', fakeProject('web', 'Web console'));
@@ -80,7 +101,6 @@ describe('ProjectPicker', () => {
     expect(
       screen.getByText('A project holds a set of feature flags and the environments they run in.'),
     ).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Load more projects' })).toBeNull();
   });
 
   it('creates the first project from the empty state', async () => {
@@ -332,6 +352,21 @@ describe('restoring a project', () => {
     await openArchived();
 
     expect(await screen.findByText('Old site')).toBeTruthy();
+  });
+
+  it('says nothing is archived only after the last page', async () => {
+    stubIntersectionObserver();
+    const api = paged();
+    renderConsole(api, `/orgs/${FAKE_ORG_ID}`);
+    await openArchived();
+    await waitFor(() => {
+      expect(screen.queryByRole('status', { name: 'Loading archived projects' })).toBeNull();
+    });
+    expect(screen.queryByText('This organization has no archived projects.')).toBeNull();
+
+    await scrollToListEnd();
+
+    expect(await screen.findByText('This organization has no archived projects.')).toBeTruthy();
   });
 
   it('says why a restore was refused and keeps the project listed', async () => {
