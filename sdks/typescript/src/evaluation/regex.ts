@@ -16,7 +16,11 @@
  * The dialect also refuses patterns that a backtracking engine can take too long to search with:
  *
  * - A repeating quantifier (anything but `?`, `{0,1}` or `{1}`) on a group that already holds a
- *   quantifier, an alternation or a lookahead, such as `(a+)+`, `(a|a)*` or `(a{1000}){1000}`.
+ *   quantifier, an alternation or a lookahead, such as `(a+)+`, `(a|a)*` or `(a{1000}){1000}`. The
+ *   exception is a group of one atom and one quantified atom that share no character, such as
+ *   `(?:-[a-z0-9]+)*`: its first atom marks where every repeat starts, so text divides into repeats in
+ *   one way only. It counts as {@link DELIMITED_PATHS} paths, and does not overlap
+ *   a quantifier right before it that cannot match its first atom.
  * - Two long quantifiers (`*`, `+`, `{n,}` or a bound above {@link MAX_SHORT_REPEAT}) that can match
  *   a common character, when every atom between them can match a character both can, such as
  *   `ba*a*c`, `x.*x.*x` or `a{0,99}a{0,99}`. `a*b*`, `[a-z]+-[a-z]+` and `[a-z.]+@[a-z.]+` are
@@ -56,6 +60,9 @@ export const MAX_SHORT_REPEAT = 10;
 
 /** How many paths a long quantifier counts as. */
 export const LONG_PATHS = 1024;
+
+/** How many paths a repeated group that one atom delimits counts as. */
+export const DELIMITED_PATHS = 2 * LONG_PATHS;
 
 /** The most paths a search may have to one point of a pattern. */
 export const MAX_PATHS = 3072;
@@ -287,6 +294,18 @@ function links(run: Run, atom: CharSet): boolean {
 }
 
 /**
+ * Reports whether a delimiter can only match right where a quantifier stops.
+ *
+ * @param run - The quantifier.
+ * @param delimiter - The characters that start every repeat of the group that comes next.
+ * @returns Whether the group follows the quantifier directly and the quantifier cannot match its
+ * delimiter.
+ */
+function endsAt(run: Run, delimiter: CharSet): boolean {
+  return run.absorbed === 0 && intersect(run.chars, delimiter).length === 0;
+}
+
+/**
  * Combines the runs that match the same characters, keeping the worst case of each.
  *
  * @param runs - The runs.
@@ -352,6 +371,10 @@ interface Group {
   lead: CharSet[];
   /** Whether the next atom belongs to the current alternative's first atoms. */
   leading: boolean;
+  /** The characters of each atom read so far, a nested group counting as one. */
+  readonly atoms: CharSet[];
+  /** Whether the group so far is one atom, then one quantified atom that shares no character with it. */
+  delimited: boolean;
 }
 
 /**
@@ -371,7 +394,47 @@ function openGroup(lookahead: boolean, entry: readonly Run[]): Group {
     leads: [],
     lead: [],
     leading: true,
+    atoms: [],
+    delimited: false,
   };
+}
+
+/**
+ * Records an atom or a nested group.
+ *
+ * @param group - The group that holds it.
+ * @param chars - The characters it can match.
+ */
+function readAtom(group: Group, chars: CharSet): void {
+  group.consumed.push(...chars);
+  group.atoms.push(chars);
+  group.delimited = false;
+}
+
+/**
+ * Records a quantifier on the last atom.
+ *
+ * @param group - The group that holds it.
+ */
+function readQuantifier(group: Group): void {
+  const [first, second, ...rest] = group.atoms;
+  group.delimited =
+    !group.complex &&
+    first !== undefined &&
+    second !== undefined &&
+    rest.length === 0 &&
+    intersect(first, second).length === 0;
+  group.complex = true;
+}
+
+/**
+ * Records an alternation, a lookahead or a complex group.
+ *
+ * @param group - The group that holds it.
+ */
+function markComplex(group: Group): void {
+  group.complex = true;
+  group.delimited = false;
 }
 
 /**
@@ -388,6 +451,7 @@ class Tokenizer {
   private readonly outer: Group[] = [];
   private group = openGroup(false, []);
   private complexAtom = false;
+  private delimiter: CharSet | undefined;
   private runs: readonly Run[] = [];
   private beforeAtom: readonly Run[] = [];
   private atom: CharSet = [];
@@ -614,7 +678,7 @@ class Tokenizer {
     this.beforeAtom = this.runs;
     this.atom = chars;
     this.runs = this.absorbAtom(this.runs);
-    this.group.consumed.push(...chars);
+    readAtom(this.group, chars);
     if (this.group.leading) {
       this.group.lead.push(chars);
     }
@@ -666,15 +730,17 @@ class Tokenizer {
    * Applies a quantifier to the last atom.
    *
    * @param bounds - The fewest and most repeats.
+   * @param delimiter - The characters that start every repeat, when the atom is a delimited group.
    * @throws {@link RejectedError} A search could take too many paths through the quantifier.
    */
-  private repeatAtom([low, high]: Bounds): void {
+  private repeatAtom([low, high]: Bounds, delimiter?: CharSet): void {
     const { atom, beforeAtom, group } = this;
-    const own = high > MAX_SHORT_REPEAT ? LONG_PATHS : high - low + 1;
+    const counted = high > MAX_SHORT_REPEAT ? LONG_PATHS : high - low + 1;
+    const own = delimiter === undefined ? counted : DELIMITED_PATHS;
     let linked = 1;
     let apart = 1;
     for (const run of beforeAtom) {
-      if (links(run, atom)) {
+      if (links(run, atom) && !(delimiter && endsAt(run, delimiter))) {
         linked = Math.max(linked, run.paths);
       } else {
         apart = Math.max(apart, run.paths);
@@ -758,19 +824,23 @@ class Tokenizer {
    *
    * @param char - The quantifier's first character.
    * @throws {@link RejectedError} A brace quantifier is malformed, the quantifier repeats a group
-   * that holds a quantifier, an alternation or a lookahead, or a search could take too many paths
-   * through it.
+   * that holds a quantifier, an alternation or a lookahead and is not delimited, or a search could
+   * take too many paths through it.
    */
   private quantifier(char: string): void {
     const bounds = SYMBOL_BOUNDS.get(char) ?? this.braces();
     if (this.complexAtom && bounds[1] > 1) {
-      throw new RejectedError();
+      if (this.delimiter === undefined) {
+        throw new RejectedError();
+      }
+      this.repeatAtom([bounds[0], Infinity], this.delimiter);
+    } else {
+      this.repeatAtom(bounds);
     }
-    this.repeatAtom(bounds);
     if (this.peek() === '?') {
       this.take();
     }
-    this.group.complex = true;
+    readQuantifier(this.group);
   }
 
   /**
@@ -788,8 +858,11 @@ class Tokenizer {
     }
     this.group = parent;
     this.finishAlternatives(group);
-    parent.complex ||= group.complex || group.lookahead;
+    if (group.complex || group.lookahead) {
+      markComplex(parent);
+    }
     this.complexAtom = group.complex;
+    this.delimiter = group.delimited ? group.atoms[0] : undefined;
     this.beforeAtom = group.entry;
     if (group.lookahead) {
       this.runs = group.entry;
@@ -801,7 +874,7 @@ class Tokenizer {
     }
     this.runs = merge([...group.exits, ...this.runs]);
     this.atom = union(group.consumed);
-    parent.consumed.push(...this.atom);
+    readAtom(parent, this.atom);
     return true;
   }
 
@@ -843,7 +916,7 @@ class Tokenizer {
       throw new RejectedError();
     }
     if (char === '|') {
-      this.group.complex = true;
+      markComplex(this.group);
       this.nextAlternative();
     }
     const matchesCharacter = char !== '|' && char !== '^' && char !== '$';
