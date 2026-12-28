@@ -938,6 +938,16 @@
       "outcome": "refused"
     },
     {
+      "pattern": "a(?=.)(?=.)(?=.)(?=.).*[^b]c",
+      "subject": "axxc",
+      "outcome": "found"
+    },
+    {
+      "pattern": "a(?=.)(?=.)(?=.)(?=.)(?=.).*[^b]c",
+      "subject": "axxc",
+      "outcome": "refused"
+    },
+    {
       "pattern": "[ab].*....c",
       "subject": "abcabc",
       "outcome": "refused"

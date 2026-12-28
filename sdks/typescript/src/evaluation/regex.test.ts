@@ -162,12 +162,14 @@ const BOUNDED: readonly string[] = [
   `${'a{0,10}'.repeat(3)}b`,
   'a\\w*\\w{3}-',
   'a.*..b',
+  `a${'(?=.)'.repeat(4)}.*[^b]c`,
 ];
 
 const OVER_BUDGET: readonly string[] = [
   '(?=.*b)'.repeat(3),
   '\\d\\w*\\d{4}-',
   'a.*[^b]{2}c',
+  `a${'(?=.)'.repeat(5)}.*[^b]c`,
   '[ab].*....c',
 ];
 

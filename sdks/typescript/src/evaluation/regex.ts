@@ -119,7 +119,7 @@ const LONG_WEIGHTS: Weights = [12, 19];
 const LONG_COUNTED_WEIGHTS: Weights = [23, 33];
 const DELIMITED_WEIGHTS: Weights = [14, 19];
 const OPTIONAL_WEIGHTS: Weights = [7, 17];
-const UNROLLED_WEIGHTS: Weights = [10, 27];
+const UNROLLED_WEIGHTS: Weights = [12, 27];
 const SHORT_COUNTED_WEIGHTS: Weights = [26, 52];
 const BOUNDARY = 10;
 const BRANCH = 3;
@@ -127,6 +127,13 @@ const EDGE = 2;
 const CAPTURE = 15;
 const SKIPPED_ATOM = 5;
 const SKIPPED_GROUP = 14;
+const MAX_SIZE = 24;
+const LOOKAHEAD_SIZE = 2;
+const TOKEN_SIZES: ReadonlyMap<string, number> = new Map([
+  ['(', 2],
+  ['|', 2],
+  ...Array.from('[\\.^$*+?{', (char): [string, number] => [char, 1]),
+]);
 const GROUP_WEIGHTS: Readonly<Record<GroupKind, number>> = {
   plain: BRANCH,
   capture: CAPTURE,
@@ -536,8 +543,8 @@ function markComplex(group: Group): void {
  * `beforeAtom` is its value before the last atom. `ambiguity` is how many ways linked quantifiers can
  * divide the text read so far, which multiplies the cost of whatever follows. `work` estimates the
  * steps of a whole search, and `atomGroup` is the kind of group the last atom is, if any, and
- * `groupWork` the work inside that group. `workBeforeAtom` is the work without the last atom, for a repeat of zero. `group` is the
- * innermost open group, or stands for the whole pattern, and `outer` holds the groups around it.
+ * `groupWork` the work inside that group. `workBeforeAtom` is the work without the last
+ * atom, for a repeat of zero. `size` counts the parts read so far other than plain characters. `group` is the innermost open group, or stands for the whole pattern, and `outer` holds the groups around it.
  */
 class Tokenizer {
   private readonly chars: readonly string[];
@@ -560,6 +567,7 @@ class Tokenizer {
   private groupWork = 0;
   private atomGroup: GroupKind | undefined;
   private workBeforeAtom = 0;
+  private size = 0;
   private readonly maxWork: number;
 
   /**
@@ -919,6 +927,8 @@ class Tokenizer {
   /**
    * Weighs one repeat of the last atom.
    *
+   * Some engines run a long quantifier at half speed when many parts come before it.
+   *
    * @param bounds - The fewest and most repeats.
    * @param delimited - Whether the atom is a delimited group.
    * @returns The weight.
@@ -927,10 +937,10 @@ class Tokenizer {
     if (bounds[1] === 0) {
       return this.atomGroup === undefined ? SKIPPED_ATOM : SKIPPED_GROUP;
     }
-    if (delimited) {
-      return DELIMITED_WEIGHTS[isWide(this.atom) ? 1 : 0];
-    }
-    return repeatWeight(this.atom, bounds, this.atomGroup);
+    const weight = delimited
+      ? DELIMITED_WEIGHTS[isWide(this.atom) ? 1 : 0]
+      : repeatWeight(this.atom, bounds, this.atomGroup);
+    return bounds[1] > MAX_SHORT_REPEAT && this.size > MAX_SIZE ? 2 * weight : weight;
   }
 
   /**
@@ -1052,6 +1062,7 @@ class Tokenizer {
    * @throws {@link RejectedError} The token is outside the subset.
    */
   private token(char: string, quantifiable: boolean): boolean {
+    this.size += TOKEN_SIZES.get(char) ?? 0;
     if (char === ')') {
       return this.closeGroup();
     }
@@ -1075,6 +1086,7 @@ class Tokenizer {
       this.group.leading = false;
       this.outer.push(this.group);
       const kind = this.groupOpening();
+      this.size += kind === 'lookahead' ? LOOKAHEAD_SIZE : 0;
       const work = this.work;
       this.spend(GROUP_WEIGHTS[kind], this.reach());
       this.group = openGroup(kind, this.runs, work);

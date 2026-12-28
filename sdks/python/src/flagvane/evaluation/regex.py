@@ -76,7 +76,7 @@ _LONG_WEIGHTS: Final = (12, 19)
 _LONG_COUNTED_WEIGHTS: Final = (23, 33)
 _DELIMITED_WEIGHTS: Final = (14, 19)
 _OPTIONAL_WEIGHTS: Final = (7, 17)
-_UNROLLED_WEIGHTS: Final = (10, 27)
+_UNROLLED_WEIGHTS: Final = (12, 27)
 _SHORT_COUNTED_WEIGHTS: Final = (26, 52)
 _BOUNDARY: Final = 10
 _BRANCH: Final = 3
@@ -85,6 +85,9 @@ _LOOKAHEAD: Final = 15
 _CAPTURE: Final = 15
 _SKIPPED_ATOM: Final = 5
 _SKIPPED_GROUP: Final = 14
+_MAX_SIZE: Final = 24
+_LOOKAHEAD_SIZE: Final = 2
+_TOKEN_SIZES: Final[dict[str, int]] = {"(": 2, "|": 2} | dict.fromkeys("[\\.^$*+?{", 1)
 
 _TOKEN: Final = re.compile(r"\\.|\[\^?(?:\\.|[^\]\\])*\]|.", re.DOTALL)
 _REPEATS: Final = (["*"], ["+"])
@@ -438,7 +441,8 @@ class _Tokenizer:
     its value before the last atom. ``_ambiguity`` is how many ways linked quantifiers can divide the text
     read so far, which multiplies the cost of whatever follows. ``_work`` estimates the steps of a whole search, and
     ``_atom_group`` is the kind of group the last atom is, or ``None``, and ``_group_work`` the work inside that group.
-    ``_work_before_atom`` is the work without the last atom, for a repeat of zero. The first of ``_groups`` stands
+    ``_work_before_atom`` is the work without the last atom, for a repeat of zero. ``_size`` counts the parts read so
+    far other than plain characters. The first of ``_groups`` stands
     for the whole pattern.
     """
 
@@ -470,6 +474,7 @@ class _Tokenizer:
         self._group_work = 0
         self._atom_group: _GroupKind | None = None
         self._work_before_atom = 0
+        self._size = 0
         self._max_work = MAX_WORK * (LONG_PATHS if anchored else 1)
 
     def _spend(self, weight: int, paths: int) -> None:
@@ -783,6 +788,8 @@ class _Tokenizer:
     def _weigh_repeat(self, low: int, high: int | None, *, delimited: bool) -> int:
         """Weigh one repeat of the last atom.
 
+        Some engines run a long quantifier at half speed when many parts come before it.
+
         Args:
             low: The fewest repeats.
             high: The most repeats, or ``None`` when there is no limit.
@@ -794,8 +801,11 @@ class _Tokenizer:
         if high == 0:
             return _SKIPPED_ATOM if self._atom_group is None else _SKIPPED_GROUP
         if delimited:
-            return _DELIMITED_WEIGHTS[_is_wide(self._atom)]
-        return _repeat_weight(self._atom, low, high, self._atom_group)
+            weight = _DELIMITED_WEIGHTS[_is_wide(self._atom)]
+        else:
+            weight = _repeat_weight(self._atom, low, high, self._atom_group)
+        is_long = high is None or high > MAX_SHORT_REPEAT
+        return 2 * weight if is_long and self._size > _MAX_SIZE else weight
 
     def _mark_complex(self) -> None:
         """Record that the innermost open group holds an alternation, a lookahead or a complex group."""
@@ -908,6 +918,7 @@ class _Tokenizer:
         Raises:
             _RejectedError: The token is outside the subset.
         """
+        self._size += _TOKEN_SIZES.get(char, 0)
         if char == ")":
             return self._close_group()
         if char in _SYMBOL_BOUNDS or char == "{":
@@ -924,6 +935,7 @@ class _Tokenizer:
             return True
         if char == "(":
             kind = self._group_opening()
+            self._size += _LOOKAHEAD_SIZE if kind == "lookahead" else 0
             self._groups[-1].leading = False
             work = self._work
             self._spend(_GROUP_WEIGHTS[kind], self._reach())
