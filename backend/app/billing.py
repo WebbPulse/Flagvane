@@ -19,8 +19,12 @@ no identity token; the signature is its only credential.
 The Stripe API key and the signing secret are read from the SSM SecureString parameters named by
 ``STRIPE_API_KEY_PARAMETER`` and ``STRIPE_WEBHOOK_SECRET_PARAMETER``, on the first Stripe call
 rather than at import, so the API starts before billing is configured and answers 503 until it is.
+
+``cancel_org_subscriptions`` ends an org's billing for ``DELETE /v1/orgs/{org_id}``, which calls it before
+deleting anything.
 """
 
+import asyncio
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final, override
@@ -30,7 +34,12 @@ from fastapi import APIRouter
 from pydantic import ValidationError
 from webbpulse.billing.core import Entitlements, Limit, Plan, PlanCatalogue
 from webbpulse.billing.fastapi import BillingUrls, billing_router
-from webbpulse.billing.stripe import BillingDirectory, BillingService, load_billing_stripe_settings
+from webbpulse.billing.stripe import (
+    CUSTOMER_OWNER_KEY,
+    BillingDirectory,
+    BillingService,
+    load_billing_stripe_settings,
+)
 from webbpulse.billing.usage import UsageReader
 from webbpulse.integrations.stripe import (
     BillingGateway,
@@ -42,7 +51,7 @@ from webbpulse.integrations.stripe import (
     StripeSignatureError,
 )
 from webbpulse.logging import get_logger
-from webbpulse.tenancy.core import OrgId
+from webbpulse.tenancy.core import Org, OrgId
 from webbpulse.tenancy.store import DynamoWebhookEventStore
 
 from app.config import Settings
@@ -116,7 +125,34 @@ CHECKOUT_PARAM: Final = "checkout"
 UNCONFIGURED_CONSOLE_URL: Final = "https://console.invalid"
 """The console URL the routes are built with while none is configured; `ConsoleGatedGateway` keeps it from Stripe."""
 
+SUBSCRIPTION_CANCELLED_ACTION: Final = "billing.subscription_cancelled"
+"""The audit action recorded for each subscription an org's deletion cancels."""
+
+_PARAMETER_NOT_FOUND: Final = "ParameterNotFound"
+_MISSING_RESOURCE: Final = "resource_missing"
+
 _log = get_logger(__name__)
+
+
+class StripeUnreadableError(StripeNotConfigured):
+    """The Stripe parameters may exist but could not be read, so Stripe may well be configured."""
+
+
+class SubscriptionCancellationError(Exception):
+    """An org's subscriptions could not be confirmed cancelled, so the org must not be deleted.
+
+    Attributes:
+        org_id: The org.
+    """
+
+    def __init__(self, org_id: OrgId) -> None:
+        """Name the org.
+
+        Args:
+            org_id: The org.
+        """
+        super().__init__(f"the subscriptions of org {org_id} could not be confirmed cancelled")
+        self.org_id = org_id
 
 
 def seat_limit(granted: Entitlements) -> int | None:
@@ -523,14 +559,83 @@ def build_stripe_gateway() -> StripeGateway:
         The gateway.
 
     Raises:
-        StripeNotConfigured: When a Stripe parameter is unset, missing, unreadable or invalid.
+        StripeNotConfigured: When a Stripe parameter is unset, missing or invalid.
+        StripeUnreadableError: When reading a parameter failed for any reason but its absence.
     """
+    msg = "the Stripe parameters could not be read"
     try:
         stripe_settings = load_billing_stripe_settings()
-    except (BotoCoreError, ClientError) as exc:
-        msg = "the Stripe parameters could not be read"
-        raise StripeNotConfigured(msg) from exc
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == _PARAMETER_NOT_FOUND:
+            raise StripeNotConfigured(msg) from exc
+        raise StripeUnreadableError(msg) from exc
+    except BotoCoreError as exc:
+        raise StripeUnreadableError(msg) from exc
     return StripeGateway(stripe_settings)
+
+
+def _cancel_customer(gateway: BillingGateway, customer_id: str) -> list[str]:
+    """Cancel a customer's live subscriptions at once, treating a customer Stripe does not hold as done.
+
+    Args:
+        gateway: The Stripe gateway.
+        customer_id: The customer.
+
+    Returns:
+        The ids cancelled, empty when every subscription had already ended.
+
+    Raises:
+        stripe.StripeError: When Stripe failed for any other reason.
+    """
+    import stripe  # noqa: PLC0415
+
+    try:
+        return gateway.cancel_subscriptions(customer_id)
+    except stripe.InvalidRequestError as exc:
+        if exc.code == _MISSING_RESOURCE and exc.param == "customer":
+            return []
+        raise
+
+
+async def cancel_org_subscriptions(service: BillingService, org: Org, *, actor: str) -> None:
+    """Cancel every live subscription of an org immediately, without proration or a final invoice.
+
+    It covers the customer recorded on the org, the one in its billing state, and every customer
+    Stripe holds for the org, so a Checkout whose webhook has not arrived yet is cancelled too.
+    Repeating it is safe: an ended subscription or a missing customer has nothing to cancel.
+
+    An org with no recorded customer passes while Stripe is not configured at all, since no
+    Checkout can have happened. Each cancelled subscription is audited.
+
+    Args:
+        service: The billing service.
+        org: The org being deleted.
+        actor: Who asked for the deletion, for the audit events.
+
+    Raises:
+        SubscriptionCancellationError: When Stripe failed, or could not be reached for an org
+            that has or may have a customer.
+    """
+    import stripe  # noqa: PLC0415
+
+    state = await service.state(org.org_id)
+    recorded = {customer for customer in (org.stripe_customer_id, state.stripe_customer_id) if customer}
+    try:
+        found = await asyncio.to_thread(service.gateway.find_customer_ids, CUSTOMER_OWNER_KEY, org.org_id)
+        for customer_id in sorted(recorded.union(found)):
+            for subscription_id in await asyncio.to_thread(_cancel_customer, service.gateway, customer_id):
+                await service.audit.emit(
+                    org.org_id,
+                    actor=actor,
+                    action=SUBSCRIPTION_CANCELLED_ACTION,
+                    target=subscription_id,
+                    detail={"customer_id": customer_id, "reason": "org_deletion"},
+                )
+    except StripeNotConfigured as exc:
+        if recorded or isinstance(exc, StripeUnreadableError):
+            raise SubscriptionCancellationError(org.org_id) from exc
+    except stripe.StripeError as exc:
+        raise SubscriptionCancellationError(org.org_id) from exc
 
 
 def build_billing_service(

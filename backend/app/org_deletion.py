@@ -1,12 +1,12 @@
 """Deleting an org: ``DELETE /v1/orgs/{org_id}``, the call `@webbpulse/tenancy`'s ``deleteOrg`` makes.
 
-The route runs the shared `webbpulse.tenancy.lifecycle.delete_org`: the org goes ``deleting``,
-which hides it from every org-scoped route, its KEK is shredded, it goes ``deleted``, the
-deletion is audited, and `OrgEraser` hard-deletes its items, keys and snapshots. Before any of
-that, the org goes on the pending-erasure list, so `app.erasure_sweep` retries a purge that
-failed and confirms one that succeeded. The answer is
-the receipt ``parseOrgDeletionReceipt`` validates. The route needs ``org:delete``, which only
-an owner holds.
+The route first cancels the org's Stripe subscriptions, and answers 503 with the org untouched
+when that cannot be confirmed, so no known subscription outlives it. It then puts the org on the
+pending-erasure list, so `app.erasure_sweep` retries a purge that failed and confirms one that
+succeeded, and runs the shared `webbpulse.tenancy.lifecycle.delete_org`: the org goes ``deleting``,
+which hides it from every org-scoped route, its KEK is shredded, it goes ``deleted``, the deletion
+is audited, and `OrgEraser` hard-deletes its items, keys and snapshots. The answer is the receipt
+``parseOrgDeletionReceipt`` validates. The route needs ``org:delete``, which only an owner holds.
 
 The route is registered only when the app has a keyring, since there is no shred without one.
 
@@ -22,6 +22,7 @@ from typing import Annotated, Final
 import boto3
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
+from webbpulse.billing.stripe import BillingService
 from webbpulse.identity.claims import AuthorizerClaims
 from webbpulse.logging import get_logger
 from webbpulse.tenancy.core import OrgContext, OrgId, parse_org_id
@@ -35,6 +36,7 @@ from webbpulse.tenancy.fastapi import (
 from webbpulse.tenancy.lifecycle import delete_org
 from webbpulse.tenancy.store import DynamoKekStore, OrgDirectory
 
+from app.billing import cancel_org_subscriptions
 from app.config import Settings
 from app.erasure import OrgEraser
 from app.erasure_sweep import PendingErasures
@@ -53,6 +55,9 @@ ERASER_STATE: Final = "org_eraser"
 
 PENDING_ERASURES_STATE: Final = "pending_erasures"
 """The `app.state` attribute holding the `PendingErasures` list."""
+
+BILLING_STATE: Final = "billing"
+"""The `app.state` attribute holding the `BillingService`."""
 
 org_deletion_router = APIRouter(prefix=PREFIX, tags=["orgs"])
 """The route deleting one org, mounted behind the org context dependency."""
@@ -240,22 +245,39 @@ def pending_erasures(request: Request) -> PendingErasures:
     return pending
 
 
+def billing_service(request: Request) -> BillingService:
+    """Return the application's billing service.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The service held on ``app.state``.
+    """
+    service: BillingService = getattr(request.app.state, BILLING_STATE)
+    return service
+
+
 @org_deletion_router.delete(
     "",
     status_code=status.HTTP_200_OK,
     responses={
         status.HTTP_403_FORBIDDEN: {"description": "The caller's role cannot delete the org."},
         status.HTTP_404_NOT_FOUND: {"description": "No such org, or it is already being deleted."},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "description": "The org's subscription could not be cancelled, so nothing was deleted; retry."
+        },
     },
 )
-async def delete_organization(
+async def delete_organization(  # noqa: PLR0913, PLR0917
     ctx: Annotated[OrgContext, Depends(require_org_permission("org:delete"))],
     directory: Annotated[OrgDirectory, Depends(org_directory)],
     keyring: Annotated[TenantKeyring, Depends(org_keyring)],
     eraser: Annotated[OrgEraser, Depends(org_eraser)],
     pending: Annotated[PendingErasures, Depends(pending_erasures)],
+    billing: Annotated[BillingService, Depends(billing_service)],
 ) -> OrgDeletionReceipt:
-    """Delete the org: list it for erasure, shred its KEK, mark it deleted and erase its data.
+    """Delete the org: cancel its subscriptions, list it for erasure, shred its KEK, mark it deleted and erase its data.
 
     Args:
         ctx: The caller's org context.
@@ -263,10 +285,16 @@ async def delete_organization(
         keyring: The keyring holding the org's KEK.
         eraser: The eraser that hard-deletes the org's data.
         pending: The pending-erasure list the daily sweep settles.
+        billing: The billing service whose Stripe gateway cancels the org's subscriptions.
 
     Returns:
         The deletion receipt.
+
+    Raises:
+        SubscriptionCancellationError: When the org's subscriptions could not be confirmed
+            cancelled, rendered as 503 ``subscription_cancel_failed``. Nothing was deleted.
     """
+    await cancel_org_subscriptions(billing, ctx.org, actor=ctx.user_id)
     await asyncio.to_thread(pending.mark, ctx.org_id)
     receipt = await delete_org(
         ctx.org_id,
