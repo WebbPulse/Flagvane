@@ -18,7 +18,7 @@ from webbpulse.tenancy.crypto import TenantKeyring
 from webbpulse.tenancy.fastapi import FORBIDDEN_ERROR_CODE, org_context_dependency
 from webbpulse.tenancy.store import DynamoOrgDirectory, OrgScopedRepository
 
-from app.billing import build_billing_router, build_billing_service
+from app.billing import SubscriptionCancellationError, build_billing_router, build_billing_service
 from app.config import get_settings
 from app.cors import RouteCorsMiddleware
 from app.erasure import OrgEraser
@@ -37,6 +37,7 @@ from app.invites import InviteService
 from app.me_routes import me_router
 from app.member_routes import member_router
 from app.org_deletion import (
+    BILLING_STATE,
     ERASER_STATE,
     KEYRING_STATE,
     PENDING_ERASURES_STATE,
@@ -72,6 +73,7 @@ EXCEPTIONS: ExceptionMap = {
     MembershipConflict: ErrorSpec(
         409, message="The org's membership changed concurrently; retry.", error_code="membership_conflict"
     ),
+    SubscriptionCancellationError: ErrorSpec(503, error_code="subscription_cancel_failed"),
 }
 """How the store's refusals render."""
 
@@ -180,6 +182,7 @@ def create_app(  # noqa: PLR0913, PLR0917
         return Health(status="ok", service=settings.service_name, environment=settings.environment)
 
     resolved_billing = billing or build_billing_service(settings, resolved_directory, usage_reader(counter))
+    setattr(application.state, BILLING_STATE, resolved_billing)
     resolved_invites = invites or build_invite_service(settings, resolved_directory, resolved_billing, flags)
     setattr(application.state, INVITES_STATE, resolved_invites)
     shared_context = org_context_dependency(resolved_directory, claims_dependency=caller_claims)
