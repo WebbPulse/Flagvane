@@ -2,7 +2,8 @@
 
 The page's context records no trace, which would carry the session and the staging gate cookies
 into a public artifact. A failed journey leaves one screenshot instead, with the sign-in fields
-masked, in the run's temporary browser artifacts directory, which is not uploaded.
+and any new SDK key masked, in the run's browser artifacts directory, which the shared workflow
+uploads from a staging run.
 """
 
 import secrets
@@ -114,7 +115,7 @@ def console_page(  # noqa: PLR0913, PLR0917
         e2e_env: The run's environment.
         gate_cookies: The staging web gate cookies, or None where there is no gate.
         login_form: The console's login form, whose fields a screenshot masks.
-        browser_artifacts_dir: The run's temporary directory for browser artifacts.
+        browser_artifacts_dir: The run's directory for browser artifacts.
 
     Yields:
         The page.
