@@ -586,6 +586,56 @@ def test_a_revoke_too_late_to_stop_the_join_does_not_claim_success(
     assert world.request(OWNER, "GET", base).json() == []
 
 
+def revokes_logged(caplog: pytest.LogCaptureFixture) -> list[tuple[object, object, object]]:
+    """Read the revokes recorded so far.
+
+    Args:
+        caplog: The captured log.
+
+    Returns:
+        Each revoke's invite, actor and whether it landed during an accept.
+    """
+    records = [vars(record) for record in caplog.records]
+    return [
+        (each["invite_id"], each["actor"], each["during_accept"])
+        for each in records
+        if each.get("action") == "invite.revoked"
+    ]
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_a_revoke_during_a_join_is_recorded(
+    world: World, org: OrgId, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, *, fails: bool
+) -> None:
+    """A revoke that lands while an accept holds the invite is logged once, and the invite is gone."""
+    caplog.set_level(logging.INFO, logger="app")
+    invite_id = world.invite(org).json()["invite_id"]
+    base = f"/v1/orgs/{org}/invites"
+
+    answers = during_the_join(
+        world, monkeypatch, lambda: world.request(ADMIN, "POST", f"{base}/{invite_id}/revoke"), fails=fails
+    )
+    world.accept(world.token())
+
+    assert_refused(answers[0], HTTPStatus.NOT_FOUND, "invite_not_found")
+    assert revokes_logged(caplog) == [(invite_id, ADMIN, True)]
+    assert world.request(OWNER, "GET", base).json() == []
+
+
+def test_a_revoke_is_recorded_once_and_only_when_it_removes_an_invite(
+    world: World, org: OrgId, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An ordinary revoke is logged as not during an accept, and revoking again logs nothing."""
+    caplog.set_level(logging.INFO, logger="app")
+    invite_id = world.invite(org).json()["invite_id"]
+    path = f"/v1/orgs/{org}/invites/{invite_id}/revoke"
+
+    statuses = [world.request(ADMIN, "POST", path).status_code for _ in range(2)]
+
+    assert statuses == [HTTPStatus.NO_CONTENT, HTTPStatus.NOT_FOUND]
+    assert revokes_logged(caplog) == [(invite_id, ADMIN, False)]
+
+
 def test_a_link_being_accepted_cannot_be_used_again(world: World, org: OrgId, monkeypatch: pytest.MonkeyPatch) -> None:
     """A second request with the link, sent while the first is adding the member, is refused."""
     world.invite(org)

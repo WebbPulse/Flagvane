@@ -13,7 +13,7 @@ from webbpulse.dynamodb import ConditionFailed, Repository
 from webbpulse.pagination import iter_all
 from webbpulse.tenancy.core import OrgId, partition_key
 
-from app.invites import Invite
+from app.invites import Invite, InviteRemoval
 
 INVITE_ENTITY: Final = "INVITE"
 """The entity name leading an invite's partition after the org id."""
@@ -122,7 +122,7 @@ class DynamoInviteStore:
         """
         return await self._overwrite(invite.model_copy(update={"accept_id": None}), Attr("accept_id").eq(accept_id))
 
-    async def remove(self, org_id: OrgId, invite_id: str) -> bool:
+    async def remove(self, org_id: OrgId, invite_id: str) -> InviteRemoval:
         """Delete an invite whatever token or mark it carries.
 
         Args:
@@ -130,13 +130,12 @@ class DynamoInviteStore:
             invite_id: The invite's id.
 
         Returns:
-            True when a usable invite was deleted; False when there was none, or when an accept had
-            claimed it, in which case it is deleted all the same.
+            ``removed`` when a usable invite was deleted, ``claimed`` when the one deleted was being
+            accepted, and ``absent`` when there was none.
         """
         if await self._delete(org_id, invite_id, Attr("pk").exists() & Attr("accept_id").not_exists()):
-            return True
-        await self._delete(org_id, invite_id, Attr("pk").exists())
-        return False
+            return "removed"
+        return "claimed" if await self._delete(org_id, invite_id, Attr("pk").exists()) else "absent"
 
     async def _overwrite(self, invite: Invite, condition: ConditionBase) -> bool:
         """Write an invite over the stored one under a condition.

@@ -18,7 +18,7 @@ import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Final, Protocol
+from typing import Final, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 from webbpulse.logging import get_logger
@@ -170,6 +170,10 @@ class InviteToken:
         return cls(org_id=org_id, invite_id=parts[1], secret=parts[2])
 
 
+type InviteRemoval = Literal["removed", "claimed", "absent"]
+"""What deleting an invite found: a usable invite, one being accepted, or none."""
+
+
 class InviteStore(Protocol):
     """Where pending invites live. Every call names the org, and no call can reach another org's invites."""
 
@@ -240,7 +244,7 @@ class InviteStore(Protocol):
         """
         ...
 
-    async def remove(self, org_id: OrgId, invite_id: str) -> bool:
+    async def remove(self, org_id: OrgId, invite_id: str) -> InviteRemoval:
         """Delete an invite whatever token or mark it carries.
 
         Args:
@@ -248,8 +252,8 @@ class InviteStore(Protocol):
             invite_id: The invite's id.
 
         Returns:
-            True when a usable invite was deleted; False when there was none, or when an accept had
-            claimed it, in which case it is deleted all the same.
+            ``removed`` when a usable invite was deleted, ``claimed`` when the one deleted was being
+            accepted, and ``absent`` when there was none.
         """
         ...
 
@@ -462,7 +466,8 @@ class InviteService:
         """Withdraw a pending invite, so its link stops working for good.
 
         An invite an accept has already claimed is deleted too, so it cannot come back if that
-        accept fails. It answers as an accepted one does, because the person may still join.
+        accept fails. It is recorded, but answers as an accepted one does, because the person may still
+        join.
 
         Args:
             ctx: The caller's org context.
@@ -474,9 +479,11 @@ class InviteService:
             Forbidden: When the caller may not grant the invite's role.
         """
         invite = await self._existing(ctx, invite_id)
-        if not await self._store.remove(ctx.org_id, invite_id):
+        removal = await self._store.remove(ctx.org_id, invite_id)
+        if removal != "absent":
+            self._record("revoked", invite, ctx.user_id, during_accept=removal == "claimed")
+        if removal != "removed":
             raise _not_found()
-        self._record("revoked", invite, ctx.user_id)
 
     async def accept(self, user_id: str, value: str) -> tuple[Org, Membership]:
         """Join the org an invite link is for, as the signed-in user.
@@ -622,13 +629,14 @@ class InviteService:
         return SentInvite(invite=invite, email_sent=sent)
 
     @staticmethod
-    def _record(action: str, invite: Invite, actor: str) -> None:
+    def _record(action: str, invite: Invite, actor: str, *, during_accept: bool = False) -> None:
         """Log what happened to an invite, without its address or token.
 
         Args:
             action: What happened.
             invite: The invite.
             actor: The user who did it.
+            during_accept: Whether it landed while an accept was adding the member.
         """
         _log.info(
             "Recorded an invite event.",
@@ -638,6 +646,7 @@ class InviteService:
                 "invite_id": invite.invite_id,
                 "role": invite.role,
                 "actor": actor,
+                "during_accept": during_accept,
             },
         )
 
