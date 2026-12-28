@@ -33,6 +33,9 @@ class FlagEditPage:
         return self
 
     def archive(self) -> None:
-        """Archive the flag and wait to be sent back to the flag list."""
+        """Archive the flag, accept the confirmation and wait to be sent back to the flag list."""
         self.page.get_by_role("button", name="Archive flag").click()
+        dialog = self.page.get_by_role("dialog")
+        expect(dialog).to_contain_text(f"Archive {self.flag_key}?")
+        dialog.get_by_role("button", name="Archive", exact=True).click()
         self.page.wait_for_url(ends_with(project_path(self.org_id, self.project_key)))
