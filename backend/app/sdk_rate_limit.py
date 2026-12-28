@@ -13,8 +13,13 @@ Three limits share the ``rate-limits`` table through `webbpulse.ratelimit.Tiered
   the window ends, before any DynamoDB key lookup. The shared layer has no limiter that counts
   only failures and refuses before the costly check, so that block list is local (PLAT-889).
 
-Every refusal is a 429 carrying ``Retry-After`` and the RateLimit headers. A limiter error fails
-open, as the shared limiter does everywhere, and the limits follow
+When the table cannot be counted in, the limits differ. The per-key and per-org limits fail open:
+they are plan quotas, and refusing on a fault would turn it into a flag outage for every customer.
+The failed-authentication limit has its own limiter, which fails closed: only a caller that already
+failed to authenticate reaches it. That refusal lasts one request and adds no address to the block
+list, so a valid key from the same address is still served.
+
+Every refusal is a 429 carrying ``Retry-After`` and the RateLimit headers. The limits follow
 `BaseServiceSettings.rate_limiting_enabled`, so local and staging run unlimited.
 """
 
@@ -139,20 +144,23 @@ class SdkRateLimits:
     def __init__(
         self,
         limiter: TieredRateLimiter,
+        failure_limiter: TieredRateLimiter,
         *,
         enabled: bool,
         failed_auth: Quota = FAILED_AUTH_QUOTA,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        """Build the limits over one limiter.
+        """Build the limits over their two limiters.
 
         Args:
-            limiter: Counts keys, orgs and failures in the rate-limits table.
+            limiter: Counts keys and orgs in the rate-limits table.
+            failure_limiter: Counts failed authentications in the rate-limits table.
             enabled: Whether anything is limited; off, every check allows.
             failed_auth: The per-address quota of failed authentications.
             clock: The current epoch time.
         """
         self._limiter = limiter
+        self._failure_limiter = failure_limiter
         self._enabled = enabled
         self._failed_auth = failed_auth
         self._clock = clock
@@ -171,12 +179,17 @@ class SdkRateLimits:
             settings: The service settings.
 
         Returns:
-            The limits, enabled where the environment rate limits.
+            The limits, enabled where the environment rate limits. Keys and orgs fail open, and
+            failed authentications fail closed.
         """
+        tiers = sdk_tiers()
         limiter = TieredRateLimiter(
-            sdk_tiers(), namespace=NAMESPACE, logical_name=settings.rate_limits_table, prefix=""
+            tiers, namespace=NAMESPACE, logical_name=settings.rate_limits_table, prefix="", on_error="open"
         )
-        return cls(limiter, enabled=settings.rate_limiting_enabled)
+        failure_limiter = TieredRateLimiter(
+            tiers, namespace=NAMESPACE, logical_name=settings.rate_limits_table, prefix="", on_error="closed"
+        )
+        return cls(limiter, failure_limiter, enabled=settings.rate_limiting_enabled)
 
     def guard_address(self, request: Request) -> None:
         """Refuse an address this container saw spend its failed authentications, before any lookup.
@@ -216,14 +229,19 @@ class SdkRateLimits:
 
         Raises:
             HTTPException: 429 when the address has spent its failed authentications, which also
-                refuses it from memory until the window ends.
+                refuses it from memory until the window ends, or when the failure cannot be
+                counted, which refuses this request alone.
         """
         if not self._enabled:
             return
         address = identity_from_ip_prefix(request)
-        decision = await asyncio.to_thread(self._limiter.check_key, FAILED_AUTH_SCOPE, address, self._failed_auth)
+        decision = await asyncio.to_thread(
+            self._failure_limiter.check_key, FAILED_AUTH_SCOPE, address, self._failed_auth
+        )
         if decision.allowed:
             return
+        if decision.failed_closed:
+            raise _too_many_requests(decision)
         self._blocked[address] = _Block(until=self._clock() + decision.reset_after, limit=decision.limit)
         self._blocked.move_to_end(address)
         while len(self._blocked) > BLOCKED_ADDRESSES:

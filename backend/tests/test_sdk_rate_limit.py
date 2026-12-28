@@ -7,7 +7,7 @@ from typing import Final
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from webbpulse.ratelimit import Quota, TieredRateLimiter
+from webbpulse.ratelimit import FAILED_CLOSED_RETRY_SECONDS, Quota, TieredRateLimiter
 from webbpulse.tenancy.core import OrgId
 
 from app.config import get_settings
@@ -51,18 +51,18 @@ def _limits(*, enabled: bool = True) -> SdkRateLimits:
     Returns:
         The limits.
     """
-    limiter = TieredRateLimiter(
-        sdk_tiers(
-            config=Quota(per_minute=KEY_LIMIT),
-            evaluate=Quota(per_minute=KEY_LIMIT),
-            org_evaluate=Quota(per_minute=ORG_LIMIT),
-        ),
-        namespace=NAMESPACE,
-        logical_name=RATE_LIMITS_TABLE,
-        prefix="",
-        clock=_clock,
+    tiers = sdk_tiers(
+        config=Quota(per_minute=KEY_LIMIT),
+        evaluate=Quota(per_minute=KEY_LIMIT),
+        org_evaluate=Quota(per_minute=ORG_LIMIT),
     )
-    return SdkRateLimits(limiter, enabled=enabled, failed_auth=Quota(per_minute=FAILURE_LIMIT), clock=_clock)
+    limiter, failure_limiter = (
+        TieredRateLimiter(tiers, namespace=NAMESPACE, logical_name=RATE_LIMITS_TABLE, prefix="", clock=_clock)
+        for _ in range(2)
+    )
+    return SdkRateLimits(
+        limiter, failure_limiter, enabled=enabled, failed_auth=Quota(per_minute=FAILURE_LIMIT), clock=_clock
+    )
 
 
 @pytest.fixture
@@ -77,6 +77,24 @@ def limited(application: FastAPI) -> FastAPI:
     """
     setattr(application.state, SDK_RATE_LIMITS_STATE, _limits())
     return application
+
+
+@pytest.fixture
+def unreachable_table(limited: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the application its production limits over a rate-limits table that does not exist.
+
+    Args:
+        limited: The application under test.
+        monkeypatch: Points the settings at the missing table.
+    """
+    with monkeypatch.context() as patched:
+        patched.setenv("ENVIRONMENT", "production")
+        patched.setenv("RATE_LIMITS_TABLE", "flagvane-test-missing-rate-limits")
+        get_settings.cache_clear()
+        limits = SdkRateLimits.from_settings(get_settings())
+    get_settings.cache_clear()
+    assert limits.enabled
+    setattr(limited.state, SDK_RATE_LIMITS_STATE, limits)
 
 
 @pytest.fixture
@@ -327,6 +345,31 @@ def test_disabled_limits_allow_every_request(
 
     assert keyed == [HTTPStatus.OK] * (KEY_LIMIT + 1)
     assert failed == [HTTPStatus.UNAUTHORIZED] * (FAILURE_LIMIT + 1)
+
+
+@pytest.mark.usefixtures("unreachable_table")
+def test_a_limiter_error_serves_key_and_org_checks(tenancy: Tenancy, owner: TestClient, sdk: TestClient) -> None:
+    """A verified key keeps reading config and evaluating while nothing can be counted."""
+    key = _server_key(owner, tenancy.create_org("acme"))
+
+    assert sdk.get(CONFIG, headers=_bearer(key)).status_code == HTTPStatus.OK
+    assert sdk.post(EVALUATE, headers=_bearer(key), json=EVALUATION).status_code == HTTPStatus.OK
+
+
+@pytest.mark.usefixtures("unreachable_table")
+def test_a_limiter_error_refuses_a_failed_authentication_but_not_its_address(
+    tenancy: Tenancy, owner: TestClient, sdk: TestClient
+) -> None:
+    """A bad key that cannot be counted gets a short 429, and a valid key from its address is served."""
+    valid = _server_key(owner, tenancy.create_org("acme"))
+
+    refused = sdk.get(CONFIG, headers=_bearer("junk"))
+    served = sdk.get(CONFIG, headers=_bearer(valid))
+
+    assert refused.status_code == HTTPStatus.TOO_MANY_REQUESTS
+    assert refused.json()["error_code"] == "rate_limited"
+    assert 0 < int(refused.headers["retry-after"]) <= FAILED_CLOSED_RETRY_SECONDS
+    assert served.status_code == HTTPStatus.OK
 
 
 @pytest.mark.parametrize(("environment", "enabled"), [("production", True), ("staging", False), ("local", False)])

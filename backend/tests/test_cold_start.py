@@ -2,8 +2,9 @@
 
 Everything the entrypoint does before uvicorn binds runs inside the Lambda init phase of
 every cold start. Importing ``app.main`` builds no application, so the entrypoint builds
-exactly one; booting reaches no AWS service and opens no socket; and the Stripe SDK stays
-unimported until a billing route first calls Stripe.
+exactly one; booting opens no socket and reaches no AWS service, except for the one read with
+which a deployed function checks its rate-limits table; and the Stripe SDK stays unimported until
+a billing route first calls Stripe.
 """
 
 import base64
@@ -22,6 +23,8 @@ BACKEND = Path(__file__).resolve().parents[1]
 IDENTITY_ENVIRONMENT = {
     "IDENTITY_ENABLED": "true",
     "IDENTITY_TABLE_PREFIX": "flagvane-test",
+    "DYNAMODB_TABLE_PREFIX": "flagvane-test",
+    "RATE_LIMITS_TABLE": "flagvane-test-rate-limits",
     "IDENTITY_ENVIRONMENT": "test",
     "IDENTITY_ISSUER": "http://testserver/api/auth",
     "IDENTITY_AUDIENCE": "flagvane-test-api",
@@ -98,11 +101,11 @@ def _boot(environment: dict[str, str]) -> dict[str, object]:
     return recorded
 
 
-def test_booting_builds_one_application_and_calls_nothing() -> None:
-    """With identity and device login on, the boot builds once, calls no AWS service and skips Stripe."""
+def test_booting_builds_one_application_and_only_checks_the_rate_limits_table() -> None:
+    """With identity and device login on, the boot builds once, reads DynamoDB once and skips Stripe."""
     recorded = _boot(IDENTITY_ENVIRONMENT)
 
-    assert recorded == {"calls": [], "built_at_import": 0, "served": 1, "stripe_imported": False}
+    assert recorded == {"calls": ["dynamodb.GetItem"], "built_at_import": 0, "served": 1, "stripe_imported": False}
 
 
 def test_booting_without_identity_calls_nothing() -> None:

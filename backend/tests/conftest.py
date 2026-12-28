@@ -11,6 +11,7 @@ from webbpulse.dynamodb import Repository
 from webbpulse.identity import create_identity_tables
 from webbpulse.identity.api_keys import API_KEY_TABLE, DynamoApiKeyStore
 from webbpulse.identity.claims import AuthorizerClaims
+from webbpulse.ratelimit import RATE_LIMIT_TABLE
 from webbpulse.tenancy.core import OrgId, OrgRole
 from webbpulse.tenancy.store import DynamoOrgDirectory, OrgScopedRepository
 from webbpulse.testing import create_table
@@ -198,6 +199,7 @@ def identity_client(
     monkeypatch.setenv("IDENTITY_PASSWORD_BREACH_CHECK", "false")
     get_settings.cache_clear()
     create_identity_tables(dynamodb_resource.meta.client, IDENTITY_PREFIX)  # type: ignore[attr-defined]
+    create_table(dynamodb_resource, RATE_LIMIT_TABLE, ttl_attribute="expires_at")
     application = create_app(store=tenancy.store, directory=tenancy.directory, sdk_keys=tenancy.sdk_keys)
     with TestClient(application, base_url="https://testserver") as client:
         yield client
