@@ -32,6 +32,10 @@ The dialect also refuses patterns that a backtracking engine can take too long t
   exact repeat such as ``a{3}`` counts as that many atoms.
 * More than ``MAX_SCANS`` lookaheads that hold a quantifier.
 * More than eight quantifiers whose end is still open at one point, such as ``a*b*c*d*e*f*g*h*i*``.
+* More than ``MAX_WORK`` estimated work in total. Every atom, assertion, alternative and quantifier costs a weight
+  times the ways to reach it, and the costs add up over the whole pattern, lookaheads included. Atoms that can match
+  characters above U+FFFF, counted repeats and repeated groups weigh the most, so ``\d\w*\d{3}-`` is accepted and
+  ``\d\w*\d{4}-`` is not. An anchored pattern may have ``LONG_PATHS`` times as much.
 
 A pattern longer than ``MAX_PATTERN_LENGTH`` code points is refused too. These limits bound a search only on a
 short attribute, so ``matches`` never matches one longer than ``MAX_SUBJECT_LENGTH`` code points.
@@ -43,7 +47,7 @@ import re
 from contextlib import suppress
 from dataclasses import dataclass, field
 from itertools import takewhile
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -59,14 +63,33 @@ MAX_PATHS: Final = 3072
 ANCHORED_PATHS: Final = LONG_PATHS * LONG_PATHS
 MAX_ABSORBED: Final = 16
 MAX_SCANS: Final = 8
+MAX_WORK: Final = 56 * LONG_PATHS
 
 _MAX_RUNS: Final = 8
 _MAX_SEPARATORS: Final = 64
 _DELIMITED_ATOMS: Final = 2
+_LAST_NARROW: Final = 0xFFFF
+_UNROLLED_REPEATS: Final = 3
+_NARROW_ATOM: Final = 4
+_WIDE_ATOM: Final = 13
+_LONG_WEIGHTS: Final = (12, 17)
+_LONG_COUNTED_WEIGHTS: Final = (23, 28)
+_DELIMITED_WEIGHTS: Final = (14, 17)
+_OPTIONAL_WEIGHTS: Final = (7, 16)
+_UNROLLED_WEIGHTS: Final = (10, 25)
+_SHORT_COUNTED_WEIGHTS: Final = (26, 48)
+_BOUNDARY: Final = 10
+_BRANCH: Final = 3
+_EDGE: Final = 2
+_LOOKAHEAD: Final = 15
+_CAPTURE: Final = 15
+_SKIPPED_ATOM: Final = 5
+_SKIPPED_GROUP: Final = 14
 
 _TOKEN: Final = re.compile(r"\\.|\[\^?(?:\\.|[^\]\\])*\]|.", re.DOTALL)
 _REPEATS: Final = (["*"], ["+"])
 _BOUNDARIES: Final = frozenset("bB")
+_EDGES: Final = frozenset("^$")
 _CONTROL_ESCAPES: Final[dict[str, str]] = {"n": "\n", "r": "\r", "t": "\t", "f": "\f", "v": "\v"}
 _HEX_DIGITS: Final = frozenset("0123456789abcdefABCDEF")
 _DECIMAL_DIGITS: Final = frozenset("0123456789")
@@ -186,6 +209,49 @@ _SHORTHANDS: Final[dict[str, _CharSet]] = {
 }
 
 
+_GroupKind = Literal["plain", "capture", "lookahead"]
+"""The kind of a group, where no quantifier may follow a lookahead."""
+
+_GROUP_WEIGHTS: Final[dict[_GroupKind, int]] = {"plain": _BRANCH, "capture": _CAPTURE, "lookahead": _LOOKAHEAD}
+
+
+def _is_wide(chars: _CharSet) -> bool:
+    """Report whether a set holds a character that UTF-16 stores as two units.
+
+    Args:
+        chars: The set.
+
+    Returns:
+        Whether any character in it is above U+FFFF.
+    """
+    return any(high > _LAST_NARROW for _, high in chars)
+
+
+def _repeat_weight(chars: _CharSet, low: int, high: int | None, group: _GroupKind | None) -> int:
+    """Weigh one repeat of a quantified atom.
+
+    Args:
+        chars: The characters the atom can match.
+        low: The fewest repeats.
+        high: The most repeats, or ``None`` when there is no limit.
+        group: The kind of group the atom is, or ``None`` when it is not a group.
+
+    Returns:
+        The weight, higher when an engine has to count the repeats or to restore a group.
+    """
+    repeats = low if high is None else high
+    if high is None or high > MAX_SHORT_REPEAT:
+        weights = _LONG_WEIGHTS if repeats <= _UNROLLED_REPEATS else _LONG_COUNTED_WEIGHTS
+    elif repeats <= 1:
+        weights = _OPTIONAL_WEIGHTS
+    else:
+        weights = _UNROLLED_WEIGHTS if repeats <= _UNROLLED_REPEATS else _SHORT_COUNTED_WEIGHTS
+    wide = _is_wide(chars)
+    if group is None:
+        return 0 if low == high == 1 else weights[wide]
+    return max(weights[wide], _LONG_COUNTED_WEIGHTS[wide]) + (_CAPTURE if group == "capture" else 0)
+
+
 @dataclass(frozen=True)
 class _Run:
     """A quantifier that may have ended anywhere up to the current position.
@@ -201,6 +267,23 @@ class _Run:
     paths: int
     separators: tuple[_CharSet, ...] = ()
     absorbed: int = 0
+
+    def rereads(self, atom: _CharSet) -> bool:
+        """Report whether one more atom can add a step for every way to leave the quantifier.
+
+        Atoms that share no character match any one position of the text at most once between them, so only the first
+        two of them add steps.
+
+        Args:
+            atom: The characters the atom can match.
+
+        Returns:
+            Whether it can.
+        """
+        if len(self.separators) < _DELIMITED_ATOMS or self.absorbed > len(self.separators):
+            return True
+        shared = _intersect(self.chars, atom)
+        return any(_intersect(separator, shared) for separator in self.separators)
 
     def absorb(self, atom: _CharSet, budget: int) -> _Run | None:
         """Read one more atom after the quantifier.
@@ -297,7 +380,7 @@ class _Group:
     """An open group while the tokenizer reads its contents.
 
     Attributes:
-        lookahead: Whether the group is a lookahead, which no quantifier may follow.
+        kind: The kind of group, where no quantifier may follow a lookahead.
         complex: Whether the group holds a quantifier, an alternation or a lookahead, so repeating it can
             backtrack exponentially.
         entry: The live runs where the group opened.
@@ -307,10 +390,12 @@ class _Group:
         leading: Whether the next atom belongs to the current alternative's first atoms.
         atoms: The characters of each atom read so far, a nested group counting as one.
         delimited: Whether the group so far is one atom, then one quantified atom that shares no character with it.
+        work: The work of the pattern up to where the group opened.
     """
 
-    lookahead: bool
+    kind: _GroupKind
     entry: list[_Run]
+    work: int = 0
     complex: bool = False
     exits: list[_Run] = field(default_factory=list[_Run])
     consumed: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
@@ -351,7 +436,10 @@ class _Tokenizer:
 
     ``_runs`` holds the quantifiers whose end is still ambiguous at the current position, and ``_before_atom`` is
     its value before the last atom. ``_ambiguity`` is how many ways linked quantifiers can divide the text
-    read so far, which multiplies the cost of whatever follows. The first of ``_groups`` stands for the whole pattern.
+    read so far, which multiplies the cost of whatever follows. ``_work`` estimates the steps of a whole search, and
+    ``_atom_group`` is the kind of group the last atom is, or ``None``, and ``_group_work`` the work inside that group.
+    ``_work_before_atom`` is the work without the last atom, for a repeat of zero. The first of ``_groups`` stands
+    for the whole pattern.
     """
 
     def __init__(self, pattern: str, *, anchored: bool) -> None:
@@ -368,7 +456,7 @@ class _Tokenizer:
         self._max_absorbed = MAX_ABSORBED * (ANCHORED_PATHS if anchored else LONG_PATHS)
         self._position = 0
         self._output: list[str] = []
-        self._groups: list[_Group] = [_Group(lookahead=False, entry=[])]
+        self._groups: list[_Group] = [_Group("plain", entry=[])]
         self._complex_atom = False
         self._delimiter: _CharSet | None = None
         self._runs: list[_Run] = []
@@ -378,6 +466,37 @@ class _Tokenizer:
         self._most_paths = 1
         self._ambiguity = 1
         self._scans = 0
+        self._work = 0
+        self._group_work = 0
+        self._atom_group: _GroupKind | None = None
+        self._work_before_atom = 0
+        self._max_work = MAX_WORK * (LONG_PATHS if anchored else 1)
+
+    def _spend(self, weight: int, paths: int) -> None:
+        """Add the cost of one part of the pattern to the work of a search.
+
+        A long quantifier has fewer ways to end the further along the text a search starts, half of them on average,
+        so ways that come from short quantifiers alone count double.
+
+        Args:
+            weight: The cost of reaching the part once.
+            paths: The ways to reach it, not counting overlapping alternatives.
+
+        Raises:
+            _RejectedError: A search could take too much work.
+        """
+        ways = paths * self._alternatives
+        self._work += weight * (ways if ways >= LONG_PATHS else 2 * ways)
+        if self._work > self._max_work:
+            raise _RejectedError
+
+    def _reach(self) -> int:
+        """Count the ways a search can reach the current position from one starting point.
+
+        Returns:
+            The ways, not counting overlapping alternatives.
+        """
+        return max([self._ambiguity, *(run.paths for run in self._runs)])
 
     def _peek(self, offset: int = 0) -> str | None:
         """Look ahead without consuming.
@@ -462,6 +581,7 @@ class _Tokenizer:
             self._consume(_SHORTHANDS[letter])
             return True
         if letter in _BOUNDARIES:
+            self._spend(_BOUNDARY, self._reach())
             return False
         code_point = self._character_escape(letter)
         if code_point is None:
@@ -526,23 +646,23 @@ class _Tokenizer:
         chars = _union(members)
         self._consume(_complement(chars) if negated else chars)
 
-    def _group_opening(self) -> bool:
+    def _group_opening(self) -> _GroupKind:
         """Read what follows an opening parenthesis.
 
         Returns:
-            Whether the group is a lookahead, which no quantifier may follow.
+            The kind of group, where no quantifier may follow a lookahead.
 
         Raises:
             _RejectedError: The group is a named group, lookbehind, inline flag or other extension.
         """
         if self._peek() != "?":
-            return False
+            return "capture"
         self._take()
         kind = self._take()
         if kind == ":":
-            return False
+            return "plain"
         if kind in _LOOKAHEADS:
-            return True
+            return "lookahead"
         raise _RejectedError
 
     def _consume(self, chars: _CharSet) -> None:
@@ -553,8 +673,13 @@ class _Tokenizer:
 
         Raises:
             _RejectedError: Too many atoms follow overlapping alternatives, or can match a character of an earlier
-                long quantifier.
+                long quantifier, or a search could take too much work.
         """
+        self._work_before_atom = self._work
+        paths = max([self._ambiguity, *(run.paths for run in self._runs if run.rereads(chars))])
+        self._spend(_WIDE_ATOM if _is_wide(chars) else _NARROW_ATOM, paths)
+        self._group_work = 0
+        self._atom_group = None
         self._before_atom = self._runs
         self._atom = chars
         self._runs = self._absorb(self._runs)
@@ -583,12 +708,17 @@ class _Tokenizer:
         return [run for run in (run.absorb(self._atom, budget) for run in runs) if run is not None]
 
     def _next_alternative(self) -> None:
-        """Start another alternative of the innermost open group, or of the whole pattern."""
+        """Start another alternative of the innermost open group, or of the whole pattern.
+
+        Raises:
+            _RejectedError: A search could take too much work.
+        """
         group = self._groups[-1]
         group.exits.extend(self._runs)
         group.leads.append([])
         group.leading = True
         self._runs = group.entry
+        self._spend(_BRANCH, self._reach())
 
     def _count_alternatives(self, group: _Group) -> None:
         """Multiply the paths through the pattern by those a finished group adds.
@@ -612,7 +742,7 @@ class _Tokenizer:
             delimiter: The characters that start every repeat, when the atom is a delimited group.
 
         Raises:
-            _RejectedError: A search could take too many paths through the quantifier.
+            _RejectedError: A search could take too many paths through the quantifier, or too much work.
         """
         own = LONG_PATHS if high is None or high > MAX_SHORT_REPEAT else high - low + 1
         if delimiter is not None:
@@ -630,8 +760,14 @@ class _Tokenizer:
         self._most_paths = max(self._most_paths, paths, apart * self._ambiguity)
         if self._most_paths > self._max_paths:
             raise _RejectedError
+        short = high if high is not None and high <= MAX_SHORT_REPEAT else 1
+        if high == 0:
+            self._work = self._work_before_atom
+        weight = self._weigh_repeat(low, high, delimited=delimiter is not None)
+        self._spend(weight, max(paths, short * crossing, apart))
+        self._spend(max(short - 1, 0), self._group_work)
         runs = self._runs
-        for _ in range(1, high if high is not None and high <= MAX_SHORT_REPEAT else 1):
+        for _ in range(1, short):
             runs = self._absorb(runs)
         runs = list(runs)
         if low == 0:
@@ -643,6 +779,23 @@ class _Tokenizer:
         if group.leading and low == 0:
             group.leads[-1].pop()
         group.leading = False
+
+    def _weigh_repeat(self, low: int, high: int | None, *, delimited: bool) -> int:
+        """Weigh one repeat of the last atom.
+
+        Args:
+            low: The fewest repeats.
+            high: The most repeats, or ``None`` when there is no limit.
+            delimited: Whether the atom is a delimited group.
+
+        Returns:
+            The weight.
+        """
+        if high == 0:
+            return _SKIPPED_ATOM if self._atom_group is None else _SKIPPED_GROUP
+        if delimited:
+            return _DELIMITED_WEIGHTS[_is_wide(self._atom)]
+        return _repeat_weight(self._atom, low, high, self._atom_group)
 
     def _mark_complex(self) -> None:
         """Record that the innermost open group holds an alternation, a lookahead or a complex group."""
@@ -723,12 +876,15 @@ class _Tokenizer:
             raise _RejectedError
         group = self._groups.pop()
         self._count_alternatives(group)
-        if group.complex or group.lookahead:
+        if group.complex or group.kind == "lookahead":
             self._mark_complex()
         self._complex_atom = group.complex
         self._delimiter = group.atoms[0] if group.delimited else None
         self._before_atom = group.entry
-        if group.lookahead:
+        self._group_work = (self._work - group.work) // self._alternatives
+        self._work_before_atom = group.work
+        self._atom_group = group.kind
+        if group.kind == "lookahead":
             self._runs = group.entry
             self._scans += group.complex
             if self._scans > MAX_SCANS:
@@ -767,19 +923,22 @@ class _Tokenizer:
             self._character_class()
             return True
         if char == "(":
-            lookahead = self._group_opening()
+            kind = self._group_opening()
             self._groups[-1].leading = False
-            self._groups.append(_Group(lookahead=lookahead, entry=self._runs))
+            work = self._work
+            self._spend(_GROUP_WEIGHTS[kind], self._reach())
+            self._groups.append(_Group(kind, entry=self._runs, work=work))
             return False
         if char in {"]", "}"}:
             raise _RejectedError
         if char == "|":
             self._mark_complex()
             self._next_alternative()
-        matches_character = char not in {"|", "^", "$"}
-        if matches_character:
+        elif char in _EDGES:
+            self._spend(_EDGE, self._reach())
+        else:
             self._consume(_ANYTHING if char == "." else _single(ord(char)))
-        return matches_character
+        return char not in {"|", "^", "$"}
 
     def run(self) -> str:
         """Read the whole pattern.

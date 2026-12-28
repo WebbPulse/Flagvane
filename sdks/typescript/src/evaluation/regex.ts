@@ -35,6 +35,11 @@
  *   paths they give, and an exact repeat such as `a{3}` counts as that many atoms.
  * - More than {@link MAX_SCANS} lookaheads that hold a quantifier.
  * - More than eight quantifiers whose end is still open at one point, such as `a*b*c*d*e*f*g*h*i*`.
+ * - More than {@link MAX_WORK} estimated work in total. Every atom, assertion, alternative and
+ *   quantifier costs a weight times the ways to reach it, and the costs add up over the whole
+ *   pattern, lookaheads included. Atoms that can match characters above U+FFFF, counted repeats and
+ *   repeated groups weigh the most, so `\d\w*\d{3}-` is accepted and `\d\w*\d{4}-` is not. An anchored
+ *   pattern may have {@link LONG_PATHS} times as much.
  *
  * A pattern longer than {@link MAX_PATTERN_LENGTH} code points is refused too. These limits bound a
  * search only on a short attribute, so `matches` never matches one longer than
@@ -76,6 +81,9 @@ export const MAX_ABSORBED = 16;
 /** The most lookaheads holding a quantifier. */
 export const MAX_SCANS = 8;
 
+/** The most estimated work of a search, in weighted steps from one starting point. */
+export const MAX_WORK = 56 * LONG_PATHS;
+
 const TOKEN = /\\.|\[\^?(?:\\.|[^\]\\])*\]|./gsu;
 const BOUNDARIES: ReadonlySet<string> = new Set('bB');
 const CONTROL_ESCAPES: ReadonlyMap<string, string> = new Map([
@@ -89,6 +97,7 @@ const HEX_DIGITS = /^[0-9a-fA-F]+$/;
 const DECIMAL_DIGITS: ReadonlySet<string> = new Set('0123456789');
 const MAX_RUNS = 8;
 const MAX_SEPARATORS = 64;
+const DELIMITED_ATOMS = 2;
 const CLASS_DOUBLES: ReadonlySet<string> = new Set('&~|-');
 const SYMBOL_BOUNDS: ReadonlyMap<string, Bounds> = new Map([
   ['*', [0, Infinity]],
@@ -102,6 +111,33 @@ const HEX_BASE = 16;
 const BYTE_ESCAPE_LENGTH = 2;
 const UNIT_ESCAPE_LENGTH = 4;
 const LAST_CODE_POINT = 0x10ffff;
+const LAST_NARROW = 0xffff;
+const UNROLLED_REPEATS = 3;
+const NARROW_ATOM = 4;
+const WIDE_ATOM = 13;
+const LONG_WEIGHTS: Weights = [12, 17];
+const LONG_COUNTED_WEIGHTS: Weights = [23, 28];
+const DELIMITED_WEIGHTS: Weights = [14, 17];
+const OPTIONAL_WEIGHTS: Weights = [7, 16];
+const UNROLLED_WEIGHTS: Weights = [10, 25];
+const SHORT_COUNTED_WEIGHTS: Weights = [26, 48];
+const BOUNDARY = 10;
+const BRANCH = 3;
+const EDGE = 2;
+const CAPTURE = 15;
+const SKIPPED_ATOM = 5;
+const SKIPPED_GROUP = 14;
+const GROUP_WEIGHTS: Readonly<Record<GroupKind, number>> = {
+  plain: BRANCH,
+  capture: CAPTURE,
+  lookahead: 15,
+};
+
+/** The kind of a group, where no quantifier may follow a lookahead. */
+type GroupKind = 'plain' | 'capture' | 'lookahead';
+
+/** The weights of a quantifier whose atom is narrow, and of one whose atom is wide. */
+type Weights = readonly [narrow: number, wide: number];
 
 /** The fewest and most repeats of a quantifier, the most being `Infinity` when it has no limit. */
 type Bounds = readonly [low: number, high: number];
@@ -246,6 +282,24 @@ interface Run {
 }
 
 /**
+ * Reports whether one more atom can add a step for every way to leave a quantifier.
+ *
+ * Atoms that share no character match any one position of the text at most once between them, so only
+ * the first two of them add steps.
+ *
+ * @param run - The quantifier.
+ * @param atom - The characters the atom can match.
+ * @returns Whether it can.
+ */
+function rereads({ chars, separators, absorbed }: Run, atom: CharSet): boolean {
+  if (separators.length < DELIMITED_ATOMS || absorbed > separators.length) {
+    return true;
+  }
+  const shared = intersect(chars, atom);
+  return separators.some((separator) => intersect(separator, shared).length > 0);
+}
+
+/**
  * Reads one more atom after a quantifier.
  *
  * @param run - The quantifier.
@@ -355,8 +409,8 @@ function countAlternatives(leads: readonly (readonly CharSet[])[]): number {
  * An open group while the tokenizer reads its contents.
  */
 interface Group {
-  /** Whether the group is a lookahead, which no quantifier may follow. */
-  readonly lookahead: boolean;
+  /** The kind of group, where no quantifier may follow a lookahead. */
+  readonly kind: GroupKind;
   /** Whether the group holds a quantifier, an alternation or a lookahead, so repeating it can backtrack exponentially. */
   complex: boolean;
   /** The live runs where the group opened. */
@@ -375,18 +429,22 @@ interface Group {
   readonly atoms: CharSet[];
   /** Whether the group so far is one atom, then one quantified atom that shares no character with it. */
   delimited: boolean;
+  /** The work of the pattern up to where the group opened. */
+  readonly work: number;
 }
 
 /**
  * Opens a group.
  *
- * @param lookahead - Whether the group is a lookahead.
+ * @param kind - The kind of group.
  * @param entry - The live runs where it opens.
+ * @param work - The work of the pattern up to where the group opens.
  * @returns The group.
  */
-function openGroup(lookahead: boolean, entry: readonly Run[]): Group {
+function openGroup(kind: GroupKind, entry: readonly Run[], work: number): Group {
   return {
-    lookahead,
+    work,
+    kind,
     complex: false,
     entry,
     exits: [],
@@ -397,6 +455,40 @@ function openGroup(lookahead: boolean, entry: readonly Run[]): Group {
     atoms: [],
     delimited: false,
   };
+}
+
+/**
+ * Reports whether a set holds a character that UTF-16 stores as two units.
+ *
+ * @param chars - The set.
+ * @returns Whether any character in it is above U+FFFF.
+ */
+function isWide(chars: CharSet): boolean {
+  return chars.some(([, high]) => high > LAST_NARROW);
+}
+
+/**
+ * Weighs one repeat of a quantified atom.
+ *
+ * @param chars - The characters the atom can match.
+ * @param bounds - The fewest and most repeats.
+ * @param group - The kind of group the atom is, or `undefined` when it is not a group.
+ * @returns The weight, higher when an engine has to count the repeats or to restore a group.
+ */
+function repeatWeight(chars: CharSet, [low, high]: Bounds, group: GroupKind | undefined): number {
+  const repeats = high === Infinity ? low : high;
+  let weights = repeats <= UNROLLED_REPEATS ? UNROLLED_WEIGHTS : SHORT_COUNTED_WEIGHTS;
+  if (high > MAX_SHORT_REPEAT) {
+    weights = repeats <= UNROLLED_REPEATS ? LONG_WEIGHTS : LONG_COUNTED_WEIGHTS;
+  } else if (repeats <= 1) {
+    weights = OPTIONAL_WEIGHTS;
+  }
+  const wide = isWide(chars) ? 1 : 0;
+  if (group === undefined) {
+    return low === 1 && high === 1 ? 0 : weights[wide];
+  }
+  const grouped = Math.max(weights[wide], LONG_COUNTED_WEIGHTS[wide]);
+  return group === 'capture' ? grouped + CAPTURE : grouped;
 }
 
 /**
@@ -442,14 +534,16 @@ function markComplex(group: Group): void {
  *
  * `runs` holds the quantifiers whose end is still ambiguous at the current position, and
  * `beforeAtom` is its value before the last atom. `ambiguity` is how many ways linked quantifiers can
- * divide the text read so far, which multiplies the cost of whatever follows. `group` is the innermost open group, or stands for
- * the whole pattern, and `outer` holds the groups around it.
+ * divide the text read so far, which multiplies the cost of whatever follows. `work` estimates the
+ * steps of a whole search, and `atomGroup` is the kind of group the last atom is, if any, and
+ * `groupWork` the work inside that group. `workBeforeAtom` is the work without the last atom, for a repeat of zero. `group` is the
+ * innermost open group, or stands for the whole pattern, and `outer` holds the groups around it.
  */
 class Tokenizer {
   private readonly chars: readonly string[];
   private position = 0;
   private readonly outer: Group[] = [];
-  private group = openGroup(false, []);
+  private group = openGroup('plain', [], 0);
   private complexAtom = false;
   private delimiter: CharSet | undefined;
   private runs: readonly Run[] = [];
@@ -462,6 +556,11 @@ class Tokenizer {
   private tail = 0;
   private readonly maxPaths: number;
   private readonly maxAbsorbed: number;
+  private work = 0;
+  private groupWork = 0;
+  private atomGroup: GroupKind | undefined;
+  private workBeforeAtom = 0;
+  private readonly maxWork: number;
 
   /**
    * Starts reading a pattern.
@@ -476,6 +575,34 @@ class Tokenizer {
     this.chars = Array.from(pattern);
     this.maxPaths = anchored ? ANCHORED_PATHS : MAX_PATHS;
     this.maxAbsorbed = MAX_ABSORBED * (anchored ? ANCHORED_PATHS : LONG_PATHS);
+    this.maxWork = MAX_WORK * (anchored ? LONG_PATHS : 1);
+  }
+
+  /**
+   * Adds the cost of one part of the pattern to the work of a search.
+   *
+   * A long quantifier has fewer ways to end the further along the text a search starts, half of them
+   * on average, so ways that come from short quantifiers alone count double.
+   *
+   * @param weight - The cost of reaching the part once.
+   * @param paths - The ways to reach it, not counting overlapping alternatives.
+   * @throws {@link RejectedError} A search could take too much work.
+   */
+  private spend(weight: number, paths: number): void {
+    const ways = paths * this.alternatives;
+    this.work += weight * (ways >= LONG_PATHS ? ways : 2 * ways);
+    if (this.work > this.maxWork) {
+      throw new RejectedError();
+    }
+  }
+
+  /**
+   * Counts the ways a search can reach the current position from one starting point.
+   *
+   * @returns The ways, not counting overlapping alternatives.
+   */
+  private reach(): number {
+    return Math.max(this.ambiguity, ...this.runs.map((run) => run.paths));
   }
 
   /**
@@ -563,6 +690,7 @@ class Tokenizer {
       return true;
     }
     if (BOUNDARIES.has(letter)) {
+      this.spend(BOUNDARY, this.reach());
       return false;
     }
     const value = this.characterEscape(letter);
@@ -648,21 +776,21 @@ class Tokenizer {
   /**
    * Reads what follows an opening parenthesis.
    *
-   * @returns Whether the group is a lookahead, which no quantifier may follow.
+   * @returns The kind of group, where no quantifier may follow a lookahead.
    * @throws {@link RejectedError} The group is a named group, lookbehind, inline flag or other
    * extension.
    */
-  private groupOpening(): boolean {
+  private groupOpening(): GroupKind {
     if (this.peek() !== '?') {
-      return false;
+      return 'capture';
     }
     this.take();
     const kind = this.take();
     if (kind === ':') {
-      return false;
+      return 'plain';
     }
     if (LOOKAHEADS.has(kind)) {
-      return true;
+      return 'lookahead';
     }
     throw new RejectedError();
   }
@@ -672,9 +800,15 @@ class Tokenizer {
    *
    * @param chars - The characters the atom can match.
    * @throws {@link RejectedError} Too many atoms follow overlapping alternatives, or can match a
-   * character of an earlier quantifier.
+   * character of an earlier quantifier, or a search could take too much work.
    */
   private consume(chars: CharSet): void {
+    this.workBeforeAtom = this.work;
+    const reread = this.runs.filter((run) => rereads(run, chars));
+    const paths = Math.max(this.ambiguity, ...reread.map((run) => run.paths));
+    this.spend(isWide(chars) ? WIDE_ATOM : NARROW_ATOM, paths);
+    this.groupWork = 0;
+    this.atomGroup = undefined;
     this.beforeAtom = this.runs;
     this.atom = chars;
     this.runs = this.absorbAtom(this.runs);
@@ -703,6 +837,8 @@ class Tokenizer {
 
   /**
    * Starts another alternative of the innermost open group, or of the whole pattern.
+   *
+   * @throws {@link RejectedError} A search could take too much work.
    */
   private nextAlternative(): void {
     const { group } = this;
@@ -711,6 +847,7 @@ class Tokenizer {
     group.lead = [];
     group.leading = true;
     this.runs = group.entry;
+    this.spend(BRANCH, this.reach());
   }
 
   /**
@@ -731,7 +868,8 @@ class Tokenizer {
    *
    * @param bounds - The fewest and most repeats.
    * @param delimiter - The characters that start every repeat, when the atom is a delimited group.
-   * @throws {@link RejectedError} A search could take too many paths through the quantifier.
+   * @throws {@link RejectedError} A search could take too many paths through the quantifier, or
+   * too much work.
    */
   private repeatAtom([low, high]: Bounds, delimiter?: CharSet): void {
     const { atom, beforeAtom, group } = this;
@@ -753,8 +891,15 @@ class Tokenizer {
     if (this.mostPaths > this.maxPaths) {
       throw new RejectedError();
     }
+    const short = high > MAX_SHORT_REPEAT ? 1 : high;
+    if (high === 0) {
+      this.work = this.workBeforeAtom;
+    }
+    const weight = this.weighRepeat([low, high], delimiter !== undefined);
+    this.spend(weight, Math.max(paths, short * crossing, apart));
+    this.spend(Math.max(short - 1, 0), this.groupWork);
     let past = this.runs;
-    for (let repeat = 1; repeat < high && high <= MAX_SHORT_REPEAT; repeat += 1) {
+    for (let repeat = 1; repeat < short; repeat += 1) {
       past = this.absorbAtom(past);
     }
     const runs = [...past];
@@ -769,6 +914,23 @@ class Tokenizer {
       group.lead.pop();
     }
     group.leading = false;
+  }
+
+  /**
+   * Weighs one repeat of the last atom.
+   *
+   * @param bounds - The fewest and most repeats.
+   * @param delimited - Whether the atom is a delimited group.
+   * @returns The weight.
+   */
+  private weighRepeat(bounds: Bounds, delimited: boolean): number {
+    if (bounds[1] === 0) {
+      return this.atomGroup === undefined ? SKIPPED_ATOM : SKIPPED_GROUP;
+    }
+    if (delimited) {
+      return DELIMITED_WEIGHTS[isWide(this.atom) ? 1 : 0];
+    }
+    return repeatWeight(this.atom, bounds, this.atomGroup);
   }
 
   /**
@@ -858,13 +1020,16 @@ class Tokenizer {
     }
     this.group = parent;
     this.finishAlternatives(group);
-    if (group.complex || group.lookahead) {
+    if (group.complex || group.kind === 'lookahead') {
       markComplex(parent);
     }
     this.complexAtom = group.complex;
     this.delimiter = group.delimited ? group.atoms[0] : undefined;
     this.beforeAtom = group.entry;
-    if (group.lookahead) {
+    this.groupWork = Math.floor((this.work - group.work) / this.alternatives);
+    this.workBeforeAtom = group.work;
+    this.atomGroup = group.kind;
+    if (group.kind === 'lookahead') {
       this.runs = group.entry;
       this.scans += group.complex ? 1 : 0;
       if (this.scans > MAX_SCANS) {
@@ -909,7 +1074,10 @@ class Tokenizer {
     if (char === '(') {
       this.group.leading = false;
       this.outer.push(this.group);
-      this.group = openGroup(this.groupOpening(), this.runs);
+      const kind = this.groupOpening();
+      const work = this.work;
+      this.spend(GROUP_WEIGHTS[kind], this.reach());
+      this.group = openGroup(kind, this.runs, work);
       return false;
     }
     if (char === ']' || char === '}') {
@@ -918,6 +1086,9 @@ class Tokenizer {
     if (char === '|') {
       markComplex(this.group);
       this.nextAlternative();
+    }
+    if (char === '^' || char === '$') {
+      this.spend(EDGE, this.reach());
     }
     const matchesCharacter = char !== '|' && char !== '^' && char !== '$';
     if (matchesCharacter) {

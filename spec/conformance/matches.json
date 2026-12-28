@@ -921,6 +921,66 @@
       "pattern": "(?:-a+|b)*$",
       "subject": "-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a",
       "outcome": "refused"
+    },
+    {
+      "pattern": "(?=.*b)(?=.*b)(?=.*b)",
+      "subject": "abc",
+      "outcome": "refused"
+    },
+    {
+      "pattern": "\\d\\w*\\d{4}-",
+      "subject": "12345-",
+      "outcome": "refused"
+    },
+    {
+      "pattern": "a.*[^b]{2}c",
+      "subject": "aaac",
+      "outcome": "refused"
+    },
+    {
+      "pattern": "[ab].*....c",
+      "subject": "abcabc",
+      "outcome": "refused"
+    },
+    {
+      "pattern": "a.*...b",
+      "subject": "aaaab",
+      "outcome": "refused"
+    },
+    {
+      "pattern": "a.*.{0}..b",
+      "subject": "aaab",
+      "outcome": "found"
+    },
+    {
+      "pattern": "(?=.*b)(?=.*b)",
+      "subject": "abc",
+      "outcome": "found"
+    },
+    {
+      "pattern": "^(?=.*b)(?=.*b)(?=.*b)(?=.*b)(?=.*b)(?=.*b)(?=.*b)(?=.*b)",
+      "subject": "abc",
+      "outcome": "found"
+    },
+    {
+      "pattern": "^(?=.*b)(?=.*b)(?=.*b)(?=.*b)(?=.*b)(?=.*b)(?=.*b)(?=.*b)",
+      "subject": "aac",
+      "outcome": "absent"
+    },
+    {
+      "pattern": "\\d\\w*\\d{3}-",
+      "subject": "1234-",
+      "outcome": "found"
+    },
+    {
+      "pattern": "\\d\\w*\\d{3}-",
+      "subject": "12a4-",
+      "outcome": "absent"
+    },
+    {
+      "pattern": "a.*..b",
+      "subject": "aaab",
+      "outcome": "found"
     }
   ]
 }

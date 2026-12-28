@@ -267,7 +267,7 @@ def test_many_slow_rules_in_one_request_share_one_cpu_budget(seeded: Seeded, sdk
     rules = [
         {
             "id": f"slow-{index}",
-            "clauses": [{"attribute": "name", "op": "matches", "values": ["(?:.+a|.+a|.+a)(?=b)"]}],
+            "clauses": [{"attribute": "name", "op": "matches", "values": ["a.+a(?=b)"]}],
             "variation": 0,
         }
         for index in range(100)

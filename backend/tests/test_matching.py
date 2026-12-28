@@ -202,8 +202,8 @@ def _spend_cpu(seconds: float) -> None:
         pass
 
 
-SLOW_PATTERN: Final = "(?:.+a|.+a|.+a)(?=b)"
-"""A supported pattern that takes tens of milliseconds to search 1 KiB for."""
+SLOW_PATTERN: Final = "a.+a(?=b)"
+"""A supported pattern that takes milliseconds to search 1 KiB for."""
 
 
 def _slow_flag(key: str, prerequisites: list[str]) -> dict[str, JsonValue]:

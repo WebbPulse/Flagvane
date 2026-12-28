@@ -163,7 +163,18 @@ BOUNDED: Final = [
     "a{0,10}a{0,10}b",
     "a?" * 8 + "b",
     "(?:a|aa)" * 8 + "b",
-    "(?=.*b)" * 8,
+    "^" + "(?=.*b)" * 8,
+    "(?=.*b)" * 2,
+    "a{0,10}" * 3 + "b",
+    r"a\w*\w{3}-",
+    "a.*..b",
+]
+
+OVER_BUDGET: Final = [
+    "(?=.*b)" * 3,
+    r"\d\w*\d{4}-",
+    "a.*[^b]{2}c",
+    "[ab].*....c",
 ]
 
 REJECTED: Final = [
@@ -297,6 +308,22 @@ def test_rejects_patterns_with_too_many_overlapping_paths(pattern: str) -> None:
         pattern: A pattern that a backtracking engine can run in polynomial time.
     """
     assert portable_source(pattern) is None
+
+
+@pytest.mark.parametrize("pattern", OVER_BUDGET)
+def test_rejects_patterns_over_the_work_budget(pattern: str) -> None:
+    """Reject a pattern whose parts each keep within their own limits, but not within the limit on their sum.
+
+    Args:
+        pattern: A pattern with more estimated work than the budget.
+    """
+    assert portable_source(pattern) is None
+
+
+def test_a_part_repeated_zero_times_is_not_charged_as_an_atom() -> None:
+    """Accept a pattern whose only costly part is never read."""
+    assert portable_source("a.*...b") is None
+    assert portable_source("a.*.{0}..b") is not None
 
 
 @pytest.mark.parametrize("pattern", BOUNDED)

@@ -157,7 +157,18 @@ const BOUNDED: readonly string[] = [
   'a{0,10}a{0,10}b',
   `${'a?'.repeat(8)}b`,
   `${'(?:a|aa)'.repeat(8)}b`,
-  '(?=.*b)'.repeat(8),
+  `^${'(?=.*b)'.repeat(8)}`,
+  '(?=.*b)'.repeat(2),
+  `${'a{0,10}'.repeat(3)}b`,
+  'a\\w*\\w{3}-',
+  'a.*..b',
+];
+
+const OVER_BUDGET: readonly string[] = [
+  '(?=.*b)'.repeat(3),
+  '\\d\\w*\\d{4}-',
+  'a.*[^b]{2}c',
+  '[ab].*....c',
 ];
 
 const REJECTED: readonly string[] = [
@@ -239,6 +250,15 @@ describe('portableSource', () => {
 
   it.each(ADJACENT)('rejects %j, which gives a search too many overlapping paths', (pattern) => {
     expect(portableSource(pattern)).toBeNull();
+  });
+
+  it.each(OVER_BUDGET)('rejects %j, which is over the work budget', (pattern) => {
+    expect(portableSource(pattern)).toBeNull();
+  });
+
+  it('does not charge a part repeated zero times as an atom', () => {
+    expect(portableSource('a.*...b')).toBeNull();
+    expect(portableSource('a.*.{0}..b')).not.toBeNull();
   });
 
   it.each(BOUNDED)('accepts %j and fails to find it in 1 KiB in under 100 ms', (pattern) => {
