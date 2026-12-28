@@ -943,13 +943,13 @@
       "outcome": "refused"
     },
     {
-      "pattern": "a.*...b",
-      "subject": "aaaab",
+      "pattern": "a.*..\\d\\db",
+      "subject": "axx12b",
       "outcome": "refused"
     },
     {
-      "pattern": "a.*.{0}..b",
-      "subject": "aaab",
+      "pattern": "a.*.{0}.\\d\\db",
+      "subject": "axx12b",
       "outcome": "found"
     },
     {

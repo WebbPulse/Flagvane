@@ -257,8 +257,8 @@ describe('portableSource', () => {
   });
 
   it('does not charge a part repeated zero times as an atom', () => {
-    expect(portableSource('a.*...b')).toBeNull();
-    expect(portableSource('a.*.{0}..b')).not.toBeNull();
+    expect(portableSource('a.*..\\d\\db')).toBeNull();
+    expect(portableSource('a.*.{0}.\\d\\db')).not.toBeNull();
   });
 
   it.each(BOUNDED)('accepts %j and fails to find it in 1 KiB in under 100 ms', (pattern) => {

@@ -322,8 +322,8 @@ def test_rejects_patterns_over_the_work_budget(pattern: str) -> None:
 
 def test_a_part_repeated_zero_times_is_not_charged_as_an_atom() -> None:
     """Accept a pattern whose only costly part is never read."""
-    assert portable_source("a.*...b") is None
-    assert portable_source("a.*.{0}..b") is not None
+    assert portable_source(r"a.*..\d\db") is None
+    assert portable_source(r"a.*.{0}.\d\db") is not None
 
 
 @pytest.mark.parametrize("pattern", BOUNDED)
