@@ -9,7 +9,7 @@ import {
   usePagedList,
   usePolledQuery,
 } from '@webbpulse/api-client/react';
-import { Button, Spinner } from '@webbpulse/ui';
+import { Button, ConfirmDialog, Spinner } from '@webbpulse/ui';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -140,17 +140,16 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
     save.mutate(parsed.data).then(backToList, () => undefined);
   };
 
-  /** Archives the flag and returns to the flag list. */
-  const archiveFlag = () => {
-    archive.mutate().then(backToList, () => undefined);
-  };
+  /**
+   * Archives the flag and returns to the flag list.
+   *
+   * @returns A promise which rejects when the flag was not archived, which keeps the dialog open.
+   */
+  const archiveFlag = (): Promise<void> => archive.mutate().then(backToList);
 
   const failures = [
     ...problems,
     ...(save.error === null ? [] : [errorMessage(save.error, 'The flag could not be saved.')]),
-    ...(archive.error === null
-      ? []
-      : [errorMessage(archive.error, 'The flag could not be archived.')]),
   ];
   const busy = save.isMutating || archive.isMutating;
 
@@ -162,7 +161,7 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
       <form onSubmit={submit} noValidate>
         <FlagFields values={fields} onChange={setFields} />
         <ErrorList messages={failures} />
-        <BillingLapsedNotice org={org} errors={[save.error, archive.error]} />
+        <BillingLapsedNotice org={org} errors={[save.error]} />
         <div className="fv-form-actions">
           <Button type="submit" disabled={busy} loading={save.isMutating}>
             Save changes
@@ -180,14 +179,29 @@ function FlagEditForm({ org, project, flag }: FlagEditFormProps) {
         ) : (
           <>
             <p>Archive this flag once no code reads it any more.</p>
-            <Button
-              variant="destructive-outline"
-              onClick={archiveFlag}
-              disabled={busy}
-              loading={archive.isMutating}
+            <ConfirmDialog
+              title={`Archive ${flag.key}?`}
+              variant="destructive"
+              confirmLabel="Archive"
+              onConfirm={archiveFlag}
+              onCancel={archive.reset}
+              error={
+                archive.error === null ? null : (
+                  <>
+                    {errorMessage(archive.error, 'The flag could not be archived.')}
+                    <BillingLapsedNotice org={org} errors={[archive.error]} />
+                  </>
+                )
+              }
+              trigger={
+                <Button variant="destructive-outline" disabled={busy}>
+                  Archive flag
+                </Button>
+              }
             >
-              Archive flag
-            </Button>
+              <code>{flag.key}</code> stops serving in every environment straight away. You can
+              restore it from the archived flags page.
+            </ConfirmDialog>
           </>
         )}
       </section>
