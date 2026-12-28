@@ -43,6 +43,19 @@ def archived_flags_path(org_id: str, project_key: str) -> str:
     return f"{project_path(org_id, project_key)}/flags/archived"
 
 
+def environments_path(org_id: str, project_key: str) -> str:
+    """The path of a project's environments.
+
+    Args:
+        org_id: The org id.
+        project_key: The project key.
+
+    Returns:
+        The path.
+    """
+    return f"{project_path(org_id, project_key)}/environments"
+
+
 def flag_path(org_id: str, project_key: str, flag_key: str) -> str:
     """The path of a flag's edit page.
 
