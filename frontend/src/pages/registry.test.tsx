@@ -77,6 +77,7 @@ describe('the page registry', () => {
       '/orgs/:org/billing',
       '/orgs/:org/members',
       '/orgs/:org/projects/:project',
+      '/orgs/:org/projects/:project/environments',
       '/orgs/:org/projects/:project/flags/:flag',
       '/orgs/:org/projects/:project/flags/:flag/environments/:environment',
       '/orgs/:org/projects/:project/flags/archived',

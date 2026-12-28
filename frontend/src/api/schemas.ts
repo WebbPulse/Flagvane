@@ -255,7 +255,7 @@ export interface ResourceUpdate {
   description?: string;
 }
 
-/** The body saving a project's settings form: its details and the version they replace. */
+/** The body saving a project's or an environment's edit form: its details and the version they replace. */
 export const projectUpdateSchema = z.object({
   version: versionSchema,
   name: nameSchema,

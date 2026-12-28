@@ -58,6 +58,20 @@ export const queryKeys = {
    */
   environments: (org: string, project: string): QueryKey => ['environments', org, project],
   /**
+   * A project's environments, as the environments page lists them.
+   *
+   * @param org - The org id.
+   * @param project - The project key.
+   * @param includeArchived - Whether archived environments are listed too.
+   * @returns The key.
+   */
+  environmentList: (org: string, project: string, includeArchived: boolean): QueryKey => [
+    'environment-list',
+    org,
+    project,
+    includeArchived,
+  ],
+  /**
    * A project's flags, the flag list's rows.
    *
    * @param org - The org id.
