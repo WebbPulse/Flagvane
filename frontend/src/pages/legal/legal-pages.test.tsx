@@ -64,7 +64,7 @@ describe.each(LEGAL_PAGES)('%s', (path, title) => {
     expect(article.textContent).toContain('run by WebbPulse.');
     expect(footer().textContent).toContain('Flagvane is run by WebbPulse.');
     for (const region of [article, footer()]) {
-      expect(region.innerHTML).toContain('mailto:support@webbpulse.com');
+      expect(region.innerHTML).toContain('mailto:support@flagvane.dev');
       expect(region.innerHTML).not.toMatch(/tyler|doing business as/i);
     }
   });

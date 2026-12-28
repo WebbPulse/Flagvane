@@ -4,7 +4,7 @@
  */
 
 /** The address for privacy, account, legal and security questions. */
-export const LEGAL_CONTACT_EMAIL = 'support@webbpulse.com';
+export const LEGAL_CONTACT_EMAIL = 'support@flagvane.dev';
 
 /** The business that runs Flagvane and is the other party to the terms. */
 export const LEGAL_PARTY = 'WebbPulse';
