@@ -38,6 +38,13 @@ also keeps the ``#`` delimiter out of them.
 KEY_REGEX: Final = re.compile(KEY_PATTERN)
 """`KEY_PATTERN`, compiled."""
 
+RESERVED_FLAG_KEYS: Final = frozenset({"archived", "new"})
+"""Keys no new flag may take, in any letter case.
+
+The console serves its own pages at ``flags/archived`` and ``flags/new`` and matches paths
+without regard to case, so a flag with such a key could not be opened there.
+"""
+
 MAX_VARIATIONS: Final = 100
 """The most variations one flag may declare."""
 
@@ -102,6 +109,28 @@ def is_valid_key(value: str) -> bool:
         True when it matches `KEY_PATTERN` in full.
     """
     return KEY_REGEX.fullmatch(value) is not None
+
+
+def _refuse_reserved_flag_key(value: str) -> str:
+    """Refuse a flag key that names one of the console's own pages.
+
+    Args:
+        value: The new flag's key.
+
+    Returns:
+        The key, unchanged.
+
+    Raises:
+        ValueError: When the key is in `RESERVED_FLAG_KEYS`, whatever its letter case.
+    """
+    if value.lower() in RESERVED_FLAG_KEYS:
+        msg = f"The flag key {value!r} is reserved. Choose another key."
+        raise ValueError(msg)
+    return value
+
+
+NewFlagKey = Annotated[ResourceKey, AfterValidator(_refuse_reserved_flag_key)]
+"""The key of a flag being created. Stored flags and paths take any `ResourceKey`."""
 
 
 class _Body(BaseModel):
@@ -319,6 +348,7 @@ class FlagCreate(ResourceCreate):
     """The body creating a flag in a project.
 
     Attributes:
+        key: The flag's immutable key, unique in its project and not one of `RESERVED_FLAG_KEYS`.
         kind: What the flag serves: boolean, string, number or any JSON.
         variations: The values the flag can serve, referenced by index.
         defaults: The variations served in an environment whose targeting was never saved.
@@ -326,6 +356,7 @@ class FlagCreate(ResourceCreate):
         tags: Free-form labels for filtering.
     """
 
+    key: NewFlagKey
     kind: FlagKind
     variations: Annotated[list[Variation], Field(min_length=1, max_length=MAX_VARIATIONS)]
     defaults: FlagDefaults

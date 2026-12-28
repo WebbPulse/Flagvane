@@ -90,6 +90,29 @@ describe('listing', () => {
     expect(screen.getAllByRole('button', { name: /^Restore / })).toHaveLength(3);
   });
 
+  it('reads on past empty pages to the archived flags behind them', async () => {
+    const api = orgWithArchived([]);
+    const pages = [
+      { items: [], cursor: 'one' },
+      { items: [], cursor: 'two' },
+      { items: [archivedFlag('old', 'Old banner')], cursor: null },
+    ];
+    const list = vi.spyOn(api, 'listFlags').mockImplementation(async () => {
+      const page = pages.shift();
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return page ?? { items: [], cursor: null };
+    });
+    renderConsole(api, PATH);
+
+    expect(await screen.findByText('Old banner')).toBeTruthy();
+    expect(list.mock.calls.map(([, , options]) => options?.cursor)).toEqual([
+      undefined,
+      'one',
+      'two',
+    ]);
+    expect(screen.queryByText('This project has no archived flags.')).toBeNull();
+  });
+
   it('shows a skeleton and no count while loading', async () => {
     const api = orgWithArchived([]);
     vi.spyOn(api, 'listFlags').mockReturnValue(new Promise(() => undefined));
