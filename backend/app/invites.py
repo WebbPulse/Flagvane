@@ -6,8 +6,8 @@ lookup of a user's verified address and the mail, and mounts its own routes.
 
 An invite exists only while it is pending. Accepting or revoking one deletes it, so a used or
 revoked token is indistinguishable from one that never existed. While an accept is adding the
-member the invite stays stored and marked, so a revoke can still delete it for good. The token names the org and the
-invite and carries a 256-bit secret, and only the secret's SHA-256 is stored.
+member the invite stays stored and marked, so a revoke can still delete it for good. The token
+names the org and the invite and carries a 256-bit secret, and only the secret's SHA-256 is stored.
 """
 
 import asyncio
