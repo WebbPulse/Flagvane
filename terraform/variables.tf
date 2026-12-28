@@ -19,6 +19,23 @@ variable "environment" {
   }
 }
 
+variable "staging_profile" { # tflint-ignore: terraform_unused_declarations
+  description = "How much of the stack this environment provisions. 'none' switches the environment off. Set on the workspace by WebbPulse-Platform."
+  type        = string
+  default     = "full"
+  nullable    = false
+
+  validation {
+    condition     = contains(["none", "reduced", "full"], var.staging_profile)
+    error_message = "staging_profile must be one of 'none', 'reduced', or 'full'."
+  }
+
+  validation {
+    condition     = var.staging_profile != "none"
+    error_message = "Refusing to plan: staging_profile is 'none', so this environment is switched off and no resources should be created in it. To stand this environment up, change staging_profile to 'reduced' or 'full' on the workspace in WebbPulse-Platform."
+  }
+}
+
 variable "log_retention_days" {
   description = "Days the API function's CloudWatch log group keeps events."
   type        = number
