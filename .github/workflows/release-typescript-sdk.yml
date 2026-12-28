@@ -110,7 +110,7 @@ jobs:
     name: Publish to npm
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment:
       name: publish
       url: https://www.npmjs.com/package/flagvane
@@ -141,7 +141,7 @@ jobs:
             exit 1
           fi
 
-      - name: Publish with Trusted Publishing and provenance
+      - name: Extract the tested tarball
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -150,4 +150,47 @@ jobs:
             echo "::error::expected exactly one tarball in dist/, found ${#tarballs[@]}"
             exit 1
           fi
-          npm publish "${tarballs[0]}" --provenance --access public
+          mkdir "$RUNNER_TEMP/release"
+          tar -xzf "${tarballs[0]}" -C "$RUNNER_TEMP/release"
+          if [ ! -s "$RUNNER_TEMP/release/package/README.md" ]; then
+            echo "::error::the tested tarball has no README.md"
+            exit 1
+          fi
+
+      - name: Publish with Trusted Publishing and provenance
+        run: npm publish "$RUNNER_TEMP/release/package" --ignore-scripts --provenance --access public
+
+      - name: Fail unless npm recorded the README
+        env:
+          REGISTRY_URL: https://registry.npmjs.org/flagvane
+          ATTEMPTS: "20"
+          DELAY_SECONDS: "15"
+        run: |
+          set -euo pipefail
+          PACKAGE_DIR="$RUNNER_TEMP/release/package"
+          VERSION="$(jq -er .version "$PACKAGE_DIR/package.json")"
+          MANIFEST="$RUNNER_TEMP/manifest.json"
+          PACKUMENT="$RUNNER_TEMP/packument.json"
+          fetch() {
+            curl --fail --silent --show-error --max-time 10 \
+              --header 'Cache-Control: no-cache' --output "$2" "$1"
+          }
+          for ((attempt = 1; attempt <= ATTEMPTS; attempt++)); do
+            if fetch "$REGISTRY_URL/$VERSION" "$MANIFEST" && fetch "$REGISTRY_URL" "$PACKUMENT"; then
+              if ! jq -e '[._from, ._resolved] | map(strings | select(endswith(".tgz"))) | length == 0' "$MANIFEST" >/dev/null; then
+                echo "::error::flagvane ${VERSION} is recorded as a tarball-file publish; publish the extracted directory so its page matches the versions that render a README"
+                exit 1
+              fi
+              if jq -e --rawfile shipped "$PACKAGE_DIR/README.md" \
+                '(.readme | type == "string" and length > 0) and .readme == $shipped' "$PACKUMENT" >/dev/null; then
+                echo "npm recorded the README of flagvane ${VERSION}"
+                exit 0
+              fi
+            fi
+            echo "Attempt ${attempt} of ${ATTEMPTS}: npm does not serve the README of flagvane ${VERSION} yet"
+            if [ "$attempt" -lt "$ATTEMPTS" ]; then
+              sleep "$DELAY_SECONDS"
+            fi
+          done
+          echo "::error::npm did not serve the shipped README of flagvane ${VERSION} after ${ATTEMPTS} attempts"
+          exit 1

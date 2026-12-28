@@ -19,8 +19,12 @@ no identity token; the signature is its only credential.
 The Stripe API key and the signing secret are read from the SSM SecureString parameters named by
 ``STRIPE_API_KEY_PARAMETER`` and ``STRIPE_WEBHOOK_SECRET_PARAMETER``, on the first Stripe call
 rather than at import, so the API starts before billing is configured and answers 503 until it is.
+
+``cancel_org_subscriptions`` ends an org's billing for ``DELETE /v1/orgs/{org_id}``, which calls it before
+deleting anything.
 """
 
+import asyncio
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final, override
@@ -42,7 +46,7 @@ from webbpulse.integrations.stripe import (
     StripeSignatureError,
 )
 from webbpulse.logging import get_logger
-from webbpulse.tenancy.core import OrgId
+from webbpulse.tenancy.core import Org, OrgId
 from webbpulse.tenancy.store import DynamoWebhookEventStore
 
 from app.config import Settings
@@ -116,7 +120,29 @@ CHECKOUT_PARAM: Final = "checkout"
 UNCONFIGURED_CONSOLE_URL: Final = "https://console.invalid"
 """The console URL the routes are built with while none is configured; `ConsoleGatedGateway` keeps it from Stripe."""
 
+SUBSCRIPTION_CANCELLED_ACTION: Final = "billing.subscription_cancelled"
+"""The audit action recorded for each subscription an org's deletion cancels."""
+
+_MISSING_RESOURCE: Final = "resource_missing"
+
 _log = get_logger(__name__)
+
+
+class SubscriptionCancellationError(Exception):
+    """An org's subscriptions could not be confirmed cancelled, so the org must not be deleted.
+
+    Attributes:
+        org_id: The org.
+    """
+
+    def __init__(self, org_id: OrgId) -> None:
+        """Name the org.
+
+        Args:
+            org_id: The org.
+        """
+        super().__init__(f"the subscriptions of org {org_id} could not be confirmed cancelled")
+        self.org_id = org_id
 
 
 def seat_limit(granted: Entitlements) -> int | None:
@@ -531,6 +557,94 @@ def build_stripe_gateway() -> StripeGateway:
         msg = "the Stripe parameters could not be read"
         raise StripeNotConfigured(msg) from exc
     return StripeGateway(stripe_settings)
+
+
+def _cancel_customer(gateway: BillingGateway, customer_id: str) -> list[str]:
+    """Cancel a customer's live subscriptions at once, treating a customer Stripe does not hold as done.
+
+    Args:
+        gateway: The Stripe gateway.
+        customer_id: The customer.
+
+    Returns:
+        The ids cancelled, empty when every subscription had already ended.
+
+    Raises:
+        stripe.StripeError: When Stripe failed for any other reason.
+    """
+    import stripe  # noqa: PLC0415
+
+    try:
+        return gateway.cancel_subscriptions(customer_id)
+    except stripe.InvalidRequestError as exc:
+        if exc.code == _MISSING_RESOURCE and exc.param == "customer":
+            return []
+        raise
+
+
+def _subscription_customer(gateway: BillingGateway, subscription_id: str) -> str | None:
+    """Look up the customer a subscription bills, for an org that stored only the subscription.
+
+    Args:
+        gateway: The Stripe gateway.
+        subscription_id: The subscription.
+
+    Returns:
+        The customer id, or None when Stripe does not hold the subscription.
+
+    Raises:
+        stripe.StripeError: When Stripe failed for any other reason.
+    """
+    import stripe  # noqa: PLC0415
+
+    try:
+        return str(gateway.retrieve_subscription(subscription_id)["customer"])
+    except stripe.InvalidRequestError as exc:
+        if exc.code == _MISSING_RESOURCE:
+            return None
+        raise
+
+
+async def cancel_org_subscriptions(service: BillingService, org: Org, *, actor: str) -> None:
+    """Cancel every live subscription of an org immediately, without proration or a final invoice.
+
+    It covers the customer linked to the org and the one in its billing state, or the customer of
+    the stored subscription when neither is stored. An org with no stored id makes no Stripe call,
+    so a customer created by a Checkout whose webhook never arrived is not found. Repeating it is
+    safe: an ended subscription or a missing customer has nothing to cancel. Each cancelled
+    subscription is audited.
+
+    Args:
+        service: The billing service.
+        org: The org being deleted.
+        actor: Who asked for the deletion, for the audit events.
+
+    Raises:
+        SubscriptionCancellationError: When the org has a stored id and Stripe failed or is
+            not configured.
+    """
+    state = await service.state(org.org_id)
+    customers = {customer for customer in (org.stripe_customer_id, state.stripe_customer_id) if customer}
+    subscription = state.stripe_subscription_id
+    if not customers and not subscription:
+        return
+    import stripe  # noqa: PLC0415
+
+    try:
+        if not customers and subscription:
+            found = await asyncio.to_thread(_subscription_customer, service.gateway, subscription)
+            customers = {found} if found else set()
+        for customer_id in sorted(customers):
+            for subscription_id in await asyncio.to_thread(_cancel_customer, service.gateway, customer_id):
+                await service.audit.emit(
+                    org.org_id,
+                    actor=actor,
+                    action=SUBSCRIPTION_CANCELLED_ACTION,
+                    target=subscription_id,
+                    detail={"customer_id": customer_id, "reason": "org_deletion"},
+                )
+    except (StripeNotConfigured, stripe.StripeError) as exc:
+        raise SubscriptionCancellationError(org.org_id) from exc
 
 
 def build_billing_service(

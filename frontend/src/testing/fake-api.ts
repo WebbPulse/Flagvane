@@ -1041,14 +1041,19 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @param body - The new record's fields.
    * @returns The environment.
    */
-  createEnvironment: FlagvaneApi['createEnvironment'] = (_org, project, body) => {
-    const environment = {
-      ...fakeEnvironment(project, body.key, body.name),
-      description: body.description,
-    };
-    this.environments.set(`${project}/${body.key}`, environment);
-    return Promise.resolve(environment);
-  };
+  createEnvironment: FlagvaneApi['createEnvironment'] = (_org, project, body) =>
+    answer(() => {
+      this.checkWritable();
+      if (this.environments.has(`${project}/${body.key}`)) {
+        throw keyTaken();
+      }
+      const environment = {
+        ...fakeEnvironment(project, body.key, body.name),
+        description: body.description,
+      };
+      this.environments.set(`${project}/${body.key}`, environment);
+      return environment;
+    });
 
   /**
    * Changes an environment after checking its version.
@@ -1063,7 +1068,11 @@ export class FakeFlagvaneApi implements FlagvaneApi {
     project,
     environment,
     { version, ...change },
-  ) => Promise.resolve(this.bump(this.environments, `${project}/${environment}`, version, change));
+  ) =>
+    answer(() => {
+      this.checkWritable();
+      return this.bump(this.environments, `${project}/${environment}`, version, change);
+    });
 
   /**
    * Archives an environment after checking its version.
@@ -1075,9 +1084,10 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The archived environment.
    */
   archiveEnvironment: FlagvaneApi['archiveEnvironment'] = (_org, project, environment, version) =>
-    Promise.resolve(
-      this.bump(this.environments, `${project}/${environment}`, version, { archived: true }),
-    );
+    answer(() => {
+      this.checkWritable();
+      return this.bump(this.environments, `${project}/${environment}`, version, { archived: true });
+    });
 
   /**
    * Restores an archived environment after checking its version.
@@ -1089,9 +1099,12 @@ export class FakeFlagvaneApi implements FlagvaneApi {
    * @returns The restored environment.
    */
   restoreEnvironment: FlagvaneApi['restoreEnvironment'] = (_org, project, environment, version) =>
-    Promise.resolve(
-      this.bump(this.environments, `${project}/${environment}`, version, { archived: false }),
-    );
+    answer(() => {
+      this.checkWritable();
+      return this.bump(this.environments, `${project}/${environment}`, version, {
+        archived: false,
+      });
+    });
 
   /**
    * Lists one page of a project's flags.

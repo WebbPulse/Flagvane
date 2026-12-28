@@ -13,7 +13,11 @@ after a trailing ``.*`` is dropped. ``^.*foo.*$`` therefore searches for ``foo``
 The dialect also refuses patterns that a backtracking engine can take too long to search with:
 
 * A repeating quantifier (anything but ``?``, ``{0,1}`` or ``{1}``) on a group that already holds a quantifier,
-  an alternation or a lookahead, such as ``(a+)+``, ``(a|a)*`` or ``(a{1000}){1000}``.
+  an alternation or a lookahead, such as ``(a+)+``, ``(a|a)*`` or ``(a{1000}){1000}``. The exception is a group
+  of one atom and one quantified atom that share no character, such as ``(?:-[a-z0-9]+)*``: its first atom
+  marks where every repeat starts, so text divides into repeats in one way only. It counts as
+  ``DELIMITED_PATHS`` paths, and does not overlap a
+  quantifier right before it that cannot match its first atom.
 * Two long quantifiers (``*``, ``+``, ``{n,}`` or a bound above ``MAX_SHORT_REPEAT``) that can match a common
   character, when every atom between them can match a character both can, such as ``ba*a*c``, ``x.*x.*x`` or
   ``a{0,99}a{0,99}``. ``a*b*``, ``[a-z]+-[a-z]+`` and ``[a-z.]+@[a-z.]+`` are accepted. A pattern whose every
@@ -50,6 +54,7 @@ MAX_PATTERN_LENGTH: Final = 1024
 MAX_SUBJECT_LENGTH: Final = 1024
 MAX_SHORT_REPEAT: Final = 10
 LONG_PATHS: Final = 1024
+DELIMITED_PATHS: Final = 2 * LONG_PATHS
 MAX_PATHS: Final = 3072
 ANCHORED_PATHS: Final = LONG_PATHS * LONG_PATHS
 MAX_ABSORBED: Final = 16
@@ -57,6 +62,7 @@ MAX_SCANS: Final = 8
 
 _MAX_RUNS: Final = 8
 _MAX_SEPARATORS: Final = 64
+_DELIMITED_ATOMS: Final = 2
 
 _TOKEN: Final = re.compile(r"\\.|\[\^?(?:\\.|[^\]\\])*\]|.", re.DOTALL)
 _REPEATS: Final = (["*"], ["+"])
@@ -234,6 +240,17 @@ class _Run:
         shared = _intersect(self.chars, atom)
         return bool(shared) and all(_intersect(separator, shared) for separator in self.separators)
 
+    def ends_at(self, delimiter: _CharSet) -> bool:
+        """Report whether a delimiter can only match right where this quantifier stops.
+
+        Args:
+            delimiter: The characters that start every repeat of the group that comes next.
+
+        Returns:
+            Whether the group follows the quantifier directly and the quantifier cannot match its delimiter.
+        """
+        return self.absorbed == 0 and not _intersect(self.chars, delimiter)
+
 
 def _merge(runs: Iterable[_Run]) -> list[_Run]:
     """Combine the runs that match the same characters, keeping the worst case of each.
@@ -288,6 +305,8 @@ class _Group:
         consumed: The characters the group's atoms can match.
         leads: The first atoms of each alternative.
         leading: Whether the next atom belongs to the current alternative's first atoms.
+        atoms: The characters of each atom read so far, a nested group counting as one.
+        delimited: Whether the group so far is one atom, then one quantified atom that shares no character with it.
     """
 
     lookahead: bool
@@ -297,6 +316,23 @@ class _Group:
     consumed: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
     leads: list[list[_CharSet]] = field(default_factory=lambda: [[]])
     leading: bool = True
+    atoms: list[_CharSet] = field(default_factory=list[_CharSet])
+    delimited: bool = False
+
+    def read_atom(self, chars: _CharSet) -> None:
+        """Record an atom or a nested group.
+
+        Args:
+            chars: The characters it can match.
+        """
+        self.consumed.extend(chars)
+        self.atoms.append(chars)
+        self.delimited = False
+
+    def read_quantifier(self) -> None:
+        """Record a quantifier on the last atom."""
+        self.delimited = not self.complex and len(self.atoms) == _DELIMITED_ATOMS and not _intersect(*self.atoms)
+        self.complex = True
 
     def alternatives(self) -> int:
         """Count the alternatives that can match at the same place.
@@ -334,6 +370,7 @@ class _Tokenizer:
         self._output: list[str] = []
         self._groups: list[_Group] = [_Group(lookahead=False, entry=[])]
         self._complex_atom = False
+        self._delimiter: _CharSet | None = None
         self._runs: list[_Run] = []
         self._before_atom: list[_Run] = []
         self._atom: _CharSet = ()
@@ -522,7 +559,7 @@ class _Tokenizer:
         self._atom = chars
         self._runs = self._absorb(self._runs)
         group = self._groups[-1]
-        group.consumed.extend(chars)
+        group.read_atom(chars)
         if group.leading:
             group.leads[-1].append(chars)
 
@@ -566,21 +603,24 @@ class _Tokenizer:
         if self._alternatives * self._most_paths > self._max_paths:
             raise _RejectedError
 
-    def _repeat_atom(self, low: int, high: int | None) -> None:
+    def _repeat_atom(self, low: int, high: int | None, delimiter: _CharSet | None = None) -> None:
         """Apply a quantifier to the last atom.
 
         Args:
             low: The fewest repeats.
             high: The most repeats, or ``None`` when there is no limit.
+            delimiter: The characters that start every repeat, when the atom is a delimited group.
 
         Raises:
             _RejectedError: A search could take too many paths through the quantifier.
         """
         own = LONG_PATHS if high is None or high > MAX_SHORT_REPEAT else high - low + 1
+        if delimiter is not None:
+            own = DELIMITED_PATHS
         linked = 1
         apart = 1
         for run in self._before_atom:
-            if run.links(self._atom):
+            if run.links(self._atom) and (delimiter is None or not run.ends_at(delimiter)):
                 linked = max(linked, run.paths)
             else:
                 apart = max(apart, run.paths)
@@ -605,8 +645,9 @@ class _Tokenizer:
         group.leading = False
 
     def _mark_complex(self) -> None:
-        """Record that the innermost open group holds a quantifier, an alternation or a lookahead."""
+        """Record that the innermost open group holds an alternation, a lookahead or a complex group."""
         self._groups[-1].complex = True
+        self._groups[-1].delimited = False
 
     def _repeat_bound(self) -> int:
         """Consume the decimal digits of a brace quantifier.
@@ -655,15 +696,19 @@ class _Tokenizer:
 
         Raises:
             _RejectedError: A brace quantifier is malformed, the quantifier repeats a group that holds a
-                quantifier, an alternation or a lookahead, or a search could take too many paths through it.
+                quantifier, an alternation or a lookahead and is not delimited, or a search could take too many
+                paths through it.
         """
         low, high = self._braces() if char == "{" else _SYMBOL_BOUNDS[char]
         if self._complex_atom and (high is None or high > 1):
-            raise _RejectedError
-        self._repeat_atom(low, high)
+            if self._delimiter is None:
+                raise _RejectedError
+            self._repeat_atom(low, None, self._delimiter)
+        else:
+            self._repeat_atom(low, high)
         if self._peek() == "?":
             self._take()
-        self._mark_complex()
+        self._groups[-1].read_quantifier()
 
     def _close_group(self) -> bool:
         """Close the innermost group, after its closing parenthesis.
@@ -681,6 +726,7 @@ class _Tokenizer:
         if group.complex or group.lookahead:
             self._mark_complex()
         self._complex_atom = group.complex
+        self._delimiter = group.atoms[0] if group.delimited else None
         self._before_atom = group.entry
         if group.lookahead:
             self._runs = group.entry
@@ -690,7 +736,7 @@ class _Tokenizer:
             return False
         self._runs = _merge([*group.exits, *self._runs])
         self._atom = _union(group.consumed)
-        self._groups[-1].consumed.extend(self._atom)
+        self._groups[-1].read_atom(self._atom)
         return True
 
     def _token(self, char: str, *, quantifiable: bool) -> bool:

@@ -2,7 +2,8 @@
 
 The page's context records no trace, which would carry the session and the staging gate cookies
 into a public artifact. A failed journey leaves one screenshot instead, with the sign-in fields
-masked, in the run's temporary browser artifacts directory, which is not uploaded.
+and any new SDK key masked, in the run's browser artifacts directory, which the shared workflow
+uploads from a staging run.
 """
 
 import secrets
@@ -36,6 +37,7 @@ class ConsoleProject:
         project_key: The project's key.
         environment_key: The key of the project's one environment.
         environment_name: That environment's display name, which labels its switches.
+        flag_key: The key of the project's seeded boolean flag, off until a journey switches it on.
         production: Whether the console treats the environment as production and confirms its switches.
     """
 
@@ -43,6 +45,7 @@ class ConsoleProject:
     project_key: str
     environment_key: str
     environment_name: str
+    flag_key: str
     production: bool
 
 
@@ -83,6 +86,7 @@ def console_project(
             project_key=seeded.params["project_key"],
             environment_key=seeded.params["environment_key"],
             environment_name=f"Prod {tag}",
+            flag_key=seeded.params["flag_key"],
             production=True,
         )
     finally:
@@ -111,7 +115,7 @@ def console_page(  # noqa: PLR0913, PLR0917
         e2e_env: The run's environment.
         gate_cookies: The staging web gate cookies, or None where there is no gate.
         login_form: The console's login form, whose fields a screenshot masks.
-        browser_artifacts_dir: The run's temporary directory for browser artifacts.
+        browser_artifacts_dir: The run's directory for browser artifacts.
 
     Yields:
         The page.

@@ -13,4 +13,5 @@ export const page: ConsolePage = {
   component: lazyWithRecovery(() =>
     import('./BillingRoute').then((module) => ({ default: module.BillingRoute })),
   ),
+  nav: { label: 'Billing', section: 'Organization', order: 20 },
 };

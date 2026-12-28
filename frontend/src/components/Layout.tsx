@@ -5,42 +5,21 @@
  */
 
 import { useAuth } from '@webbpulse/auth/react';
-import { isOrgId } from '@webbpulse/tenancy';
-import { Button } from '@webbpulse/ui';
-import { NavLink, Outlet, useMatch } from 'react-router-dom';
+import { Button, ThemeToggle } from '@webbpulse/ui';
+import { Outlet, useLocation } from 'react-router-dom';
 
-import { billingPath, membersPath, projectPath, projectSettingsPath } from '../routes';
 import { Brand } from './Brand';
 import { ConsoleFooter } from './ConsoleFooter';
+import { consoleNavEntries } from './nav/console-nav';
+import { consoleScope, navLinks } from './nav/nav-links';
+import { SectionNav } from './nav/SectionNav';
 import { OrgSwitcher, ProjectSwitcher } from './ScopeSwitcher';
-
-/** The org and project the current URL is scoped to. */
-interface ConsoleScope {
-  /** The org id, when the URL names a well-formed one. */
-  org: string | undefined;
-  /** The project key, when the URL names one inside the org. */
-  project: string | undefined;
-}
+import { themeStore } from './theme-store';
 
 /**
- * Reads the org and project from the URL, which the shell sits above.
- *
- * @returns The scope.
- */
-function useConsoleScope(): ConsoleScope {
-  const orgMatch = useMatch('/orgs/:org/*');
-  const projectMatch = useMatch('/orgs/:org/projects/:project/*');
-  const org = orgMatch?.params.org;
-  if (org === undefined || !isOrgId(org)) {
-    return { org: undefined, project: undefined };
-  }
-  return { org, project: projectMatch?.params.project };
-}
-
-/**
- * Renders the account area, which holds the sign-out button. It stays a
- * visible button because the shared e2e sign-in harness finds the session by
- * it.
+ * Renders the account area: the light and dark toggle and the sign-out button,
+ * which stays a visible button because the shared e2e sign-in harness finds the
+ * session by it.
  *
  * @returns The account area.
  */
@@ -48,6 +27,14 @@ function AccountArea() {
   const { isBusy, logout } = useAuth();
   return (
     <div className="fv-account">
+      <ThemeToggle
+        store={themeStore}
+        variant="ghost"
+        size="sm"
+        getLabel={({ resolved }) =>
+          resolved === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
+        }
+      />
       <Button
         variant="outline"
         size="sm"
@@ -69,8 +56,8 @@ function AccountArea() {
  */
 export function Layout() {
   const { isAuthenticated } = useAuth();
-  const { org, project } = useConsoleScope();
-  const onSettings = useMatch('/orgs/:org/projects/:project/settings') !== null;
+  const { pathname } = useLocation();
+  const { org, project } = consoleScope(pathname);
   return (
     <>
       <header className="fv-header">
@@ -86,21 +73,7 @@ export function Layout() {
             </div>
           ) : null}
           {isAuthenticated && org !== undefined ? (
-            <nav aria-label="Console" className="fv-nav">
-              {project === undefined ? null : (
-                <>
-                  <NavLink
-                    to={projectPath(org, project)}
-                    aria-current={onSettings ? false : 'page'}
-                  >
-                    Flags
-                  </NavLink>
-                  <NavLink to={projectSettingsPath(org, project)}>Settings</NavLink>
-                </>
-              )}
-              <NavLink to={membersPath(org)}>Members</NavLink>
-              <NavLink to={billingPath(org)}>Billing</NavLink>
-            </nav>
+            <SectionNav links={navLinks(consoleNavEntries(), pathname)} />
           ) : null}
           {isAuthenticated ? <AccountArea /> : null}
         </div>

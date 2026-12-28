@@ -56,6 +56,17 @@ const CATASTROPHIC: readonly string[] = [
   '((a)+)+',
   '(?:(?:a|b)c)+',
   '(?=a)(a+)+',
+  '(?:a[a-z]+)*',
+  '(?:-+a)*',
+  '(?:-+a+)*',
+  '(?:-?a+)*',
+  '(?:-a+b)*',
+  '(?:-a+|b)*',
+  '(?:-a+(?=b))*',
+  '(?:-a*a*)*',
+  '(?:(?:-a+)*)*',
+  '(?:-(?:a|b)+)*',
+  'x(?:-a*)*(?:-a*)*b',
 ];
 
 const ADJACENT: readonly string[] = [
@@ -78,6 +89,10 @@ const ADJACENT: readonly string[] = [
   `${'a?'.repeat(11)}b\\w+c`,
   '(?:a(?=a))*',
   'xa*b*c*d*e*f*g*h*i*x',
+  '^[a-z-]+(?:-[a-z]+)*$',
+  '(?:a|a)(?:-a*)*b',
+  'x?(?:-[a-z]*)+[a-z](?:-[a-z]*)*b',
+  '[ab][a-z]*[a-z-]{15}(?:-a*)*c',
 ];
 
 const SAFE: readonly string[] = [
@@ -102,7 +117,15 @@ const SAFE: readonly string[] = [
   'a|.*b.*$',
   '^.*?foo.*?$',
   '.*^foo',
+  '^[a-z0-9]+(?:-[a-z0-9]+)*$',
+  '^[a-z0-9]+(-[a-z0-9]+)*$',
+  '[a-z0-9]+(?:-[a-z0-9]+)*',
+  '^\\d+(?:\\.\\d+){1,3}$',
+  '(?:-a*)*b',
+  '^[a-z]+(?:\\.[a-z]+)*@[a-z]+(?:\\.[a-z]+)+$',
 ];
+
+const UNITS: readonly string[] = ['a', '1', '@', '.', 'fo', 'foo', 'a@', 'a@a.', 'foo\n'];
 
 const SUBJECTS: readonly string[] = [
   '',
@@ -113,12 +136,18 @@ const SUBJECTS: readonly string[] = [
   '@',
   'a@b',
   'a@b.c',
+  'a.b@c',
+  'a.b@c.d.e',
   'a@@b.c',
   '12.5',
   '12.5.1',
   'ab-1',
   '-ab',
   'aaa',
+  'ab-1-c',
+  'ab--c',
+  'ab-',
+  '1.2.3.4.5',
 ];
 
 const BOUNDED: readonly string[] = [
@@ -235,7 +264,7 @@ describe('portableSource', () => {
     const source = portableSource(pattern);
     expect(source).not.toBeNull();
     const compiled = new RegExp(source ?? '', 'su');
-    for (const unit of ['a', '1', '@', '.', 'fo', 'foo', 'a@', 'a@a.', 'foo\n']) {
+    for (const unit of [...UNITS, '-', '-a', 'a-', '-aaaaaaa', '1.']) {
       const subject = `${unit.repeat(1024).slice(0, 1023)}!`;
       const started = performance.now();
       compiled.test(subject);

@@ -13,7 +13,7 @@ from webbpulse.dynamodb import ConditionFailed, Repository
 from webbpulse.pagination import iter_all
 from webbpulse.tenancy.core import OrgId, partition_key
 
-from app.invites import Invite
+from app.invites import Invite, InviteRemoval
 
 INVITE_ENTITY: Final = "INVITE"
 """The entity name leading an invite's partition after the org id."""
@@ -94,34 +94,64 @@ class DynamoInviteStore:
         Returns:
             False when the invite was used, revoked or replaced first.
         """
-        try:
-            await self._put(invite, Attr("token_hash").eq(token_hash))
-        except ConditionFailed:
-            return False
-        return True
+        return await self._overwrite(invite.model_copy(update={"accept_id": None}), Attr("token_hash").eq(token_hash))
 
-    async def consume(self, invite: Invite) -> bool:
-        """Delete an invite only while it still carries this token hash.
+    async def claim(self, invite: Invite, accept_id: str) -> bool:
+        """Mark an invite as being accepted, only while it carries this token hash and no other mark.
 
         Args:
             invite: The invite as read.
+            accept_id: The accept's random id.
 
         Returns:
-            False when the invite was used, revoked or replaced first.
+            False when the invite was used, revoked, replaced or claimed first.
         """
-        return await self._delete(invite.org_id, invite.invite_id, Attr("token_hash").eq(invite.token_hash))
+        claimed = invite.model_copy(update={"accept_id": accept_id})
+        unclaimed = Attr("token_hash").eq(invite.token_hash) & Attr("accept_id").not_exists()
+        return await self._overwrite(claimed, unclaimed)
 
-    async def remove(self, org_id: OrgId, invite_id: str) -> bool:
-        """Delete an invite whatever token it carries.
+    async def release(self, invite: Invite, accept_id: str) -> bool:
+        """Make a claimed invite usable again, only while it still carries this accept's mark.
+
+        Args:
+            invite: The invite as read before it was claimed.
+            accept_id: The accept's random id.
+
+        Returns:
+            False when the invite was revoked or replaced since, which is left as it is.
+        """
+        return await self._overwrite(invite.model_copy(update={"accept_id": None}), Attr("accept_id").eq(accept_id))
+
+    async def remove(self, org_id: OrgId, invite_id: str) -> InviteRemoval:
+        """Delete an invite whatever token or mark it carries.
 
         Args:
             org_id: The org.
             invite_id: The invite's id.
 
         Returns:
-            False when the org had no such pending invite.
+            ``removed`` when a usable invite was deleted, ``claimed`` when the one deleted was being
+            accepted, and ``absent`` when there was none.
         """
-        return await self._delete(org_id, invite_id, Attr("pk").exists())
+        if await self._delete(org_id, invite_id, Attr("pk").exists() & Attr("accept_id").not_exists()):
+            return "removed"
+        return "claimed" if await self._delete(org_id, invite_id, Attr("pk").exists()) else "absent"
+
+    async def _overwrite(self, invite: Invite, condition: ConditionBase) -> bool:
+        """Write an invite over the stored one under a condition.
+
+        Args:
+            invite: The invite's new state.
+            condition: What the stored item must satisfy.
+
+        Returns:
+            False when it did not.
+        """
+        try:
+            await self._put(invite, condition)
+        except ConditionFailed:
+            return False
+        return True
 
     async def _put(self, invite: Invite, condition: ConditionBase) -> None:
         """Write an invite under a condition.
@@ -133,7 +163,7 @@ class DynamoInviteStore:
         Raises:
             webbpulse.dynamodb.ConditionFailed: When it does not.
         """
-        item = {**invite.model_dump(mode="json"), **_key(invite.org_id, invite.invite_id)}
+        item = {**invite.model_dump(mode="json", exclude_none=True), **_key(invite.org_id, invite.invite_id)}
         await asyncio.to_thread(self._repository.put, item, condition=condition)
 
     async def _delete(self, org_id: OrgId, invite_id: str, condition: ConditionBase) -> bool:

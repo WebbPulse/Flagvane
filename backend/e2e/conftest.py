@@ -1,11 +1,15 @@
 """Load the shared `webbpulse.e2e` plugin and its page-load harness, and say how the console signs in."""
 
 from pathlib import Path
+from typing import Final
 
 import pytest
 from webbpulse.e2e import E2EEnvironment, LoginForm
 
 pytest_plugins = ["webbpulse.e2e", "webbpulse.e2e.page_budget"]
+
+UPLOADED_ENVIRONMENTS: Final = frozenset({"staging", "production"})
+"""The `E2E_ENVIRONMENT` values whose workflow scans browser artifacts before uploading them."""
 
 CONSOLE_LOGIN_FORM = LoginForm(
     path="/login",
@@ -40,19 +44,25 @@ def pytest_e2e_login_form(env: E2EEnvironment) -> LoginForm:
 
 
 @pytest.fixture(scope="session")
-def browser_artifacts_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Keep browser traces and screenshots out of the directory the shared e2e workflow uploads.
+def browser_artifacts_dir(
+    e2e_env: E2EEnvironment, browser_artifacts_dir: Path, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """Upload browser traces and screenshots from staging and production runs only.
 
-    Replaces the `webbpulse.e2e.browser` fixture of the same name in every environment and ignores
-    `E2E_BROWSER_ARTIFACTS_DIR`. This repository is public, so its workflow artifacts are too, and
-    a Playwright trace can hold the staging gate cookies and a signed-in session's tokens (SEC-88).
-    webbpulse 0.246.0 scrubs them from traces (PLAT-991); this stays until the shared workflow also
-    scans the artifacts before it uploads them (PLAT-1014).
+    Wraps the `webbpulse.e2e.browser` fixture of the same name, whose directory the shared workflows
+    upload from. This repository is public, so its workflow artifacts are too. The shared workflow
+    scans the scrubbed traces for credentials before it uploads them (PLAT-1023). Only the
+    environments listed in `UPLOADED_ENVIRONMENTS` need them published. Any other, the local stack
+    included, keeps its artifacts in a temporary directory that no workflow uploads.
 
     Args:
+        e2e_env: The run's environment.
+        browser_artifacts_dir: The shared fixture's directory, which the workflows upload.
         tmp_path_factory: Makes directories under pytest's base temporary directory.
 
     Returns:
-        A temporary directory outside `backend/`.
+        The uploaded directory on a deployed run, and a temporary one otherwise.
     """
+    if e2e_env.environment.lower() in UPLOADED_ENVIRONMENTS:
+        return browser_artifacts_dir
     return tmp_path_factory.mktemp("e2e-browser-artifacts")

@@ -64,6 +64,17 @@ CATASTROPHIC: Final = [
     "((a)+)+",
     "(?:(?:a|b)c)+",
     "(?=a)(a+)+",
+    "(?:a[a-z]+)*",
+    "(?:-+a)*",
+    "(?:-+a+)*",
+    "(?:-?a+)*",
+    "(?:-a+b)*",
+    "(?:-a+|b)*",
+    "(?:-a+(?=b))*",
+    "(?:-a*a*)*",
+    "(?:(?:-a+)*)*",
+    "(?:-(?:a|b)+)*",
+    "x(?:-a*)*(?:-a*)*b",
 ]
 
 ADJACENT: Final = [
@@ -86,6 +97,10 @@ ADJACENT: Final = [
     "a?" * 11 + r"b\w+c",
     "(?:a(?=a))*",
     "xa*b*c*d*e*f*g*h*i*x",
+    "^[a-z-]+(?:-[a-z]+)*$",
+    "(?:a|a)(?:-a*)*b",
+    "x?(?:-[a-z]*)+[a-z](?:-[a-z]*)*b",
+    "[ab][a-z]*[a-z-]{15}(?:-a*)*c",
 ]
 
 SAFE: Final = [
@@ -110,6 +125,12 @@ SAFE: Final = [
     "a|.*b.*$",
     "^.*?foo.*?$",
     ".*^foo",
+    "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    "^[a-z0-9]+(-[a-z0-9]+)*$",
+    "[a-z0-9]+(?:-[a-z0-9]+)*",
+    r"^\d+(?:\.\d+){1,3}$",
+    "(?:-a*)*b",
+    r"^[a-z]+(?:\.[a-z]+)*@[a-z]+(?:\.[a-z]+)+$",
 ]
 
 SUBJECTS: Final = [
@@ -121,12 +142,18 @@ SUBJECTS: Final = [
     "@",
     "a@b",
     "a@b.c",
+    "a.b@c",
+    "a.b@c.d.e",
     "a@@b.c",
     "12.5",
     "12.5.1",
     "ab-1",
     "-ab",
     "aaa",
+    "ab-1-c",
+    "ab--c",
+    "ab-",
+    "1.2.3.4.5",
 ]
 
 BOUNDED: Final = [
@@ -312,7 +339,7 @@ def test_common_safe_shapes_search_1_kib_quickly(pattern: str) -> None:
     source = portable_source(pattern)
     assert source is not None
     compiled = re.compile(source, re.ASCII | re.DOTALL)
-    for unit in ("a", "1", "@", ".", "fo", "foo", "a@", "a@a.", "foo\n"):
+    for unit in ("a", "1", "@", ".", "fo", "foo", "a@", "a@a.", "foo\n", "-", "-a", "a-", "-aaaaaaa", "1."):
         subject = (unit * 1024)[:1023] + "!"
         started = time.perf_counter()
         compiled.search(subject)

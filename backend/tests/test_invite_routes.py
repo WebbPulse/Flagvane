@@ -526,6 +526,148 @@ def test_a_revoke_landing_during_an_accept_wins(world: World, org: OrgId, monkey
     assert world.role_of(org, INVITEE) is None
 
 
+def during_the_join(
+    world: World, monkeypatch: pytest.MonkeyPatch, act: Callable[[], Response], *, fails: bool
+) -> list[Response]:
+    """Run a request while an accept is adding the member, then let that write land or fail.
+
+    Args:
+        world: The world.
+        monkeypatch: Replaces the directory's write.
+        act: Sends the request.
+        fails: Whether adding the member fails afterwards.
+
+    Returns:
+        The request's response, once an accept has run.
+    """
+    set_role = world.tenancy.directory.set_role
+    answers: list[Response] = []
+
+    async def interrupted(org_id: OrgId, user_id: str, role: OrgRole) -> Membership:
+        """Send the request, then add the member or refuse as a concurrent membership change does."""
+        answers.append(await asyncio.to_thread(act))
+        if fails:
+            msg = "Another membership change landed first."
+            raise MembershipConflict(msg)
+        return await set_role(org_id, user_id, role)
+
+    monkeypatch.setattr(world.tenancy.directory, "set_role", interrupted)
+    return answers
+
+
+def test_a_revoke_during_a_failing_join_is_final(world: World, org: OrgId, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An invite revoked while its accept is failing does not come back."""
+    invite_id = world.invite(org).json()["invite_id"]
+    base = f"/v1/orgs/{org}/invites"
+
+    with monkeypatch.context() as patched:
+        during_the_join(world, patched, lambda: world.request(ADMIN, "POST", f"{base}/{invite_id}/revoke"), fails=True)
+        assert world.accept(world.token()).status_code == HTTPStatus.CONFLICT
+
+    assert_refused(world.accept(world.token()), HTTPStatus.NOT_FOUND, "invite_not_found")
+    assert world.request(OWNER, "GET", base).json() == []
+    assert world.role_of(org, INVITEE) is None
+
+
+def test_a_revoke_too_late_to_stop_the_join_does_not_claim_success(
+    world: World, org: OrgId, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A revoke that lands while the member is being added answers 404, as it does after the accept."""
+    invite_id = world.invite(org).json()["invite_id"]
+    base = f"/v1/orgs/{org}/invites"
+
+    answers = during_the_join(
+        world, monkeypatch, lambda: world.request(ADMIN, "POST", f"{base}/{invite_id}/revoke"), fails=False
+    )
+
+    assert world.accept(world.token()).status_code == HTTPStatus.OK
+    assert_refused(answers[0], HTTPStatus.NOT_FOUND, "invite_not_found")
+    assert world.role_of(org, INVITEE) == "member"
+    assert world.request(OWNER, "GET", base).json() == []
+
+
+def revokes_logged(caplog: pytest.LogCaptureFixture) -> list[tuple[object, object, object]]:
+    """Read the revokes recorded so far.
+
+    Args:
+        caplog: The captured log.
+
+    Returns:
+        Each revoke's invite, actor and whether it landed during an accept.
+    """
+    records = [vars(record) for record in caplog.records]
+    return [
+        (each["invite_id"], each["actor"], each["during_accept"])
+        for each in records
+        if each.get("action") == "invite.revoked"
+    ]
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_a_revoke_during_a_join_is_recorded(
+    world: World, org: OrgId, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, *, fails: bool
+) -> None:
+    """A revoke that lands while an accept holds the invite is logged once, and the invite is gone."""
+    caplog.set_level(logging.INFO, logger="app")
+    invite_id = world.invite(org).json()["invite_id"]
+    base = f"/v1/orgs/{org}/invites"
+
+    answers = during_the_join(
+        world, monkeypatch, lambda: world.request(ADMIN, "POST", f"{base}/{invite_id}/revoke"), fails=fails
+    )
+    world.accept(world.token())
+
+    assert_refused(answers[0], HTTPStatus.NOT_FOUND, "invite_not_found")
+    assert revokes_logged(caplog) == [(invite_id, ADMIN, True)]
+    assert world.request(OWNER, "GET", base).json() == []
+
+
+def test_a_revoke_is_recorded_once_and_only_when_it_removes_an_invite(
+    world: World, org: OrgId, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An ordinary revoke is logged as not during an accept, and revoking again logs nothing."""
+    caplog.set_level(logging.INFO, logger="app")
+    invite_id = world.invite(org).json()["invite_id"]
+    path = f"/v1/orgs/{org}/invites/{invite_id}/revoke"
+
+    statuses = [world.request(ADMIN, "POST", path).status_code for _ in range(2)]
+
+    assert statuses == [HTTPStatus.NO_CONTENT, HTTPStatus.NOT_FOUND]
+    assert revokes_logged(caplog) == [(invite_id, ADMIN, False)]
+
+
+def test_a_link_being_accepted_cannot_be_used_again(world: World, org: OrgId, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second request with the link, sent while the first is adding the member, is refused."""
+    world.invite(org)
+    token = world.token()
+
+    answers = during_the_join(world, monkeypatch, lambda: world.accept(token), fails=False)
+
+    assert world.accept(token).status_code == HTTPStatus.OK
+    assert len(answers) == 1
+    assert_refused(answers[0], HTTPStatus.NOT_FOUND, "invite_not_found")
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_a_resend_during_a_join_leaves_only_the_new_link_and_only_if_it_fails(
+    world: World, org: OrgId, monkeypatch: pytest.MonkeyPatch, *, fails: bool
+) -> None:
+    """The old link never comes back, and a completed join leaves no invite behind."""
+    invite_id = world.invite(org).json()["invite_id"]
+    old = world.token()
+    base = f"/v1/orgs/{org}/invites"
+
+    with monkeypatch.context() as patched:
+        during_the_join(world, patched, lambda: world.request(OWNER, "POST", f"{base}/{invite_id}/resend"), fails=fails)
+        assert world.accept(old).status_code == (HTTPStatus.CONFLICT if fails else HTTPStatus.OK)
+
+    if not fails:
+        assert world.request(OWNER, "GET", base).json() == []
+        asyncio.run(world.tenancy.directory.remove_member(org, INVITEE))
+    assert_refused(world.accept(old), HTTPStatus.NOT_FOUND, "invite_not_found")
+    assert world.accept(world.token()).status_code == (HTTPStatus.OK if fails else HTTPStatus.NOT_FOUND)
+
+
 def test_failed_and_capped_mail_is_reported(world: World, org: OrgId) -> None:
     """The invite is kept when its mail fails, and one address gets at most five mails a day from an org."""
     world.sender.fail = True

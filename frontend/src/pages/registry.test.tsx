@@ -77,10 +77,12 @@ describe('the page registry', () => {
       '/orgs/:org/billing',
       '/orgs/:org/members',
       '/orgs/:org/projects/:project',
+      '/orgs/:org/projects/:project/environments',
       '/orgs/:org/projects/:project/flags/:flag',
       '/orgs/:org/projects/:project/flags/:flag/environments/:environment',
       '/orgs/:org/projects/:project/flags/archived',
       '/orgs/:org/projects/:project/flags/new',
+      '/orgs/:org/projects/:project/sdk-keys',
       '/orgs/:org/projects/:project/settings',
       '/privacy',
       '/register',
@@ -164,6 +166,7 @@ describe('the page registry', () => {
   it('links the org pages that declare navigation', () => {
     expect(consoleNav('org').map(({ label, pattern }) => [label, pattern])).toEqual([
       ['Members', '/orgs/:org/members'],
+      ['Billing', '/orgs/:org/billing'],
     ]);
   });
 });
