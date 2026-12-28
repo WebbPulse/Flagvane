@@ -82,6 +82,7 @@ describe('the page registry', () => {
       '/orgs/:org/projects/:project/flags/:flag/environments/:environment',
       '/orgs/:org/projects/:project/flags/archived',
       '/orgs/:org/projects/:project/flags/new',
+      '/orgs/:org/projects/:project/sdk-keys',
       '/orgs/:org/projects/:project/settings',
       '/privacy',
       '/register',

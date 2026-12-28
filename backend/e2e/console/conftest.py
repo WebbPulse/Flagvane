@@ -36,6 +36,7 @@ class ConsoleProject:
         project_key: The project's key.
         environment_key: The key of the project's one environment.
         environment_name: That environment's display name, which labels its switches.
+        flag_key: The key of the project's seeded boolean flag, off until a journey switches it on.
         production: Whether the console treats the environment as production and confirms its switches.
     """
 
@@ -43,6 +44,7 @@ class ConsoleProject:
     project_key: str
     environment_key: str
     environment_name: str
+    flag_key: str
     production: bool
 
 
@@ -83,6 +85,7 @@ def console_project(
             project_key=seeded.params["project_key"],
             environment_key=seeded.params["environment_key"],
             environment_name=f"Prod {tag}",
+            flag_key=seeded.params["flag_key"],
             production=True,
         )
     finally:

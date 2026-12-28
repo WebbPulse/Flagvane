@@ -84,6 +84,17 @@ export function projectPath(org: string, project: string): string {
 }
 
 /**
+ * The path of a project's environments page.
+ *
+ * @param org - The org id.
+ * @param project - The project key.
+ * @returns The path.
+ */
+export function environmentsPath(org: string, project: string): string {
+  return `${projectPath(org, project)}/environments`;
+}
+
+/**
  * The path of a project's settings page.
  *
  * @param org - The org id.

@@ -9,7 +9,7 @@ from playwright.sync_api import Error, Page
 from webbpulse.e2e import E2EEnvironment, LoginForm
 
 from e2e.conftest import CONSOLE_LOGIN_FORM
-from e2e.console.failure_capture import capture_page, should_capture
+from e2e.console.failure_capture import NEW_SDK_KEY_SELECTOR, capture_page, should_capture
 
 NODE_ID = "e2e/console/test_flag_toggle.py::test_toggle"
 
@@ -59,8 +59,8 @@ def test_only_a_failure_outside_production_is_captured(environment: str, *, fail
     assert should_capture(_environment(environment), failed=failed) is expected
 
 
-def test_the_screenshot_masks_the_sign_in_fields_and_is_named_after_the_test(tmp_path: Path) -> None:
-    """The file lands in the given directory with both sign-in fields painted over."""
+def test_the_screenshot_masks_the_secrets_and_is_named_after_the_test(tmp_path: Path) -> None:
+    """The file lands in the given directory with both sign-in fields and a shown SDK key painted over."""
     page = RecordingPage()
     form: LoginForm = CONSOLE_LOGIN_FORM
 
@@ -71,7 +71,7 @@ def test_the_screenshot_masks_the_sign_in_fields_and_is_named_after_the_test(tmp
     assert written.suffix == ".png"
     assert "test_toggle" in written.name
     assert written.read_bytes() == b"png"
-    assert page.masked == [form.email, form.password]
+    assert page.masked == [form.email, form.password, NEW_SDK_KEY_SELECTOR]
 
 
 def test_a_page_that_cannot_paint_warns_instead_of_raising(tmp_path: Path) -> None:

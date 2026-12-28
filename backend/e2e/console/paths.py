@@ -56,6 +56,19 @@ def environments_path(org_id: str, project_key: str) -> str:
     return f"{project_path(org_id, project_key)}/environments"
 
 
+def sdk_keys_path(org_id: str, project_key: str) -> str:
+    """The path of a project's SDK keys.
+
+    Args:
+        org_id: The org id.
+        project_key: The project key.
+
+    Returns:
+        The path.
+    """
+    return f"{project_path(org_id, project_key)}/sdk-keys"
+
+
 def flag_path(org_id: str, project_key: str, flag_key: str) -> str:
     """The path of a flag's edit page.
 
