@@ -1,6 +1,6 @@
 # flagvane
 
-The TypeScript SDK for Flagvane feature flags and experiments.
+The TypeScript SDK for Flagvane feature flags.
 
 [Flagvane](https://flagvane.dev) serves feature flags to your app. The client polls your
 environment's flags in the background and evaluates them locally, so a flag check never makes a
