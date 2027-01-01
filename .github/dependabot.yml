@@ -8,6 +8,14 @@ registries:
     role-name: artifacts-shared-dependabot-reader
     domain: webbpulse
     domain-owner: "432410731887"
+  codeartifact-npm:
+    type: npm-registry
+    url: https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/npm/npm/
+    aws-region: us-west-2
+    account-id: "432410731887"
+    role-name: artifacts-shared-dependabot-reader
+    domain: webbpulse
+    domain-owner: "432410731887"
 
 updates:
   - package-ecosystem: "uv"
@@ -46,6 +54,8 @@ updates:
 
   - package-ecosystem: "npm"
     directory: "/frontend"
+    registries:
+      - codeartifact-npm
     target-branch: "staging"
     schedule:
       interval: "weekly"
@@ -62,6 +72,8 @@ updates:
 
   - package-ecosystem: "npm"
     directory: "/sdks/typescript"
+    registries:
+      - codeartifact-npm
     target-branch: "staging"
     schedule:
       interval: "weekly"
@@ -85,6 +97,9 @@ updates:
     cooldown:
       default-days: 5
     open-pull-requests-limit: 5
+    allow:
+      - dependency-name: "hashicorp/*"
+      - dependency-name: "stripe/*"
     groups:
       minor-patch:
         applies-to: version-updates
