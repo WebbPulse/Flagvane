@@ -400,7 +400,7 @@ describe('revoking', () => {
     press(await startRevoking('Backend'), 'Revoke');
 
     expect(await screen.findByRole('alert')).toBeTruthy();
-    expect(screen.getByRole('row', { name: /Backend/ }).textContent).toContain('Active');
+    expect((await screen.findByRole('row', { name: /Backend/ })).textContent).toContain('Active');
   });
 });
 
