@@ -6,17 +6,22 @@ same management API the console uses, and they offer the same verbs.
 
 ## Install
 
+`flagvane-cli` is not published to a package index yet. Run it from a checkout of this repository:
+
 ```sh
-uv tool install flagvane-cli
+cd cli
+uv sync --frozen
+uv run flagvane --help
 ```
 
-The package depends on `webbpulse`, which is published to the WebbPulse
-CodeArtifact index, so installing it needs access to that index.
+It needs Python 3.13 and uv. It depends on `webbpulse`, which is published only to the WebbPulse
+CodeArtifact index, so installing it needs access to that index. The examples below leave out the
+`uv run` prefix.
 
 ## Sign in
 
 ```sh
-export FLAGVANE_API_URL=https://api.flagvane.example
+export FLAGVANE_API_URL=https://api.flagvane.dev
 flagvane login
 ```
 
@@ -72,9 +77,9 @@ are. A flag that is off stays off until `toggle --on`.
 {
   "mcpServers": {
     "flagvane": {
-      "command": "flagvane",
-      "args": ["mcp"],
-      "env": { "FLAGVANE_API_URL": "https://api.flagvane.example" }
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/Flagvane/cli", "flagvane", "mcp"],
+      "env": { "FLAGVANE_API_URL": "https://api.flagvane.dev" }
     }
   }
 }
