@@ -88,24 +88,6 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
-  - package-ecosystem: "terraform"
-    directory: "/terraform"
-    target-branch: "staging"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-    cooldown:
-      default-days: 5
-    open-pull-requests-limit: 5
-    allow:
-      - dependency-name: "hashicorp/*"
-      - dependency-name: "stripe/*"
-    groups:
-      minor-patch:
-        applies-to: version-updates
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
   - package-ecosystem: "github-actions"
     directory: "/"
     target-branch: "staging"
