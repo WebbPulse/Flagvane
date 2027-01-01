@@ -9,7 +9,7 @@ Flagvane is a hosted feature flag service for development teams. You define flag
 
 ## Status
 
-- **Live and open to sign-up** at [flagvane.dev](https://flagvane.dev), with the API at `https://api.flagvane.dev`.
+- **Live, with new sign-ups closed** while the product is on hold, at [flagvane.dev](https://flagvane.dev), with the API at `https://api.flagvane.dev`.
 - **SDKs are published** as `flagvane` on [PyPI](https://pypi.org/project/flagvane/) and [npm](https://www.npmjs.com/package/flagvane).
 - **Paid plans are off.** The billing code is in place, but Stripe is disabled in both environments, so checkout answers 503.
 - **The CLI is not published.** It runs from a checkout and needs access to WebbPulse's private package index.

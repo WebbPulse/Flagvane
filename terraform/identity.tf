@@ -41,7 +41,7 @@ locals {
       IDENTITY_EMAIL_FROM            = local.email_from
       IDENTITY_SES_CONFIGURATION_SET = module.ses.configuration_set_name
 
-      IDENTITY_REGISTRATION_ENABLED = "true"
+      IDENTITY_REGISTRATION_ENABLED = tostring(!local.is_production)
       IDENTITY_OAUTH_PROVIDERS      = jsonencode([])
       IDENTITY_PASSKEYS_ENABLED     = "false"
       IDENTITY_TOTP_ENABLED         = "false"
