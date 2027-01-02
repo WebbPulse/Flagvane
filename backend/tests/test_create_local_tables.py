@@ -4,9 +4,10 @@ from typing import Any
 
 import pytest
 from webbpulse.dynamodb import RealAwsRefused
+from webbpulse.ops.tables import EndpointRefused, identity_table_specs
 
 from app.config import Settings
-from scripts.create_local_tables import bootstrap
+from scripts.create_local_tables import bootstrap, seed_local_user
 
 FLAGS_TABLE = "flagvane-bootstrap-flags"
 DIRECTORY_TABLE = "flagvane-bootstrap-directory"
@@ -70,3 +71,33 @@ def test_bootstrap_refuses_a_real_aws_endpoint(
     """Without allow_aws the script will not create tables against AWS itself."""
     with pytest.raises(RealAwsRefused):
         bootstrap(dynamodb_resource.meta.client, settings)
+
+
+def test_bootstrap_creates_the_identity_tables_when_sign_in_is_on(
+    dynamodb_resource: Any,
+    settings: Settings,
+) -> None:
+    """A signed-in local stack also gets every table the identity routes read, under their prefix."""
+    signed_in = settings.model_copy(update={"identity_enabled": True, "identity_table_prefix": "flagvane-bootstrap"})
+
+    created = bootstrap(dynamodb_resource.meta.client, signed_in, allow_aws=True)
+
+    identity = [spec.table_name("flagvane-bootstrap") for spec in identity_table_specs()]
+    assert created == [FLAGS_TABLE, DIRECTORY_TABLE, SDK_KEYS_TABLE, *identity]
+
+
+def test_no_user_is_seeded_while_sign_in_is_off(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A default local stack has no identity tables, so a named user is left alone."""
+    monkeypatch.setenv("E2E_USER_EMAIL", "local@example.com")
+
+    assert seed_local_user(settings, "http://127.0.0.1:8001", "us-west-2") is False
+
+
+def test_the_local_user_is_never_seeded_into_aws(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The seeder refuses an AWS endpoint."""
+    monkeypatch.setenv("E2E_USER_EMAIL", "local@example.com")
+    monkeypatch.setenv("E2E_USER_PASSWORD", "correct horse battery staple 42")
+    signed_in = settings.model_copy(update={"identity_enabled": True})
+
+    with pytest.raises(EndpointRefused):
+        seed_local_user(signed_in, "https://dynamodb.us-west-2.amazonaws.com", "us-west-2")

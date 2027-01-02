@@ -4,7 +4,6 @@
  */
 
 import { createApiClient } from '@webbpulse/api-client';
-import { createAuthClient } from '@webbpulse/auth';
 import { identityOriginFrom } from '@webbpulse/auth/browser';
 import './styles/index.css';
 import { StrictMode } from 'react';
@@ -16,6 +15,7 @@ import { App } from './App';
 import { themeStore } from './components/theme-store';
 import { loadConsoleConfig } from './config';
 import { captureInviteToken } from './pages/accept-invite/invite-token';
+import { createConsoleAuth } from './session';
 
 captureInviteToken();
 themeStore.apply();
@@ -26,7 +26,7 @@ if (container === null) {
 }
 
 const config = loadConsoleConfig(import.meta.env);
-const auth = createAuthClient({ baseUrl: config.apiBaseUrl });
+const auth = createConsoleAuth({ baseUrl: config.apiBaseUrl });
 const api = createFlagvaneApi(
   createApiClient({
     baseUrl: config.apiBaseUrl,

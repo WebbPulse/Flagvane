@@ -1,9 +1,11 @@
 /**
  * An in-memory identity service for component tests: a real `@webbpulse/auth`
- * client over a fake `fetch` answering the `/api/auth` routes.
+ * client, built as the console builds it, over a fake `fetch` answering the `/api/auth` routes.
  */
 
-import { createAuthClient, type AuthClient } from '@webbpulse/auth';
+import type { AuthClient } from '@webbpulse/auth';
+
+import { createConsoleAuth } from '../session';
 
 /** The API origin the fake answers on. */
 export const FAKE_API_BASE_URL = 'https://api.test';
@@ -68,11 +70,13 @@ function json(status: number, body: unknown): Response {
  * Builds an unsigned token shaped like the access tokens the identity service
  * issues, unique per serial number.
  *
+ * @param userId - The account the token names, or null for a token naming none.
  * @param serial - The token's serial number.
  * @returns The token.
  */
-function fakeAccessToken(serial: number): string {
-  const claims = btoa(JSON.stringify({ sub: FAKE_USER_ID, jti: String(serial) }));
+function fakeAccessToken(userId: string | null, serial: number): string {
+  const subject = userId === null ? {} : { sub: userId };
+  const claims = btoa(JSON.stringify({ ...subject, jti: String(serial) }));
   return `fake.${claims.replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')}.unsigned`;
 }
 
@@ -141,6 +145,12 @@ function isFakeAccount(body: unknown): boolean {
 export class FakeIdentity {
   /** Whether the refresh cookie is live. */
   hasSession: boolean;
+  /** The account the refresh cookie belongs to, or null to issue tokens naming none. */
+  userId: string | null = FAKE_USER_ID;
+  /** How many times the console reloaded the page. */
+  reloads = 0;
+  /** The identity routes called, in order. */
+  readonly calls: string[] = [];
   /** How a registration for a new address is answered. */
   registration: FakeRegistration = 'verify';
   /** Whether {@link FAKE_VERIFICATION_TOKEN} has been spent. */
@@ -165,11 +175,16 @@ export class FakeIdentity {
    */
   constructor(signedIn: boolean) {
     this.hasSession = signedIn;
-    this.client = createAuthClient({
-      baseUrl: FAKE_API_BASE_URL,
-      disableProactiveRefresh: true,
-      clientOptions: { fetch: this.fetch, retries: 0 },
-    });
+    this.client = createConsoleAuth(
+      {
+        baseUrl: FAKE_API_BASE_URL,
+        disableProactiveRefresh: true,
+        clientOptions: { fetch: this.fetch, retries: 0 },
+      },
+      () => {
+        this.reloads += 1;
+      },
+    );
   }
 
   /**
@@ -181,7 +196,7 @@ export class FakeIdentity {
     this.issued += 1;
     this.hasSession = true;
     return json(200, {
-      access_token: fakeAccessToken(this.issued),
+      access_token: fakeAccessToken(this.userId, this.issued),
       token_type: 'Bearer',
       expires_in: TOKEN_LIFETIME_SECONDS,
     });
@@ -268,6 +283,7 @@ export class FakeIdentity {
    */
   private readonly fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input));
+    this.calls.push(url.pathname);
     switch (url.pathname) {
       case '/api/auth/refresh':
         return Promise.resolve(

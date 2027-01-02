@@ -16,6 +16,7 @@ from typing import Final
 import pytest
 from playwright.sync_api import Browser, Page, ViewportSize
 from webbpulse.e2e import Credentials, E2EEnvironment, LoginForm
+from webbpulse.e2e.browser import GUARD_ATTRIBUTE, ReadOnlyRouteGuard
 from webbpulse.e2e.client import E2EClient
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.identity import login
@@ -109,6 +110,9 @@ def console_page(  # noqa: PLR0913, PLR0917
 ) -> Iterator[Page]:
     """A page in a fresh, signed-out browser context, captured in a screenshot when its test fails.
 
+    On a read-only run that signs in, the page's requests to the API pass through the shared guard,
+    which lets it sign in and read but never write.
+
     Args:
         request: The pytest request, whose node carries the outcome the shared plugin records.
         browser: The run's browser.
@@ -124,6 +128,10 @@ def console_page(  # noqa: PLR0913, PLR0917
     context.set_default_timeout(e2e_env.browser_timeout_ms)
     if gate_cookies is not None:
         context.add_cookies(gate_cookies.as_playwright_cookies())  # pyright: ignore[reportArgumentType]
+    if e2e_env.signs_in_read_only:
+        guard = ReadOnlyRouteGuard.for_api(e2e_env.api_base_url, e2e_env.web_base_url)
+        context.route(guard.matches, guard)
+        setattr(context, GUARD_ATTRIBUTE, guard)
     page = context.new_page()
     try:
         yield page

@@ -10,6 +10,7 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 
 import { PRIVACY_PATH, SIGN_IN_PATH, TERMS_PATH } from '../routes';
+import { ACCOUNT_UNKNOWN, isAccountUnknown } from '../session';
 import { ErrorList } from './ErrorList';
 import { ResendVerificationForm } from './ResendVerificationForm';
 
@@ -75,6 +76,10 @@ export function RegisterPage() {
         setSubmitting(false);
         if (needsVerification(error)) {
           setAwaitingVerification(true);
+          return;
+        }
+        if (isAccountUnknown(error)) {
+          setProblem(ACCOUNT_UNKNOWN);
           return;
         }
         setProblem(

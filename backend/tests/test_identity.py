@@ -1,6 +1,8 @@
 """The console's sign-in: the identity issuer mounted on the Flagvane API behind its switch."""
 
 import base64
+import json
+import re
 from collections.abc import Iterator
 from http import HTTPStatus
 from urllib.parse import parse_qs, urlsplit
@@ -8,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 import boto3
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 from webbpulse.identity import (
     DeviceGrantStores,
     DynamoUsersRepository,
@@ -279,3 +282,128 @@ def test_the_email_request_floor_is_off_only_in_unit_tests(monkeypatch: pytest.M
 
     monkeypatch.delenv(EMAIL_REQUEST_FLOOR)
     assert build_identity_settings().email_request_min_seconds >= 1
+
+
+CLI_DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+SIGNATURE_FIELD = re.compile(r'name="signature" value="([^"]+)"')
+
+
+def _verified_user_id(email: str = EMAIL) -> str:
+    """Verify a registered address and read the account's id from the users table.
+
+    Args:
+        email: The registered address.
+
+    Returns:
+        The account's id.
+    """
+    users: DynamoUsersRepository[User] = DynamoUsersRepository(prefix=IDENTITY_PREFIX)
+    user = users.get_by_email(email)
+    assert user is not None
+    users.update(user.id, email_verified=True)
+    return user.id
+
+
+def _claims_in(response: Response) -> dict[str, object]:
+    """Read the claims of the access token a sign-in route answered.
+
+    Args:
+        response: The route's response.
+
+    Returns:
+        The token's claims.
+    """
+    assert response.status_code == HTTPStatus.OK, response.text
+    payload = response.json()["access_token"].split(".")[1]
+    claims: dict[str, object] = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    return claims
+
+
+def _gateway_headers(claims: dict[str, object]) -> dict[str, str]:
+    """Carry verified claims as the gateway's JWT authorizer forwards them.
+
+    Args:
+        claims: The token's claims.
+
+    Returns:
+        The request headers.
+    """
+    return {"x-amzn-request-context": json.dumps({"authorizer": {"jwt": {"claims": claims}}})}
+
+
+def test_every_password_session_token_names_its_account(identity_client: TestClient) -> None:
+    """Sign-in, refresh and the password step-up each answer a token whose subject is the account."""
+    identity_client.post("/api/auth/register", json={"email": EMAIL, "password": PASSWORD})
+    user_id = _verified_user_id()
+
+    login = identity_client.post("/api/auth/login", json={"email": EMAIL, "password": PASSWORD})
+    refreshed = identity_client.post("/api/auth/refresh")
+    stepped_up = identity_client.post(
+        "/api/auth/step-up",
+        json={"password": PASSWORD},
+        headers={"authorization": f"Bearer {refreshed.json()['access_token']}"},
+    )
+
+    assert [_claims_in(response)["sub"] for response in (login, refreshed, stepped_up)] == [user_id] * 3
+
+
+@pytest.mark.usefixtures("identity_client")
+def test_sign_up_answers_no_token_until_its_account_is_verified(
+    monkeypatch: pytest.MonkeyPatch, tenancy: Tenancy
+) -> None:
+    """Neither sign-up nor the mailed link starts a session; the sign-in after them names the new account."""
+    monkeypatch.setenv("IDENTITY_FRONTEND_BASE_URL", CONSOLE)
+    get_settings.cache_clear()
+    sender = RecordingEmailSender()
+    application = create_app(
+        store=tenancy.store, directory=tenancy.directory, sdk_keys=tenancy.sdk_keys, email_sender=sender
+    )
+    with TestClient(application, base_url="https://testserver") as client:
+        registered = client.post("/api/auth/register", json={"email": EMAIL, "password": PASSWORD})
+        message = sender.last_for(EMAIL)
+        assert message is not None
+        token = parse_qs(urlsplit(_link_in(message.text)).query)["token"][0]
+        confirmed = client.post(VERIFY_CONFIRM, json={"token": token})
+        login = client.post("/api/auth/login", json={"email": EMAIL, "password": PASSWORD})
+
+    assert registered.status_code == HTTPStatus.FORBIDDEN
+    assert "access_token" not in registered.json()
+    assert "access_token" not in confirmed.json()
+    assert _claims_in(login)["sub"] == _verified_user_id()
+
+
+def test_a_cli_login_and_its_refresh_name_the_account_that_approved(device_client: TestClient) -> None:
+    """The token ``flagvane login`` receives, and each one it refreshes to, names the approving account."""
+    device_client.post("/api/auth/register", json={"email": EMAIL, "password": PASSWORD})
+    user_id = _verified_user_id()
+    login = device_client.post("/api/auth/login", json={"email": EMAIL, "password": PASSWORD})
+    person = _gateway_headers(_claims_in(login))
+    started = device_client.post("/api/auth/device/code", data={"client_id": DEVICE_CLIENT_ID}).json()
+
+    page = device_client.get("/api/auth/device", params={"user_code": started["user_code"]}, headers=person)
+    signature = SIGNATURE_FIELD.search(page.text)
+    assert signature is not None, page.text
+    approved = device_client.post(
+        "/api/auth/device/approve",
+        data={"user_code": started["user_code"], "signature": signature[1], "decision": "allow"},
+        headers={**person, "origin": ISSUER.removesuffix("/api/auth")},
+    )
+    assert approved.status_code == HTTPStatus.OK, approved.text
+    issued = device_client.post(
+        "/api/auth/device/token",
+        data={
+            "grant_type": CLI_DEVICE_GRANT,
+            "client_id": DEVICE_CLIENT_ID,
+            "device_code": started["device_code"],
+        },
+    )
+    refreshed = device_client.post(
+        "/api/auth/device/token",
+        data={
+            "grant_type": "refresh_token",
+            "client_id": DEVICE_CLIENT_ID,
+            "refresh_token": issued.json()["refresh_token"],
+        },
+    )
+
+    assert [_claims_in(response)["sub"] for response in (issued, refreshed)] == [user_id] * 2

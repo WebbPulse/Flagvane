@@ -10,6 +10,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { REGISTER_PATH, VERIFIED_PARAM } from '../routes';
+import { ACCOUNT_UNKNOWN, isAccountUnknown } from '../session';
 import { SignalHoist } from './Brand';
 import { ErrorList } from './ErrorList';
 
@@ -37,19 +38,21 @@ export interface SignInPageProps {
  * Renders the sign-in form. A successful sign-in leaves the page through the
  * guest guard around it, except a fresh sign-in the device approval page asked
  * for with `prompt=login`, which the guard keeps on the form and this page
- * sends back to the approval page itself.
+ * sends back to the approval page itself. A page load refused because its account
+ * cannot be read says so above the form.
  *
  * @param props - The hand-off paths, the identity origin and the way back to
  *   the approval page.
  * @returns The page.
  */
 export function SignInPage({ handOffPaths, identityOrigin, onHandOff }: SignInPageProps) {
-  const { login, isBusy } = useAuth();
+  const { error, login, isBusy } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [searchParams] = useSearchParams();
   const justVerified = searchParams.has(VERIFIED_PARAM);
+  const message = problem ?? (isAccountUnknown(error) ? ACCOUNT_UNKNOWN : null);
   const handOff = identityHandOff(searchParams.toString(), { handOffPaths, identityOrigin });
 
   /**
@@ -68,8 +71,8 @@ export function SignInPage({ handOffPaths, identityOrigin, onHandOff }: SignInPa
           onHandOff(handOff.returnTo);
         }
       },
-      () => {
-        setProblem(SIGN_IN_FAILED);
+      (refusal: unknown) => {
+        setProblem(isAccountUnknown(refusal) ? ACCOUNT_UNKNOWN : SIGN_IN_FAILED);
       },
     );
   };
@@ -80,7 +83,7 @@ export function SignInPage({ handOffPaths, identityOrigin, onHandOff }: SignInPa
       <div className="fv-sign-in-card">
         <h2>Sign in</h2>
         {justVerified ? <p role="status">{EMAIL_VERIFIED}</p> : null}
-        <ErrorList messages={problem === null ? [] : [problem]} />
+        <ErrorList messages={message === null ? [] : [message]} />
         <form onSubmit={submit}>
           <Field label="Email">
             {(control) => (

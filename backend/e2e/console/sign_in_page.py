@@ -36,3 +36,9 @@ class SignInPage:
     def sign_in(self) -> None:
         """Sign in through the form and wait for the signed-in console to settle."""
         sign_in(self.page, self.form, self.env, self.credentials)
+
+    def submit(self) -> None:
+        """Fill and submit the open form without waiting for a session, for a sign-in that is refused."""
+        self.page.fill(self.form.email, self.credentials.email)
+        self.page.fill(self.form.password, self.credentials.password)
+        self.page.click(self.form.submit)
